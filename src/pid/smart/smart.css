@@ -1,0 +1,171 @@
+/* Smart P&ID tools: floating result palettes, line-tag dialog. */
+
+.pids-pal {
+  position: fixed;
+  max-height: 72vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  min-width: 300px;
+  resize: horizontal;
+  overflow: hidden;
+}
+.pids-pal-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 10px;
+  cursor: move;
+  user-select: none;
+  background: var(--panel2);
+  border-bottom: 1px solid var(--border);
+  border-radius: 8px 8px 0 0;
+}
+.pids-pal-title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pids-pal-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pids-pal-x {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.pids-pal-x:hover {
+  color: var(--text);
+}
+.pids-pal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.pids-pal-body {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.pids-pal-sec + .pids-pal-sec {
+  border-top: 1px solid var(--border);
+}
+.pids-pal-sectitle {
+  padding: 6px 10px 2px;
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pids-pal-empty {
+  padding: 10px;
+  color: var(--muted);
+}
+.pids-tbl td,
+.pids-tbl th {
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+.pids-tbl td {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pids-tbl tr.pids-zoomable {
+  cursor: pointer;
+}
+.pids-tbl tbody tr:hover {
+  background: rgba(79, 140, 255, 0.12);
+}
+.pids-tbl tr.sev-error td:first-child,
+.pids-tbl tr.chg-deleted td:first-child {
+  color: var(--danger);
+  font-weight: 600;
+}
+.pids-tbl tr.sev-warn td:first-child,
+.pids-tbl tr.chg-modified td:first-child {
+  color: var(--warn);
+  font-weight: 600;
+}
+.pids-tbl tr.sev-info td:first-child {
+  color: var(--muted);
+}
+.pids-tbl tr.chg-added td:first-child {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+/* Line number dialog */
+.pids-ln {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+.pids-ln label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pids-ln input {
+  color: var(--text);
+}
+.pids-ln-preview {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  font: 600 15px var(--mono);
+  text-align: center;
+  color: var(--accent);
+  background: var(--input);
+}
+.pids-ln-note {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* Tag counter dialog */
+.pids-ctr {
+  display: grid;
+  grid-template-columns: 1fr 110px 28px;
+  gap: 4px 8px;
+  align-items: center;
+}
+.pids-ctr .hdr {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.pids-ctr input {
+  width: 100%;
+}
+.pids-ctr button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 15px;
+}
+.pids-ctr button:hover {
+  color: var(--danger);
+}
