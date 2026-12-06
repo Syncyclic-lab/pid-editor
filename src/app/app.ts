@@ -1,0 +1,483 @@
+// Application controller: owns the drawing, view, renderer, input and commands.
+
+import { Drawing } from '../core/document';
+import { entityGrips, moveGrip } from '../core/entity-utils';
+import { type Vec2, bboxIsEmpty, eq } from '../core/geom';
+import type { Entity } from '../core/types';
+import { type Grip, Renderer } from '../render/renderer';
+import { Scene } from '../render/scene';
+import { View } from '../render/view';
+import { CancelError, CommandContext, type CommandDef, CommandRegistry } from './commands';
+import { InputManager } from './input';
+import { ALL_SNAPS, type SnapKind, SnapEngine } from './snap';
+
+export interface AppSettings {
+  osnap: boolean;
+  osnapModes: SnapKind[];
+  ortho: boolean;
+  polar: boolean;
+  /** Polar increment in degrees. */
+  polarAngle: number;
+  grid: boolean;
+  snapMode: boolean;
+  lwDisplay: boolean;
+  theme: 'dark' | 'light';
+  /** Object snap aperture in px. */
+  aperture: number;
+  /** Clicking adds to the selection (AutoCAD PICKADD=1); off = click replaces. */
+  pickAdd: boolean;
+  dynInput: boolean;
+  autosave: boolean;
+}
+
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  osnap: true,
+  osnapModes: ['endpoint', 'midpoint', 'center', 'intersection', 'insertion', 'perpendicular', 'quadrant', 'node', 'port'],
+  ortho: false,
+  polar: true,
+  polarAngle: 45,
+  grid: false,
+  snapMode: false,
+  lwDisplay: false,
+  theme: 'dark',
+  aperture: 10,
+  pickAdd: true,
+  dynInput: true,
+  autosave: true,
+};
+
+export interface Importer {
+  id: string;
+  label: string;
+  /** Lower-case extensions including the dot, e.g. ['.dxf']. */
+  exts: string[];
+  /** Open the file as the current drawing (replacing it). */
+  open?: (file: File, app: App) => Promise<void>;
+  /** Merge the file into the current drawing. */
+  insert?: (file: File, app: App) => Promise<void>;
+}
+
+export interface Exporter {
+  id: string;
+  label: string;
+  ext: string;
+  /** Produce the file (may show an options dialog). Return null when cancelled. */
+  export: (app: App) => Promise<Blob | null>;
+}
+
+export type EntityEditor = (e: Entity, app: App) => boolean | Promise<boolean>;
+
+export interface ContextMenuItem {
+  label: string;
+  cmd?: string;
+  action?: () => void;
+  disabled?: boolean;
+  separator?: boolean;
+}
+
+export interface PromptState {
+  text: string;
+  options: string[];
+  def?: string;
+}
+
+export type MessageKind = 'info' | 'warn' | 'error' | 'success';
+
+type Handler = (arg: any) => void;
+
+const SETTINGS_KEY = 'pid-editor.settings.v1';
+
+export class App {
+  doc: Drawing;
+  scene: Scene;
+  view: View;
+  renderer: Renderer;
+  snap: SnapEngine;
+  input: InputManager;
+  commands = new CommandRegistry();
+  settings: AppSettings;
+  selection = new Set<string>();
+  previousSelection: string[] = [];
+  lastCommand: string | null = null;
+  active: CommandContext | null = null;
+  /** Ids preselected when the active command started. */
+  panMode = false;
+  editors: EntityEditor[] = [];
+  importers: Importer[] = [];
+  exporters: Exporter[] = [];
+  contextMenuProviders: ((app: App) => ContextMenuItem[])[] = [];
+  prompt: PromptState | null = null;
+  private handlers = new Map<string, Set<Handler>>();
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(public canvasHost: HTMLElement) {
+    this.settings = loadSettings();
+    this.doc = new Drawing();
+    this.scene = new Scene(this.doc);
+    this.view = new View();
+    this.renderer = new Renderer(canvasHost, this.doc, this.scene, this.view);
+    this.snap = new SnapEngine(this);
+    this.input = new InputManager(this);
+    this.input.attach(this.renderer.over);
+    this.renderer.over.tabIndex = 0;
+    this.applySettings();
+    this.doc.on('change', (ch) => {
+      // drop deleted ids from the selection
+      let changed = false;
+      for (const id of ch.removed) if (this.selection.delete(id)) changed = true;
+      if (ch.full) {
+        this.selection.clear();
+        changed = true;
+      }
+      if (changed) this.selectionChanged();
+      else if (this.selection.size) this.updateGrips();
+    });
+  }
+
+  // ------------------------------------------------------------ events
+  on(ev: string, fn: Handler): () => void {
+    let s = this.handlers.get(ev);
+    if (!s) this.handlers.set(ev, (s = new Set()));
+    s.add(fn);
+    return () => s!.delete(fn);
+  }
+
+  emit(ev: string, arg?: unknown) {
+    this.handlers.get(ev)?.forEach((fn) => {
+      try {
+        fn(arg);
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  }
+
+  message(text: string, kind: MessageKind = 'info') {
+    this.emit('message', { text, kind });
+  }
+
+  setPrompt(p: PromptState | null) {
+    this.prompt = p;
+    this.emit('prompt', p);
+  }
+
+  emitCursor(p: Vec2) {
+    this.emit('cursor', p);
+  }
+
+  // ------------------------------------------------------------ settings
+  setSetting<K extends keyof AppSettings>(k: K, v: AppSettings[K]) {
+    this.settings[k] = v;
+    if (k === 'ortho' && v) this.settings.polar = false;
+    if (k === 'polar' && v) this.settings.ortho = false;
+    this.applySettings();
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    } catch {
+      /* ignore */
+    }
+    this.emit('settings', this.settings);
+  }
+
+  toggle(k: 'osnap' | 'ortho' | 'polar' | 'grid' | 'snapMode' | 'lwDisplay' | 'dynInput') {
+    this.setSetting(k, !this.settings[k]);
+    const labels: Record<string, string> = { osnap: 'Object snap', ortho: 'Ortho', polar: 'Polar tracking', grid: 'Grid', snapMode: 'Snap', lwDisplay: 'Lineweight display', dynInput: 'Dynamic input' };
+    this.message(`<${labels[k]} ${this.settings[k] ? 'on' : 'off'}>`);
+  }
+
+  private applySettings() {
+    const r = this.renderer;
+    r.showGrid = this.settings.grid;
+    r.lwDisplay = this.settings.lwDisplay;
+    r.theme = this.settings.theme;
+    document.documentElement.dataset.theme = this.settings.theme;
+    r.requestRender();
+  }
+
+  // ------------------------------------------------------------ commands
+  register(def: CommandDef) {
+    this.commands.register(def);
+  }
+
+  /** Run a command by name or alias. Cancels the running command first (unless transparent). */
+  run(name: string): Promise<void> {
+    const def = this.commands.get(name);
+    if (!def) {
+      this.message(`Unknown command "${name.toUpperCase()}". Press F1 or type HELP for a list of commands.`, 'warn');
+      return Promise.resolve();
+    }
+    if (def.transparent) {
+      return this.execTransparent(def);
+    }
+    if (this.active) this.cancel();
+    const job = this.queue.then(() => this.exec(def));
+    this.queue = job.catch(() => undefined);
+    return job;
+  }
+
+  private async execTransparent(def: CommandDef) {
+    const ctx = new CommandContext(this, def);
+    try {
+      await def.run(ctx);
+    } catch (e) {
+      if (!(e instanceof CancelError)) this.reportError(e);
+    }
+  }
+
+  private async exec(def: CommandDef) {
+    const ctx = new CommandContext(this, def);
+    this.active = ctx;
+    if (def.repeatable !== false) this.lastCommand = def.name;
+    this.message(`Command: ${def.name}`);
+    this.emit('command-start', def);
+    // Hide grips but keep the selection so getSelection() can use it (noun-verb).
+    this.renderer.grips = [];
+    this.renderer.requestOverlay();
+    this.doc.beginGroup(def.label);
+    try {
+      await def.run(ctx);
+    } catch (e) {
+      if (e instanceof CancelError) this.message('*Cancel*');
+      else this.reportError(e);
+    } finally {
+      this.doc.endGroup();
+      if (this.input.pending) this.input.cancelPending();
+      ctx.cleanup();
+      this.active = null;
+      this.setPrompt(null);
+      this.updateGrips();
+      this.renderer.overlay.preview = [];
+      this.renderer.requestOverlay();
+      this.emit('command-end', def);
+    }
+  }
+
+  reportError(e: unknown) {
+    console.error(e);
+    this.message(`Error: ${(e as Error)?.message ?? e}`, 'error');
+  }
+
+  /** Cancel the running command (Esc). */
+  cancel() {
+    if (this.active) {
+      this.active.cancel();
+      return true;
+    }
+    if (this.input.cancelWindow()) return true;
+    if (this.selection.size) {
+      this.clearSelection();
+      return true;
+    }
+    return false;
+  }
+
+  /** Wait until no command is running. */
+  idle(): Promise<void> {
+    return this.queue;
+  }
+
+  // ------------------------------------------------------------ selection
+  select(ids: Iterable<string>, add = true) {
+    if (!add) this.selection.clear();
+    for (const id of ids) if (this.doc.entities.has(id)) this.selection.add(id);
+    this.selectionChanged();
+  }
+
+  deselect(ids: Iterable<string>) {
+    for (const id of ids) this.selection.delete(id);
+    this.selectionChanged();
+  }
+
+  clearSelection() {
+    if (!this.selection.size) return;
+    this.previousSelection = [...this.selection];
+    this.selection.clear();
+    this.selectionChanged();
+  }
+
+  selectedEntities(): Entity[] {
+    return [...this.selection].map((id) => this.doc.entities.get(id)!).filter(Boolean);
+  }
+
+  selectionChanged() {
+    if (this.selection.size) this.previousSelection = [...this.selection];
+    this.renderer.selection = this.selection;
+    this.updateGrips();
+    this.emit('selection', this.selection);
+  }
+
+  updateGrips() {
+    const grips: Grip[] = [];
+    if (!this.active && this.selection.size && this.selection.size <= 200) {
+      for (const id of this.selection) {
+        const e = this.doc.entities.get(id);
+        if (!e) continue;
+        entityGrips(e).forEach((p, index) => grips.push({ id, index, p }));
+      }
+    }
+    this.renderer.grips = grips;
+    this.renderer.requestOverlay();
+  }
+
+  /** Grip stretch (click on a blue grip). Coincident grips of other selected entities move too. */
+  startGripEdit(g: Grip) {
+    const def: CommandDef = {
+      name: 'GRIPEDIT',
+      label: 'Grip edit',
+      repeatable: false,
+      run: async (ctx) => {
+        const keep = [...this.selection];
+        const targets: { id: string; index: number }[] = [];
+        for (const og of this.renderer.grips) if (eq(og.p, g.p, 1e-9)) targets.push({ id: og.id, index: og.index });
+        const base = g.p;
+        const r = await ctx.getPoint({
+          prompt: '** STRETCH ** Specify stretch point',
+          base,
+          excludeSnap: targets.map((t) => t.id),
+          preview: (p) =>
+            targets
+              .map((t) => {
+                const e = this.doc.entities.get(t.id);
+                return e ? moveGrip(e, t.index, p) : null;
+              })
+              .filter(Boolean) as Entity[],
+        });
+        if (r.kind === 'point') {
+          this.doc.tx('Grip edit', () => {
+            for (const t of targets) {
+              const e = this.doc.entities.get(t.id);
+              if (e) this.doc.update(moveGrip(e, t.index, r.p));
+            }
+          });
+        }
+        this.select(keep, false);
+      },
+    };
+    if (this.active) return;
+    const job = this.queue.then(() => this.exec(def));
+    this.queue = job.catch(() => undefined);
+  }
+
+  async editEntity(e: Entity) {
+    for (const ed of this.editors) {
+      try {
+        if (await ed(e, this)) return;
+      } catch (err) {
+        this.reportError(err);
+        return;
+      }
+    }
+    this.select([e.id], false);
+    this.emit('show-panel', 'properties');
+  }
+
+  showContextMenu(x: number, y: number) {
+    const items: ContextMenuItem[] = [];
+    if (this.lastCommand) items.push({ label: `Repeat ${this.lastCommand}`, cmd: this.lastCommand });
+    if (this.selection.size) {
+      items.push(
+        { separator: true, label: '' },
+        { label: 'Move', cmd: 'MOVE' },
+        { label: 'Copy Selection', cmd: 'COPY' },
+        { label: 'Rotate', cmd: 'ROTATE' },
+        { label: 'Scale', cmd: 'SCALE' },
+        { label: 'Mirror', cmd: 'MIRROR' },
+        { label: 'Erase', cmd: 'ERASE' },
+        { separator: true, label: '' },
+        { label: 'Copy (Ctrl+C)', cmd: 'COPYCLIP' },
+        { label: 'Cut (Ctrl+X)', cmd: 'CUTCLIP' },
+        { label: 'Bring to Front', cmd: 'BRINGTOFRONT' },
+        { label: 'Send to Back', cmd: 'SENDTOBACK' },
+        { label: 'Select Similar', cmd: 'SELECTSIMILAR' },
+        { label: 'Deselect All', action: () => this.clearSelection() },
+        { label: 'Properties', cmd: 'PROPERTIES' },
+      );
+    }
+    items.push({ separator: true, label: '' }, { label: 'Paste (Ctrl+V)', cmd: 'PASTECLIP' }, { label: 'Undo', cmd: 'UNDO', disabled: !this.doc.canUndo() }, { label: 'Redo', cmd: 'REDO', disabled: !this.doc.canRedo() });
+    for (const prov of this.contextMenuProviders) {
+      const extra = prov(this);
+      if (extra.length) items.push({ separator: true, label: '' }, ...extra);
+    }
+    items.push({ separator: true, label: '' }, { label: 'Zoom Extents', cmd: 'ZOOMEXTENTS' }, { label: 'Quick Select…', cmd: 'QSELECT' });
+    this.emit('contextmenu', { x, y, items });
+  }
+
+  // ------------------------------------------------------------ view
+  zoomExtents() {
+    const b = this.scene.getExtents();
+    if (bboxIsEmpty(b)) {
+      this.view.fit({ minX: 0, minY: 0, maxX: 420, maxY: 297 });
+      return;
+    }
+    this.view.fit(b);
+  }
+
+  // ------------------------------------------------------------ io
+  registerImporter(imp: Importer) {
+    this.importers = this.importers.filter((i) => i.id !== imp.id);
+    this.importers.push(imp);
+  }
+
+  registerExporter(exp: Exporter) {
+    this.exporters = this.exporters.filter((i) => i.id !== exp.id);
+    this.exporters.push(exp);
+  }
+
+  findImporter(fileName: string): Importer | undefined {
+    const n = fileName.toLowerCase();
+    return this.importers.find((i) => i.exts.some((x) => n.endsWith(x)));
+  }
+
+  /** Open (replace) or insert (merge) a file using the registered importers. */
+  async openFile(file: File, mode: 'open' | 'insert' = 'open') {
+    const imp = this.findImporter(file.name);
+    if (!imp) {
+      this.message(`No importer for "${file.name}".`, 'error');
+      return;
+    }
+    const fn = mode === 'open' ? imp.open ?? imp.insert : imp.insert ?? imp.open;
+    if (!fn) return;
+    this.emit('busy', `Reading ${file.name}…`);
+    try {
+      if (this.active) this.cancel();
+      await fn(file, this);
+      this.message(`${mode === 'open' ? 'Opened' : 'Inserted'} ${file.name}`, 'success');
+    } catch (e) {
+      this.reportError(e);
+    } finally {
+      this.emit('busy', null);
+    }
+  }
+
+  /** Trigger a download (or File System Access save) of a blob. */
+  async saveBlob(blob: Blob, name: string) {
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  /** Base file name (without extension) for exports. */
+  baseName(): string {
+    const n = this.doc.info.fileName || this.doc.info.title || 'drawing';
+    return n.replace(/\.[^.]+$/, '');
+  }
+}
+
+function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) {
+      const s = { ...DEFAULT_APP_SETTINGS, ...JSON.parse(raw) };
+      s.osnapModes = (s.osnapModes as string[]).filter((m) => (ALL_SNAPS as string[]).includes(m)) as SnapKind[];
+      return s;
+    }
+  } catch {
+    /* ignore */
+  }
+  return structuredClone(DEFAULT_APP_SETTINGS);
+}

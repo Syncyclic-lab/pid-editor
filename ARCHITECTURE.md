@@ -1,0 +1,115 @@
+# P&ID Studio — Architecture & Module API
+
+A static (GitHub Pages) TypeScript + Vite app. No backend. Everything runs in the browser.
+
+```
+src/
+  core/      geometry (geom.ts), entity types (types.ts), Drawing database with undo (document.ts),
+             entity transforms/grips/curves (entity-utils.ts), colors (ACI), linetypes, text metrics
+  render/    flatten.ts  entity -> primitives (poly/arc/text/image/wipe) in WORLD coords
+             scene.ts    prim cache + R-tree: query, hitTest, windowSelect, near
+             canvas-draw.ts / renderer.ts / view.ts  canvas output, overlay (cursor, grips, preview)
+  app/       app.ts (App controller), commands.ts (CommandDef / CommandContext), input.ts,
+             snap.ts (osnap/ortho/polar), clipboard.ts, builtin.ts (core commands)
+  ui/        shell.ts (ribbon, docks, status bar), commandline.ts, dialog.ts (forms, toasts, menus),
+             properties.ts, layers.ts, dom.ts (h() helper), icons.ts
+  io/        project.ts (.pidx save/open/autosave), cad/ (DXF/DWG), pdf/ (PDF/SVG/PNG)
+  features/  draw/, modify/
+  pid/       layers.ts (standard P&ID layers), library/ (symbols + panel), smart/ (P&ID tools)
+```
+
+## Coordinates & units
+* World space is **Y-up** (CAD convention), unitless "drawing units". Angles in **radians**, CCW from +X.
+* `doc.settings.symbolScale` = drawing units per plotted millimetre. Symbols, text heights, arrows
+  and `paper` linetypes are authored in plotted mm and multiplied by `symbolScale`.
+  (1 for a mm drawing at 1:1; 1/25.4 for inch drawings; importers set it from the drawing size.)
+
+## Entities (`core/types.ts`)
+`line, polyline (pts, bulges, closed, width, arrows, cloud), circle, arc (CCW a0->a1), ellipse,
+text (p = alignment point, height = cap height, align/valign), mtext ('\n' lines, width wrap, attach 1-9),
+insert (block, p, sx, sy, rot, attribs[] in block-local coords), hatch (loops, pattern), wipeout,
+point, dimension, image (asset key into doc.assets)`.
+Common: `id, layer, color? (undefined=ByLayer | 'BYBLOCK' | 'FG' | '#rrggbb'), linetype?, lineweight? (mm),
+ltscale?, z (draw order), data? (engineering key/values)`.
+
+**Entities are immutable.** Never mutate an object from `doc.entities`. Use:
+```ts
+doc.tx('Label', () => {            // one undo step, one change event
+  const e = doc.add({ type: 'line', layer: doc.settings.currentLayer, p1, p2 });
+  doc.update({ ...other, layer: 'X' });            // replace by id
+  doc.modify(id, (copy) => { copy.p1 = q; });       // copy is a deep clone
+  doc.remove(id);
+  doc.setLayer(layer); doc.setBlock(def); doc.setSettings({ ... }); doc.setAsset(key, dataUrl);
+});
+```
+`doc.add` assigns `id`/`z`, defaults `layer`, creates missing layers. `doc.load(json)` replaces
+the drawing (not undoable). `new Drawing()` creates a standalone drawing (importers can build one
+and then `app.doc.load(d.toJSON())`). Blocks: `BlockDef { name, base, entities, attdefs, pid? }`.
+
+Useful helpers: `core/entity-utils.ts` `transformEntity(e, mat)`, `translateEntity`, `entityGrips`,
+`moveGrip`, `toCurves(e)` (segments/arcs for trim/extend/intersections), `asNew(e)` (strip id/z),
+`entityLabel`. `core/geom.ts` has vectors, bboxes, affine `Mat` helpers (`matTranslate`, `matRotate`,
+`matScale`, `matMirror`, `matInsert`, `matMul`, `matApply`), intersections, bulge/arc helpers.
+
+## Rendering
+`render/flatten.ts` turns any entity into primitives in world coordinates — **reuse it for every
+output format** (PDF/SVG/PNG export, hit-testing). `flattenRoot(doc, e)` or `app.scene.prims(e)`
+(cached). Colors in prims are resolved hex or `'FG'` (foreground: black on paper). Dash arrays are in
+world units. `entityVisible(doc, e)` honours layer on/frozen. Layer `plot` flag must be honoured by
+exporters. `renderer.requestRender()` after non-document visual changes; document changes redraw
+automatically.
+
+## Commands
+```ts
+app.register({
+  name: 'LINE', aliases: ['L'], label: 'Line', icon: '<path d="M4 20L20 4"/>', // inner SVG, 24x24, stroke
+  description: '...', run: async (ctx) => {
+    let a = await ctx.point('Specify first point');            // click or type
+    for (;;) {
+      const r = await ctx.getPoint({ prompt: 'Specify next point', base: a, options: ['Undo', 'Close'],
+                                     preview: (p) => [/* transient entities */] });
+      if (r.kind === 'enter') break;                // Enter / Space / right-click
+      if (r.kind === 'keyword') { /* r.value === 'Undo' */ continue; }
+      ctx.doc.tx('Line', () => ctx.doc.add({ type: 'line', layer: ctx.doc.settings.currentLayer, p1: a, p2: r.p }));
+      a = r.p;
+    }
+  },
+});
+```
+* `ctx.getPoint`, `ctx.point`, `ctx.getSelection({prompt, filter, single})` (uses preselection),
+  `ctx.getEntity({prompt, filter, options, allowEnter})`, `ctx.getString({prompt, default, spaces})`,
+  `ctx.getKeyword(prompt, options, def)`, `ctx.getNumber({prompt, default, base, mode})`.
+* Esc throws `CancelError` (the runner handles it). The whole command is one undo group.
+* `ctx.print(msg)` writes to the command history; `app.message(msg, 'success'|'warn'|'error')` also toasts.
+* Preview entities need an `id` (any string) and `layer`.
+* Typed input: `x,y`, `@dx,dy`, `@d<angle`, plain number = direct distance along cursor direction.
+* `app.editors.push((e, app) => boolean)` — double-click handlers (return true if handled).
+* `app.snap.providers.push((e) => [{ p, kind: 'port' }])` — extra snap points.
+* `app.contextMenuProviders.push((app) => items)` — right-click menu items.
+* Events: `app.on('selection' | 'command-start' | 'command-end' | 'new-drawing' | 'ready' | ...)`,
+  `doc.on('change', (changeSet) => ...)`. Custom events via `app.emit(name, data)`.
+
+## IO registry
+```ts
+app.registerImporter({ id, label, exts: ['.dxf'], open?: (file, app) => Promise<void>, insert?: (file, app) => Promise<void> });
+app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | null /* null = cancelled */ });
+```
+`OPEN`, `IMPORT`, `EXPORT`, `PLOT` (uses exporter id `'pdf'`), drag-and-drop all go through these.
+
+## UI
+* `shell.addButton(tab, group, { cmd: 'LINE', size: 'lg' | 'sm', label?, icon?, onClick?, el? })`.
+  Tabs: `home, pid, insert, annotate, view, output`. Pre-created groups: `home/draw, home/modify,
+  home/annotation, home/layers, home/clipboard, home/utilities, insert/block, insert/import,
+  insert/reference, annotate/text, annotate/dimensions, annotate/markup, view/navigate, view/display,
+  view/panels, output/export, output/plot`. New groups: `shell.addGroup(tab, id, label)`.
+* `shell.addPanel({ id, title, side: 'left' | 'right', el, order })` for dock panels.
+* `ui/dialog.ts`: `formDialog(title, fields)`, `openDialog`, `promptText`, `confirmDialog`, `toast`,
+  `contextMenu`, `pickFile`, `setBusy`. `ui/dom.ts`: `h(tag, attrs, ...children)`.
+* Module CSS goes in the module's own `.css` file imported from its `index.ts`. Use CSS variables
+  from `src/styles.css` (`--panel`, `--border`, `--text`, `--muted`, `--accent`, `--input`).
+
+## Testing
+* `npx tsc --noEmit` — type check. `npx vitest run tests/<area>` — unit tests (node environment).
+* Browser: dev server at `http://localhost:5173/` (`npx vite --port 5173`). `scripts/e2e-helpers.mjs`
+  drives the app in headless Microsoft Edge via playwright-core: `openApp`, `runCommand`,
+  `clickWorld`, `worldToClient`. `window.app` exposes the App for scripted checks.

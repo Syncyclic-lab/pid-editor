@@ -1,0 +1,48 @@
+# P&ID Studio
+
+A browser-based editor for **piping & instrumentation diagrams**. Open a client's AutoCAD drawing (DWG/DXF) or a PDF, mark it up with CAD-grade tools and an ISA 5.1 / ISO 10628 symbol library, and export it back to PDF or DXF. Everything runs locally in the browser; no files are uploaded anywhere.
+
+It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D P&ID work (command line with aliases, object snaps, ortho/polar, grips, layers, blocks and attributes) and adds P&ID-specific tools on top.
+
+**Live app:** https://&lt;owner&gt;.github.io/pid-editor/
+
+## Features
+
+**Open and save**
+- DWG (via the LibreDWG WebAssembly build, loaded on demand) and DXF (R12 through 2018+): layers, linetypes, blocks with attributes, polylines with bulges, MTEXT, hatches, dimensions, splines.
+- PDF import: vector geometry and real text are converted to editable entities (circles and arcs recovered from Béziers), or the page is placed as a locked raster underlay for scanned drawings.
+- Export to vector PDF with searchable text, DXF (R2000/R12), SVG and PNG. Exported PDFs embed the native project, so they reopen fully editable.
+- Native `.pidx` project files, with autosave and crash recovery in the browser.
+
+**Drafting**
+- Command line with AutoCAD-style commands and aliases (`L`, `PL`, `C`, `M`, `CO`, `TR`, `O`, …), typed coordinates (`x,y`, `@dx,dy`, `@dist<angle`) and direct distance entry.
+- Object snaps (endpoint, midpoint, center, quadrant, intersection, perpendicular, nearest, insertion, node, symbol port), ortho, polar tracking, grid and snap.
+- Selection by pick, window and crossing; grips with grip-stretch; Properties and Layers panels.
+- Draw: line, polyline, rectangle, polygon, circle, arc, ellipse, spline, hatch, wipeout, revision cloud, text, multiline text, dimensions and leaders.
+- Modify: move, copy, rotate, scale, mirror, offset, trim, extend, break, join, explode, stretch, array, fillet, chamfer, lengthen, align, match properties, PEDIT, overkill.
+- Copy and paste between drawings and browser tabs, including paste-to-original-coordinates and paste-as-block.
+
+**P&ID tools**
+- Symbol library of valves, piping components, instruments, flow elements and equipment, plus border and title-block sheets. Includes search, drag-and-drop, favorites, and a personal library you can build from your client's own blocks.
+- Inline symbols snap onto pipes, align to them and break the pipe automatically; `HEAL` removes a symbol and rejoins the pipe.
+- Process, utility and ISA signal lines (electric, pneumatic, hydraulic, capillary, software, EM, mechanical), flow arrows, line jumps and line-number tags.
+- Tag auto-numbering, renumbering and duplicate checks.
+- Revision clouds and deltas. Change tracking: take a baseline after importing a client drawing, then highlight and auto-cloud everything you changed.
+- Equipment, instrument, valve and line lists, exportable as CSV.
+
+## Development
+
+```powershell
+npm install
+npm run dev        # http://localhost:5173
+npm test           # unit tests (vitest)
+npm run build      # type-check + production build to dist/
+```
+
+Browser tests in `tests/**/*.mjs` drive the app in headless Edge/Chrome via `playwright-core` (see `scripts/e2e-helpers.mjs`). `ARCHITECTURE.md` describes the module layout and APIs.
+
+Pushing to `main` builds the site and deploys it to GitHub Pages (`.github/workflows/deploy.yml`).
+
+## Licenses
+
+DWG reading uses [`@mlightcad/libredwg-web`](https://github.com/mlightcad/libredwg-web), a WebAssembly build of GNU LibreDWG licensed under **GPL-3.0**. It is loaded on demand only when a DWG file is opened. Other dependencies (pdf.js, pdf-lib, jsPDF, dxf-parser, rbush) are under permissive licenses.

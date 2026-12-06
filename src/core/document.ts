@@ -1,0 +1,553 @@
+import { DEFAULT_LINETYPES } from './linetypes';
+import type {
+  BlockDef,
+  DocSettings,
+  DrawingInfo,
+  DrawingJSON,
+  Entity,
+  Layer,
+  Linetype,
+  NewEntity,
+} from './types';
+
+export type Op =
+  | { k: 'ent'; id: string; before: Entity | null; after: Entity | null }
+  | { k: 'layer'; name: string; before: Layer | null; after: Layer | null }
+  | { k: 'block'; name: string; before: BlockDef | null; after: BlockDef | null }
+  | { k: 'lt'; name: string; before: Linetype | null; after: Linetype | null }
+  | { k: 'asset'; id: string; before: string | null; after: string | null }
+  | { k: 'settings'; before: DocSettings; after: DocSettings }
+  | { k: 'info'; before: DrawingInfo; after: DrawingInfo };
+
+export interface ChangeSet {
+  /** Entity ids that were added, removed or modified. */
+  entities: Set<string>;
+  added: Set<string>;
+  removed: Set<string>;
+  layers: boolean;
+  blocks: Set<string>;
+  linetypes: boolean;
+  settings: boolean;
+  info: boolean;
+  assets: boolean;
+  /** Whole drawing replaced (load/new). */
+  full: boolean;
+}
+
+interface HistoryEntry {
+  label: string;
+  ops: Op[];
+}
+
+type Listener<T> = (arg: T) => void;
+
+export const DEFAULT_SETTINGS: DocSettings = {
+  units: 'mm',
+  ltscale: 1,
+  symbolScale: 1,
+  textHeight: 2.5,
+  currentLayer: '0',
+  gridSpacing: 10,
+  snapSpacing: 2.5,
+  arrowSize: 3,
+  tagCounters: {},
+  revision: '1',
+};
+
+export function defaultLayer(name: string, color = 'FG', linetype = 'CONTINUOUS', lineweight = 0.25): Layer {
+  return { name, color, linetype, lineweight, on: true, frozen: false, locked: false, plot: true };
+}
+
+const emptyChanges = (): ChangeSet => ({
+  entities: new Set(),
+  added: new Set(),
+  removed: new Set(),
+  layers: false,
+  blocks: new Set(),
+  linetypes: false,
+  settings: false,
+  info: false,
+  assets: false,
+  full: false,
+});
+
+const clone = <T>(o: T): T => (o === null || o === undefined ? o : structuredClone(o));
+
+/**
+ * The drawing database. All mutations go through methods here so they are undoable
+ * and broadcast as a ChangeSet. Entity objects must be treated as immutable: to change
+ * one, build a new object and call update()/modify().
+ */
+export class Drawing {
+  entities = new Map<string, Entity>();
+  layers = new Map<string, Layer>();
+  linetypes = new Map<string, Linetype>();
+  blocks = new Map<string, BlockDef>();
+  assets = new Map<string, string>();
+  settings: DocSettings = clone(DEFAULT_SETTINGS);
+  info: DrawingInfo = { title: 'Untitled', source: 'new' };
+
+  private nextId = 1;
+  private zMax = 0;
+  private zMin = 0;
+  private depth = 0;
+  private txOps = new Map<string, Op>();
+  private txChanges = emptyChanges();
+  private group: HistoryEntry | null = null;
+  private groupDepth = 0;
+  private undoStack: HistoryEntry[] = [];
+  private redoStack: HistoryEntry[] = [];
+  private listeners = new Map<string, Set<Listener<any>>>();
+  private sortedCache: Entity[] | null = null;
+  /** Incremented on every committed change; useful for dirty checks. */
+  revision = 0;
+  /** Revision at last save. */
+  savedRevision = 0;
+  historyLimit = 300;
+
+  constructor(empty = false) {
+    if (!empty) this.resetToDefault();
+  }
+
+  // ------------------------------------------------------------ events
+  on(ev: 'change', fn: Listener<ChangeSet>): () => void;
+  on(ev: 'history', fn: Listener<void>): () => void;
+  on(ev: string, fn: Listener<any>): () => void {
+    let s = this.listeners.get(ev);
+    if (!s) this.listeners.set(ev, (s = new Set()));
+    s.add(fn);
+    return () => s!.delete(fn);
+  }
+
+  private emit(ev: string, arg?: unknown) {
+    this.listeners.get(ev)?.forEach((fn) => {
+      try {
+        fn(arg);
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  }
+
+  get dirty(): boolean {
+    return this.revision !== this.savedRevision;
+  }
+
+  // ------------------------------------------------------------ ids
+  newId(): string {
+    return (this.nextId++).toString(36).toUpperCase();
+  }
+
+  // ------------------------------------------------------- transactions
+  /** Run fn as one atomic, undoable change. Nested calls join the outer transaction. */
+  tx<T>(label: string, fn: () => T): T {
+    this.depth++;
+    let ok = false;
+    try {
+      const r = fn();
+      ok = true;
+      return r;
+    } finally {
+      this.depth--;
+      if (this.depth === 0) {
+        if (ok) this.commit(label);
+        else this.rollback();
+      }
+    }
+  }
+
+  /** Begin an undo group: all transactions until endGroup() undo as one step. */
+  beginGroup(label: string) {
+    if (this.groupDepth++ === 0) this.group = { label, ops: [] };
+  }
+
+  endGroup() {
+    if (this.groupDepth === 0) return;
+    if (--this.groupDepth === 0 && this.group) {
+      const g = this.group;
+      this.group = null;
+      if (g.ops.length) this.pushHistory(g);
+    }
+  }
+
+  private pushHistory(e: HistoryEntry) {
+    this.undoStack.push(e);
+    if (this.undoStack.length > this.historyLimit) this.undoStack.shift();
+    this.redoStack = [];
+    this.emit('history');
+  }
+
+  private commit(label: string) {
+    const ops = [...this.txOps.values()].filter((o) => !opIsNoop(o));
+    const changes = this.txChanges;
+    this.txOps = new Map();
+    this.txChanges = emptyChanges();
+    if (!ops.length && !changes.entities.size) return;
+    if (ops.length) {
+      if (this.group) this.group.ops.push(...ops);
+      else this.pushHistory({ label, ops });
+    }
+    this.revision++;
+    this.sortedCache = null;
+    this.emit('change', changes);
+  }
+
+  private rollback() {
+    const ops = [...this.txOps.values()];
+    const changes = this.txChanges;
+    this.txOps = new Map();
+    this.txChanges = emptyChanges();
+    for (let i = ops.length - 1; i >= 0; i--) this.applyOp(ops[i], 'before', changes);
+    this.sortedCache = null;
+    if (changes.entities.size || changes.layers || changes.blocks.size) this.emit('change', changes);
+  }
+
+  private record(key: string, op: Op) {
+    if (this.depth === 0) {
+      this.tx('Edit', () => this.record(key, op));
+      return;
+    }
+    const prev = this.txOps.get(key);
+    if (prev) {
+      (prev as any).after = (op as any).after;
+    } else {
+      this.txOps.set(key, op);
+    }
+    this.applyOp(op, 'after', this.txChanges);
+  }
+
+  private applyOp(op: Op, which: 'before' | 'after', ch: ChangeSet) {
+    const val = clone((op as any)[which]);
+    switch (op.k) {
+      case 'ent': {
+        const existed = this.entities.has(op.id);
+        if (val) {
+          this.entities.set(op.id, val);
+          if (!existed) {
+            ch.added.add(op.id);
+            ch.removed.delete(op.id);
+          }
+          const z = (val as Entity).z ?? 0;
+          if (z > this.zMax) this.zMax = z;
+          if (z < this.zMin) this.zMin = z;
+        } else {
+          this.entities.delete(op.id);
+          if (existed) {
+            ch.removed.add(op.id);
+            ch.added.delete(op.id);
+          }
+        }
+        ch.entities.add(op.id);
+        this.sortedCache = null;
+        break;
+      }
+      case 'layer':
+        if (val) this.layers.set(op.name, val);
+        else this.layers.delete(op.name);
+        ch.layers = true;
+        break;
+      case 'block':
+        if (val) this.blocks.set(op.name, val);
+        else this.blocks.delete(op.name);
+        ch.blocks.add(op.name);
+        break;
+      case 'lt':
+        if (val) this.linetypes.set(op.name, val);
+        else this.linetypes.delete(op.name);
+        ch.linetypes = true;
+        break;
+      case 'asset':
+        if (val) this.assets.set(op.id, val);
+        else this.assets.delete(op.id);
+        ch.assets = true;
+        break;
+      case 'settings':
+        this.settings = val;
+        ch.settings = true;
+        break;
+      case 'info':
+        this.info = val;
+        ch.info = true;
+        break;
+    }
+  }
+
+  // ------------------------------------------------------------- undo
+  canUndo() {
+    return this.undoStack.length > 0;
+  }
+  canRedo() {
+    return this.redoStack.length > 0;
+  }
+  undoLabel() {
+    return this.undoStack[this.undoStack.length - 1]?.label;
+  }
+  redoLabel() {
+    return this.redoStack[this.redoStack.length - 1]?.label;
+  }
+
+  undo(): string | null {
+    const e = this.undoStack.pop();
+    if (!e) return null;
+    const ch = emptyChanges();
+    for (let i = e.ops.length - 1; i >= 0; i--) this.applyOp(e.ops[i], 'before', ch);
+    this.redoStack.push(e);
+    this.revision++;
+    this.sortedCache = null;
+    this.emit('change', ch);
+    this.emit('history');
+    return e.label;
+  }
+
+  redo(): string | null {
+    const e = this.redoStack.pop();
+    if (!e) return null;
+    const ch = emptyChanges();
+    for (const op of e.ops) this.applyOp(op, 'after', ch);
+    this.undoStack.push(e);
+    this.revision++;
+    this.sortedCache = null;
+    this.emit('change', ch);
+    this.emit('history');
+    return e.label;
+  }
+
+  clearHistory() {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.emit('history');
+  }
+
+  // --------------------------------------------------------- entities
+  get(id: string): Entity | undefined {
+    return this.entities.get(id);
+  }
+
+  /** Add an entity (id and z assigned when missing). Returns the stored entity. */
+  add<T extends NewEntity>(e: T): Entity {
+    const ent = clone(e) as Entity;
+    if (!ent.id || this.entities.has(ent.id)) ent.id = this.newId();
+    if (ent.z === undefined) ent.z = ++this.zMax;
+    if (!ent.layer) ent.layer = this.settings.currentLayer || '0';
+    if (!this.layers.has(ent.layer)) this.setLayer(defaultLayer(ent.layer));
+    this.record('e:' + ent.id, { k: 'ent', id: ent.id, before: null, after: ent });
+    return this.entities.get(ent.id)!;
+  }
+
+  addMany(list: NewEntity[]): Entity[] {
+    return this.tx('Add', () => list.map((e) => this.add(e)));
+  }
+
+  remove(id: string) {
+    const cur = this.entities.get(id);
+    if (!cur) return;
+    this.record('e:' + id, { k: 'ent', id, before: cur, after: null });
+  }
+
+  removeMany(ids: Iterable<string>) {
+    this.tx('Erase', () => {
+      for (const id of ids) this.remove(id);
+    });
+  }
+
+  /** Replace an entity (matched by id). */
+  update(e: Entity) {
+    const cur = this.entities.get(e.id);
+    if (!cur) return;
+    const next = clone(e);
+    if (next.z === undefined) next.z = cur.z;
+    this.record('e:' + e.id, { k: 'ent', id: e.id, before: cur, after: next });
+  }
+
+  /** Functional update: fn receives a deep copy and may mutate it or return a new object. */
+  modify(id: string, fn: (e: Entity) => Entity | void) {
+    const cur = this.entities.get(id);
+    if (!cur) return;
+    const copy = clone(cur);
+    const r = fn(copy);
+    this.update((r as Entity) ?? copy);
+  }
+
+  bringToFront(ids: Iterable<string>) {
+    this.tx('Bring to front', () => {
+      for (const id of ids) this.modify(id, (e) => void (e.z = ++this.zMax));
+    });
+  }
+
+  sendToBack(ids: Iterable<string>) {
+    this.tx('Send to back', () => {
+      for (const id of ids) this.modify(id, (e) => void (e.z = --this.zMin));
+    });
+  }
+
+  /** All entities sorted by draw order (cached). */
+  sorted(): Entity[] {
+    if (!this.sortedCache) this.sortedCache = [...this.entities.values()].sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+    return this.sortedCache;
+  }
+
+  // ------------------------------------------------------------ tables
+  setLayer(layer: Layer) {
+    this.record('l:' + layer.name, { k: 'layer', name: layer.name, before: this.layers.get(layer.name) ?? null, after: layer });
+  }
+
+  /** Delete a layer; entities on it are moved to layer '0'. */
+  deleteLayer(name: string) {
+    if (name === '0' || !this.layers.has(name)) return;
+    this.tx('Delete layer', () => {
+      for (const e of [...this.entities.values()]) if (e.layer === name) this.update({ ...e, layer: '0' });
+      if (this.settings.currentLayer === name) this.setSettings({ currentLayer: '0' });
+      this.record('l:' + name, { k: 'layer', name, before: this.layers.get(name)!, after: null });
+    });
+  }
+
+  renameLayer(from: string, to: string) {
+    const l = this.layers.get(from);
+    if (!l || from === '0' || this.layers.has(to) || !to) return;
+    this.tx('Rename layer', () => {
+      this.setLayer({ ...l, name: to });
+      for (const e of [...this.entities.values()]) if (e.layer === from) this.update({ ...e, layer: to });
+      if (this.settings.currentLayer === from) this.setSettings({ currentLayer: to });
+      this.record('l:' + from, { k: 'layer', name: from, before: l, after: null });
+    });
+  }
+
+  setBlock(def: BlockDef) {
+    this.record('b:' + def.name, { k: 'block', name: def.name, before: this.blocks.get(def.name) ?? null, after: def });
+  }
+
+  deleteBlock(name: string) {
+    const cur = this.blocks.get(name);
+    if (!cur) return;
+    this.record('b:' + name, { k: 'block', name, before: cur, after: null });
+  }
+
+  setLinetype(lt: Linetype) {
+    this.record('t:' + lt.name, { k: 'lt', name: lt.name, before: this.linetypes.get(lt.name) ?? null, after: lt });
+  }
+
+  setAsset(id: string, data: string | null) {
+    this.record('a:' + id, { k: 'asset', id, before: this.assets.get(id) ?? null, after: data });
+  }
+
+  setSettings(patch: Partial<DocSettings>) {
+    const prev = this.txOps.get('settings') as Extract<Op, { k: 'settings' }> | undefined;
+    const before = prev ? prev.before : this.settings;
+    this.record('settings', { k: 'settings', before, after: { ...this.settings, ...patch } });
+  }
+
+  setInfo(patch: Partial<DrawingInfo>) {
+    const prev = this.txOps.get('info') as Extract<Op, { k: 'info' }> | undefined;
+    const before = prev ? prev.before : this.info;
+    this.record('info', { k: 'info', before, after: { ...this.info, ...patch } });
+  }
+
+  /** Layer of an entity (falls back to '0'). */
+  layerOf(e: { layer: string }): Layer {
+    return this.layers.get(e.layer) ?? this.layers.get('0') ?? defaultLayer('0');
+  }
+
+  /** Next auto tag number for a prefix (does not persist; call bumpTag to consume). */
+  peekTag(prefix: string, start = 101): number {
+    return this.settings.tagCounters?.[prefix] ?? start;
+  }
+
+  bumpTag(prefix: string, start = 101): number {
+    const n = this.peekTag(prefix, start);
+    this.setSettings({ tagCounters: { ...(this.settings.tagCounters ?? {}), [prefix]: n + 1 } });
+    return n;
+  }
+
+  // -------------------------------------------------------- lifecycle
+  private resetToDefault() {
+    this.entities.clear();
+    this.layers.clear();
+    this.linetypes.clear();
+    this.blocks.clear();
+    this.assets.clear();
+    this.settings = clone(DEFAULT_SETTINGS);
+    this.info = { title: 'Untitled', source: 'new' };
+    this.layers.set('0', defaultLayer('0'));
+    for (const lt of DEFAULT_LINETYPES) this.linetypes.set(lt.name, clone(lt));
+    this.nextId = 1;
+    this.zMax = 0;
+    this.zMin = 0;
+  }
+
+  /** Make sure built-in linetypes and layer 0 exist (after imports). */
+  ensureDefaults() {
+    if (!this.layers.has('0')) this.layers.set('0', defaultLayer('0'));
+    for (const lt of DEFAULT_LINETYPES) if (!this.linetypes.has(lt.name)) this.linetypes.set(lt.name, clone(lt));
+  }
+
+  toJSON(): DrawingJSON {
+    return {
+      format: 'pidx',
+      version: 1,
+      info: clone(this.info),
+      settings: clone(this.settings),
+      layers: [...this.layers.values()].map(clone),
+      linetypes: [...this.linetypes.values()].map(clone),
+      blocks: [...this.blocks.values()].map(clone),
+      entities: this.sorted().map(clone),
+      assets: Object.fromEntries(this.assets),
+      nextId: this.nextId,
+    };
+  }
+
+  /** Replace the whole drawing (not undoable; clears history). */
+  load(json: DrawingJSON | Drawing) {
+    const j = json instanceof Drawing ? json.toJSON() : json;
+    this.resetToDefault();
+    this.info = clone(j.info ?? { title: 'Untitled' });
+    this.settings = { ...clone(DEFAULT_SETTINGS), ...clone(j.settings ?? {}) };
+    this.layers.clear();
+    for (const l of j.layers ?? []) this.layers.set(l.name, clone(l));
+    for (const lt of j.linetypes ?? []) this.linetypes.set(lt.name, clone(lt));
+    for (const b of j.blocks ?? []) this.blocks.set(b.name, clone(b));
+    for (const [k, val] of Object.entries(j.assets ?? {})) this.assets.set(k, val);
+    this.ensureDefaults();
+    let maxNum = 0;
+    let z = 0;
+    for (const e of j.entities ?? []) {
+      const ent = clone(e);
+      if (!ent.id || this.entities.has(ent.id)) ent.id = 'X' + (++maxNum).toString(36) + '_' + this.entities.size.toString(36);
+      ent.z = ++z;
+      if (!this.layers.has(ent.layer)) this.layers.set(ent.layer, defaultLayer(ent.layer));
+      this.entities.set(ent.id, ent);
+      const n = parseInt(ent.id, 36);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+    this.zMax = z;
+    this.zMin = 0;
+    this.nextId = Math.max(j.nextId ?? 1, maxNum + 1);
+    if (!this.layers.has(this.settings.currentLayer)) this.settings.currentLayer = '0';
+    this.sortedCache = null;
+    this.txOps = new Map();
+    this.txChanges = emptyChanges();
+    this.group = null;
+    this.groupDepth = 0;
+    this.depth = 0;
+    this.clearHistory();
+    this.revision++;
+    this.savedRevision = this.revision;
+    const ch = emptyChanges();
+    ch.full = true;
+    ch.layers = ch.linetypes = ch.settings = ch.info = ch.assets = true;
+    this.emit('change', ch);
+  }
+
+  /** Reset to an empty new drawing. */
+  newDrawing() {
+    const d = new Drawing();
+    this.load(d.toJSON());
+  }
+}
+
+function opIsNoop(o: Op): boolean {
+  const a = (o as any).before;
+  const b = (o as any).after;
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}

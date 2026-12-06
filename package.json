@@ -1,0 +1,29 @@
+{
+  "name": "pid-editor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser-based P&ID editor: open DWG/DXF/PDF drawings, edit with CAD tools and an ISA 5.1 symbol library, export PDF/DXF/SVG.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mlightcad/libredwg-web": "^0.9.10",
+    "dxf-parser": "^1.1.2",
+    "jspdf": "^4.2.1",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "rbush": "^4.0.1"
+  },
+  "devDependencies": {
+    "@types/rbush": "^4.0.0",
+    "playwright-core": "^1.65.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

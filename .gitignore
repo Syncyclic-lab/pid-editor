@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.log
+vite-dev.log
+smoke.png
+test-results/
+tests/**/out/
+tests/**/*.png
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
