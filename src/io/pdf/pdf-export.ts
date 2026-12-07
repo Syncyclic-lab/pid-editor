@@ -55,6 +55,20 @@ export interface PdfExportResult {
 
 /** Helvetica cap height / em. */
 export const HELV_CAP = 0.718;
+
+/** Liberation Sans Regular (SIL OFL, shipped with pdfjs-dist), loaded only when needed. */
+async function loadUnicodeFont(): Promise<Uint8Array> {
+  const proc = (globalThis as { process?: { versions?: { node?: string } } }).process;
+  if (typeof window === 'undefined' && proc?.versions?.node) {
+    const fs = 'node:fs/promises';
+    const { readFile } = (await import(/* @vite-ignore */ fs)) as { readFile: (u: URL) => Promise<Uint8Array> };
+    return new Uint8Array(await readFile(new URL('../../../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf', import.meta.url)));
+  }
+  const url = (await import('pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf?url')).default;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`font HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
 const MIN_LW_PT = 0.12;
 const NO_LW_MM = 0.18;
 
@@ -234,6 +248,16 @@ class Writer {
   }
 
   private encOk = new Map<number, boolean>();
+  /** True when the current font cannot encode some character of `s`. */
+  needsWiderFont(s: string): boolean {
+    return this.sanitize(s) !== s.replace(/[\u0000-\u001f\u007f]/g, ' ');
+  }
+  /** Switch the text font (e.g. to an embedded Unicode font). */
+  setFont(font: PDFFont, fontName: string) {
+    this.font = font;
+    this.fontName = fontName;
+    this.encOk.clear();
+  }
   private sanitize(s: string): string {
     let out = '';
     for (const ch of s.replace(/[\u0000-\u001f\u007f]/g, ' ')) {
@@ -451,7 +475,7 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
     if (maskIdx.length) {
       if (!inp.pdfjs || !srcBytes) warnings.push(`${maskIdx.length} deleted/modified original item(s) could not be masked (PDF engine unavailable).`);
       else {
-        progress('Computing white-out masksâ€¦');
+        progress('Computing white-out masks…');
         const src = await openPdfDocument(inp.pdfjs, srcBytes);
         try {
           const vec = await importPageVectors(inp.pdfjs, src, { ...tracking.opts, mode: 'vector' });
@@ -477,13 +501,31 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
 
   // ------------------------------------------------ draw
   const imageAssets = new Set<string>();
-  for (const e of toDraw) for (const p of primsOf(e)) if (p.k === 'image') imageAssets.add(p.asset);
+  let wideText = false;
+  for (const e of toDraw)
+    for (const p of primsOf(e)) {
+      if (p.k === 'image') imageAssets.add(p.asset);
+      else if (p.k === 'text' && !wideText && w.needsWiderFont(p.text)) wideText = true;
+    }
+  if (wideText) {
+    // Helvetica (WinAnsi) cannot encode some characters: embed a subset of Liberation Sans
+    // (metric-compatible with Helvetica; Latin, Greek and Cyrillic).
+    try {
+      const bytes = await loadUnicodeFont();
+      const fontkit = (await import('@pdf-lib/fontkit')).default;
+      pdf.registerFontkit(fontkit);
+      const uf = await pdf.embedFont(bytes, { subset: true });
+      w.setFont(uf, page.node.newFontDictionary('FU', uf.ref).toString());
+    } catch (e) {
+      warnings.push(`Unicode font unavailable (${(e as Error).message}); unsupported characters are written as '?'.`);
+    }
+  }
   await w.prepareImages(imageAssets);
   let count = 0;
   for (const e of toDraw) {
     w.prims(primsOf(e), (c) => colorOf(c, e));
     if (++count % 20000 === 0) {
-      progress(`Writing PDFâ€¦ ${count.toLocaleString()} / ${toDraw.length.toLocaleString()}`);
+      progress(`Writing PDF… ${count.toLocaleString()} / ${toDraw.length.toLocaleString()}`);
       await yieldToUI();
     }
   }
@@ -494,17 +536,17 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
   page.node.addContentStream(ref);
 
   if (opts.embed) {
-    progress('Embedding editable drawingâ€¦');
+    progress('Embedding editable drawing…');
     const json = JSON.stringify(doc.toJSON());
     const name = inp.pidxName ?? `${(doc.info.fileName || title).replace(/\.[^.]+$/, '')}.pidx`;
     await pdf.attach(new TextEncoder().encode(json), name, {
       mimeType: 'application/json',
-      description: 'P&ID Studio drawing â€“ open this PDF in P&ID Studio to edit it losslessly',
+      description: 'P&ID Studio drawing – open this PDF in P&ID Studio to edit it losslessly',
       creationDate: now,
       modificationDate: now,
     });
   }
-  progress('Saving PDFâ€¦');
+  progress('Saving PDF…');
   const bytes = await pdf.save({ useObjectStreams: true });
   return {
     bytes,

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@mlightcad/libredwg-web": "^0.9.10",
+    "@pdf-lib/fontkit": "^1.1.1",
     "dxf-parser": "^1.1.2",
     "jspdf": "^4.2.1",
     "pdf-lib": "^1.17.1",

@@ -4,6 +4,7 @@
 import type { Drawing } from '../core/document';
 import type { Vec2 } from '../core/geom';
 import type { Entity } from '../core/types';
+import { closeAllDialogs } from '../ui/dialog';
 import type { App } from './app';
 
 export class CancelError extends Error {
@@ -184,6 +185,7 @@ export class CommandContext {
   cancel() {
     this.cancelled = true;
     this.app.input.cancelPending();
+    closeAllDialogs();
   }
 
   cleanup() {

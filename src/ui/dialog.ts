@@ -20,6 +20,11 @@ export interface DialogOpts {
 
 let openCount = 0;
 export const isDialogOpen = () => openCount > 0;
+const openClosers = new Set<() => void>();
+/** Dismiss every open modal dialog (each resolves as cancelled). Used when a command is cancelled. */
+export function closeAllDialogs() {
+  for (const c of [...openClosers]) c();
+}
 
 /** Show a modal dialog. Resolves with the clicked button value, or null when dismissed. */
 export function openDialog(o: DialogOpts): Promise<string | null> {
@@ -33,10 +38,13 @@ export function openDialog(o: DialogOpts): Promise<string | null> {
       if (v !== null && o.validate && !(await o.validate(v))) return;
       done = true;
       openCount--;
+      openClosers.delete(dismiss);
       backdrop.remove();
       document.removeEventListener('keydown', onKey, true);
       resolve(v);
     };
+    const dismiss = () => void close(null);
+    openClosers.add(dismiss);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();

@@ -87,7 +87,7 @@ describe('PDF export', () => {
     const texts = await textOf(r.bytes);
     expect(texts.join('|')).toContain('PUMP P-101');
     expect(texts.join('|')).toContain('ROTATED TAG');
-    expect(texts.join('|')).toContain('?p 5 bar ±1');
+    expect(texts.join('|')).toContain('Δp 5 bar ±1');
     // lossless attachment
     const pdfjs = await nodePdfJs();
     const pdf = await openPdfDocument(pdfjs, r.bytes);
