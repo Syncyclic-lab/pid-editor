@@ -1,0 +1,17 @@
+/* AutoCAD file I/O dialogs */
+.cad-io-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  padding: 6px 9px;
+  margin-bottom: 4px;
+}
+.cad-io-note b {
+  color: var(--text);
+  font-family: var(--mono);
+  font-weight: 600;
+}

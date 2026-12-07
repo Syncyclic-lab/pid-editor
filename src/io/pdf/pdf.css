@@ -1,0 +1,79 @@
+/* PDF / SVG / PNG module: print preview dialog. */
+
+.pdfpv {
+  display: flex;
+  gap: 12px;
+  min-height: 420px;
+}
+
+.pdfpv-side {
+  width: 210px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.pdfpv-side label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--muted);
+}
+
+.pdfpv-side label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+
+.pdfpv-side select,
+.pdfpv-side input[type='number'] {
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 3px 5px;
+  font: inherit;
+}
+
+.pdfpv-info {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: auto;
+  white-space: pre-line;
+}
+
+.pdfpv-stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: repeating-conic-gradient(var(--panel) 0 25%, var(--bg) 0 50%) 0 0 / 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 14px;
+  position: relative;
+  overflow: hidden;
+}
+
+.pdfpv-stage canvas {
+  max-width: 100%;
+  max-height: 64vh;
+  background: #fff;
+  box-shadow: var(--shadow);
+}
+
+.pdfpv-msg {
+  position: absolute;
+  inset: auto 0 6px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 11px;
+}
