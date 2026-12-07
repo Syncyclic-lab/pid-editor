@@ -4,7 +4,7 @@ A browser-based editor for **piping & instrumentation diagrams**. Open a client'
 
 It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D P&ID work (command line with aliases, object snaps, ortho/polar, grips, layers, blocks and attributes) and adds P&ID-specific tools on top.
 
-**Live app:** https://&lt;owner&gt;.github.io/pid-editor/
+**Live app:** https://syncyclic-lab.github.io/pid-editor/
 
 ## Features
 
