@@ -76,6 +76,15 @@ export class Renderer {
   pickbox = 5;
   crosshairSize = 0; // 0 = full screen
   lastFrameMs = 0;
+  /** Duration of the last full redraw of the main layer (ms). */
+  lastFullMs = 0;
+  /** Full redraws slower than this use the cached frame while panning/zooming. */
+  interactiveThresholdMs = 12;
+  /** True when the pending main redraw was caused by something other than a view change. */
+  private contentDirty = true;
+  private snap: HTMLCanvasElement | null = null;
+  private snapView: { scale: number; ox: number; oy: number } | null = null;
+  private settleTimer = 0;
 
   constructor(
     private container: HTMLElement,
@@ -90,7 +99,7 @@ export class Renderer {
     container.append(this.main, this.over);
     this.mctx = this.main.getContext('2d')!;
     this.octx = this.over.getContext('2d')!;
-    view.onChange = () => this.requestRender();
+    view.onChange = () => this.requestViewRender();
     doc.on('change', (ch) => {
       if (ch.assets || ch.full) this.images.clear();
       this.requestRender();
@@ -115,11 +124,20 @@ export class Renderer {
       c.style.width = w + 'px';
       c.style.height = h + 'px';
     }
+    this.snapView = null;
     if (this.view.width !== w || this.view.height !== h) this.view.resize(w, h);
     this.requestRender();
   }
 
   requestRender() {
+    this.contentDirty = true;
+    this.mainDirty = true;
+    this.overDirty = true;
+    this.schedule();
+  }
+
+  /** Redraw after a pure view change (pan / zoom). */
+  requestViewRender() {
     this.mainDirty = true;
     this.overDirty = true;
     this.schedule();
@@ -135,7 +153,10 @@ export class Renderer {
     this.raf = requestAnimationFrame(() => {
       this.raf = 0;
       const t0 = performance.now();
-      if (this.mainDirty) this.drawMain();
+      if (this.mainDirty) {
+        if (!this.contentDirty && this.canDrawFast()) this.drawFast();
+        else this.drawMain();
+      }
       if (this.overDirty) this.drawOverlay();
       this.lastFrameMs = performance.now() - t0;
     });
@@ -167,8 +188,44 @@ export class Renderer {
     return { dpr: this.dpr, fg: c.fg, bg: c.bg, lwDisplay: this.lwDisplay, getImage: this.getImage };
   }
 
-  private drawMain() {
+  private canDrawFast(): boolean {
+    return !!this.snap && !!this.snapView && this.lastFullMs > this.interactiveThresholdMs;
+  }
+
+  /** Show the last full frame transformed to the new view, then schedule a full redraw once the view settles. */
+  private drawFast() {
     this.mainDirty = false;
+    const s0 = this.snapView!;
+    const v = this.view;
+    const k = v.scale / s0.scale;
+    const ctx = this.mctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = this.colors.bg;
+    ctx.fillRect(0, 0, this.main.width, this.main.height);
+    ctx.setTransform(k, 0, 0, k, (v.ox - s0.ox * k) * this.dpr, (v.oy - s0.oy * k) * this.dpr);
+    ctx.drawImage(this.snap!, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    clearTimeout(this.settleTimer);
+    this.settleTimer = window.setTimeout(() => this.requestRender(), 120);
+  }
+
+  private saveSnap() {
+    if (!this.snap) this.snap = document.createElement('canvas');
+    if (this.snap.width !== this.main.width || this.snap.height !== this.main.height) {
+      this.snap.width = this.main.width;
+      this.snap.height = this.main.height;
+    }
+    const sc = this.snap.getContext('2d')!;
+    sc.setTransform(1, 0, 0, 1, 0, 0);
+    sc.drawImage(this.main, 0, 0);
+    this.snapView = { scale: this.view.scale, ox: this.view.ox, oy: this.view.oy };
+  }
+
+  private drawMain() {
+    const t0 = performance.now();
+    this.mainDirty = false;
+    this.contentDirty = false;
+    clearTimeout(this.settleTimer);
     const ctx = this.mctx;
     const c = this.colors;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -188,6 +245,9 @@ export class Renderer {
       h(ctx, this.view, this.dpr);
       ctx.restore();
     }
+    this.lastFullMs = performance.now() - t0;
+    if (this.lastFullMs > this.interactiveThresholdMs) this.saveSnap();
+    else this.snapView = null;
   }
 
   private drawGrid(ctx: CanvasRenderingContext2D) {

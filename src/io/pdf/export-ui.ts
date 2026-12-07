@@ -8,7 +8,8 @@ import { h } from '../../ui/dom';
 import { closePdfDocument } from './import';
 import { getPdfJs } from './import-ui';
 import { DEFAULT_PLOT, PAPERS, scaleLabel } from './layout';
-import { type PdfExportOptions, type PdfExportResult, buildPdf, readTracking } from './pdf-export';
+import type { PdfExportOptions, PdfExportResult } from './pdf-export';
+import { readTracking } from './tracking';
 import { DEFAULT_PNG, type PngExportOptions, buildPng } from './png-export';
 import { DEFAULT_SVG, type SvgExportOptions, buildSvg } from './svg-export';
 import { loadPrefs, savePrefs } from './util';
@@ -126,6 +127,7 @@ export async function pdfOptionsDialog(app: App, title = 'Plot to PDF'): Promise
 export async function exportPdf(app: App, o: PdfExportOptions, showBusy = true): Promise<PdfExportResult> {
   const needEngine = o.overlay && !!readTracking(app.doc);
   const pdfjs = needEngine ? await getPdfJs().catch(() => null) : null;
+  const { buildPdf } = await import('./pdf-export');
   return buildPdf({
     doc: app.doc,
     opts: o,

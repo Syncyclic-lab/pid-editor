@@ -30,6 +30,18 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 - Revision clouds and deltas. Change tracking: take a baseline after importing a client drawing, then highlight and auto-cloud everything you changed.
 - Equipment, instrument, valve and line lists, exportable as CSV.
 
+## Performance
+
+Measured in headless Edge on a desktop PC with synthetic P&ID content (pipes with flow arrows, lines, text, valve and instrument symbols):
+
+| Entities | Full redraw | Pan/zoom frame | Undo of a 25% erase | DXF export / re-import | PDF export |
+|---|---|---|---|---|---|
+| 5,000 | 4 ms | 4 ms | 6 ms | 41 ms / 53 ms | 84 ms |
+| 20,000 | 16 ms | < 1 ms | 22 ms | 119 ms / 155 ms | 261 ms |
+| 50,000 | 47 ms | < 1 ms | 52 ms | 358 ms / 552 ms | 645 ms |
+
+Large drawings pan and zoom against the last rendered frame and redraw fully once the view settles. The app downloads about 670 KB on first load; the DWG reader (7.7 MB WebAssembly), pdf.js and the PDF writer load only when first used.
+
 ## Development
 
 ```powershell

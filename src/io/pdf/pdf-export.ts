@@ -13,6 +13,8 @@ import { arcToCubics } from './curves';
 import { type ImportTracking, type PdfJsLike, closePdfDocument, entityHash, importPageVectors, importedId, openPdfDocument } from './import';
 import { type Layout, type PlotOptions, type PrimsOf, computeLayout, defaultPrimsOf, isRevisionLayer, plotEntities, plotExtents, plottable } from './layout';
 import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE } from './options';
+import { readTracking } from './tracking';
+export { readTracking };
 import { PT_PER_MM, dataUrlToBytes, dataUrlToText, hexToRgb01, yieldToUI } from './util';
 
 export interface PdfExportOptions extends PlotOptions {
@@ -78,17 +80,6 @@ const n3 = (v: number) => {
 };
 
 /** Import tracking written by the PDF importer (null when the drawing did not come from a PDF). */
-export function readTracking(doc: Drawing): ImportTracking | null {
-  const a = doc.assets.get(ASSET_PDF_IMPORT);
-  if (!a || !doc.assets.has(ASSET_PDF_SOURCE)) return null;
-  try {
-    const t = JSON.parse(dataUrlToText(a)) as ImportTracking;
-    return t && t.v === 1 && Array.isArray(t.hashes) ? t : null;
-  } catch {
-    return null;
-  }
-}
-
 type ColorFn = (c: string, e: Entity | null) => string;
 
 /** Low-level content stream writer (world -> page points). */
