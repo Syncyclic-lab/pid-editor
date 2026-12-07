@@ -1,0 +1,30 @@
+// 24x24 stroke icons (inner SVG markup, stroke = currentColor) for the library module.
+
+export const LIB_ICONS: Record<string, string> = {
+  library: '<rect x="3" y="3" width="7.5" height="7.5" rx="1"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1"/><path d="M14 15.2l2.6 1.3-2.6 1.3zM21 15.2l-2.6 1.3 2.6 1.3z"/><path d="M13.5 16.5h1M19.5 16.5h1.5"/><circle cx="6.75" cy="6.75" r="2.2"/><path d="M5 17.25h3.5"/>',
+  insert: '<rect x="3" y="9" width="12" height="12" rx="1.5"/><path d="M6 15h6M9 12v6"/><path d="M14 3h7v7"/><path d="M21 3l-8 8"/>',
+  symbol: '<path d="M3 12h3M18 12h3"/><path d="M6 8v8l12-8v8z"/><path d="M12 12V5M9.5 5h5"/>',
+  block: '<rect x="3" y="3" width="12" height="12" rx="1.5"/><path d="M6.5 11.5l2-5 2 5M7.2 9.8h2.6"/><path d="M18 14v7M14.5 17.5h7"/>',
+  bredefine: '<rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M20 12a6 6 0 01-9.5 6.5"/><path d="M20 12V8.5M20 12h-3.5"/><path d="M10.5 18.5V21M10.5 18.5H13"/>',
+  rename: '<path d="M4 17V9.5a2.5 2.5 0 015 0V17M4 13h5"/><path d="M12 9v8M12 13a2.2 2.2 0 104.4 0 2.2 2.2 0 00-4.4 0"/><path d="M19.5 5v14M17.5 5h4M17.5 19h4"/>',
+  purge: '<path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/>',
+  attedit: '<path d="M3 8.5L8.5 3H14v5.5L8.5 14 3 8.5z"/><circle cx="11" cy="6" r="1"/><path d="M13 21l1-3.5 6.5-6.5 2.5 2.5-6.5 6.5z"/>',
+  attdisp: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M9.8 3.5h4.4"/>',
+  attsync: '<path d="M3 8.5L8.5 3H14v5.5L8.5 14 3 8.5z"/><path d="M21 15a5 5 0 01-8.6 3.4M13 19v-2.5h2.5"/><path d="M13.5 13.5a5 5 0 017.4-.4M21 11v2.5h-2.5"/>',
+  attdef: '<path d="M3 8.5L8.5 3H14v5.5L8.5 14 3 8.5z"/><path d="M15 15h6M18 12v6"/><path d="M5 21h7"/>',
+  titleblock: '<rect x="2.5" y="4" width="19" height="16" rx="1"/><rect x="11" y="13" width="10.5" height="7"/><path d="M11 16h10.5M15 13v3"/>',
+  libsave: '<rect x="3" y="3" width="7.5" height="7.5" rx="1"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1"/><path d="M17.5 3v10M13.5 9l4 4 4-4"/><path d="M13.5 17h8v4h-8z"/>',
+  libexport: '<path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><rect x="4" y="15" width="16" height="6" rx="1"/><path d="M8 18h2M14 18h2"/>',
+  libimport: '<path d="M12 3v12M7.5 10.5L12 15l4.5-4.5"/><rect x="4" y="15" width="16" height="6" rx="1"/><path d="M8 18h2M14 18h2"/>',
+  libdwg: '<path d="M5 3h9l5 5v13H5z"/><path d="M14 3v5h5"/><path d="M8 17v-5h1.5a2.5 2.5 0 010 5zM13 12l1.5 5 1.5-5"/>',
+  // quick symbol buttons
+  gate: '<path d="M2 12h3M19 12h3"/><path d="M5 7v10l14-10v10z"/>',
+  globe: '<path d="M2 12h3M19 12h3"/><path d="M5 7v10l14-10v10z"/><circle cx="12" cy="12" r="2" fill="currentColor"/>',
+  check: '<path d="M2 12h3M19 12h3"/><path d="M5 7v10l14-10v10z"/><path d="M12 12L5 7" /><path d="M5 17l7-5" fill="currentColor"/><path d="M12 12l7 5V7z" fill="currentColor" fill-opacity=".9"/>',
+  control: '<path d="M2 16h3M19 16h3"/><path d="M5 12v8l14-8v8z"/><path d="M12 16V8"/><path d="M7 8a5 5 0 0110 0z"/>',
+  bubble: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16"/>',
+  pump: '<circle cx="11" cy="13" r="7"/><path d="M11 6h10v4"/><path d="M6 19l-2 3h14l-2-3"/>',
+  vessel: '<path d="M7 7a5 3 0 0110 0v10a5 3 0 01-10 0z"/><path d="M12 2v2.5M12 19.5V22"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/>',
+  menu: '<circle cx="12" cy="5.5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="18.5" r="1.4" fill="currentColor"/>',
+};
