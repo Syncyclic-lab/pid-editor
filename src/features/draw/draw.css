@@ -1,0 +1,179 @@
+/* Draw & annotation module styles. */
+
+/* ------------------------------------------------------------ in-place text editors */
+.canvas-host .draw-inline-edit {
+  position: absolute;
+  z-index: 5;
+  margin: 0;
+  border: 1px dashed var(--accent);
+  border-radius: 2px;
+  outline: none;
+  padding-top: 0;
+  padding-bottom: 0;
+  background: transparent;
+  box-shadow: none;
+  min-width: 0;
+  resize: none;
+  overflow: hidden;
+  caret-color: var(--accent);
+  white-space: pre;
+  box-sizing: border-box;
+  /* the canvas cursor is hidden ("cursor: none"); show a text cursor over the editor */
+  cursor: text;
+  will-change: transform;
+}
+.canvas-host .draw-inline-edit:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.canvas-host .draw-inline-edit.block {
+  border-style: solid;
+}
+.canvas-host .draw-inline-edit::selection {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* ------------------------------------------------------------ find & replace panel */
+.draw-find {
+  position: fixed;
+  z-index: 900;
+  width: 340px;
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow, 0 8px 30px rgba(0, 0, 0, 0.4));
+  font-size: 12.5px;
+}
+.draw-find-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 8px 6px 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  cursor: move;
+  user-select: none;
+}
+.draw-find-x {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.draw-find-x:hover {
+  color: var(--text);
+}
+.draw-find-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  min-height: 0;
+}
+.draw-find-row {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  align-items: center;
+  gap: 6px;
+}
+.draw-find-row > label {
+  color: var(--muted);
+}
+.draw-find-row input,
+.draw-find-row select {
+  width: 100%;
+  background: var(--input);
+}
+.draw-find-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-left: 64px;
+}
+.draw-find-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: var(--text);
+}
+.draw-find-chk input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.draw-find-btns {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.draw-find-btns .btn {
+  padding: 3px 10px;
+}
+.draw-find-status {
+  color: var(--muted);
+  min-height: 1.3em;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.draw-find-list {
+  flex: 1;
+  min-height: 60px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--input);
+  outline: none;
+}
+.draw-find-list:empty::before {
+  content: 'No results';
+  display: block;
+  padding: 8px;
+  color: var(--muted);
+  font-style: italic;
+}
+.draw-find-item {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.draw-find-item:last-child {
+  border-bottom: 0;
+}
+.draw-find-item:hover {
+  background: var(--panel2);
+}
+.draw-find-item.cur {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.draw-find-what {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.draw-find-layer {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draw-find-snip {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.draw-find-snip mark {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
