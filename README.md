@@ -39,6 +39,17 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 - Revision clouds and deltas. Change tracking: take a baseline after importing a client drawing, then highlight and auto-cloud everything you changed.
 - Equipment, instrument, valve and line lists, exportable as CSV.
 
+**PHA workspaces**
+- A switch at the top picks the workspace: **Edit** (the full ribbon), **PHA Prep** (noding) or **PHA Update** (live redlining during the review). The choice is kept with the drawing set.
+- **Nodes** hold a number and a name, up to 60 per study. Each node has its own color; after 15 nodes the colors repeat with a different line type (dashed, dotted, dash-dot), so all 60 are distinct. Highlight lines (`NODELINE`), areas (`NODEAREA`) and add node flags (`NODEFLAG`); `NODEERASE` removes a highlight.
+- **Redlines** in PHA Update go on a `REDLINE` layer: cloud, add, delete (X) and note with leader. After each markup a card ties it to a **recommendation** (`R-n`) or a **clarification** (`C-n`), or leaves it untagged; Enter re-uses the last reference. A bubble with the reference is drawn on the sheet.
+- The **PHA** panel lists recommendations, clarifications and untagged markups (filter by node) and the nodes with the sheets they appear on; click an entry to jump to its markup. Both lists export as CSV.
+- The register is saved with the drawing set (and in exported packages as `pha.json`) or inside a single drawing.
+
+**Live view (peer to peer)**
+- `LIVESHARE` (Share live, in PHA Update and Output) gives a link. Anyone who opens it watches the drawing as you work: redlines, node highlights, sheet changes, the PHA register and, if they choose, your view. Viewers cannot edit.
+- Browsers connect directly (WebRTC). Public Nostr relays are only used to find each other, and that exchange is encrypted with the secret key in the link. Nothing is uploaded to a server; closing the host tab ends the session.
+
 ## Performance
 
 Measured in headless Edge on a desktop PC with synthetic P&ID content (pipes with flow arrows, lines, text, valve and instrument symbols):

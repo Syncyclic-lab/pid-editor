@@ -119,6 +119,7 @@ export function installWorkspace(c: PhaCtx) {
   /** In PHA Update every drawing tool (and library symbol) draws on REDLINE; restored when leaving. */
   const syncLayer = () => {
     const doc = app.doc;
+    if (doc.readOnly) return; // live view: the host's layers and settings arrive as they are
     const w = store.reg.workspace;
     if (w === 'update') {
       if (!doc.layers.has(REDLINE_LAYER)) {

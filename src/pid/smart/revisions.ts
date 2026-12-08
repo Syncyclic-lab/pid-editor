@@ -375,6 +375,7 @@ function installAutoBaseline(app: App) {
   const attempt = () => {
     waiting = false;
     const doc = app.doc;
+    if (doc.readOnly) return;
     const src = doc.info.source;
     if (src !== 'dwg' && src !== 'dxf' && src !== 'pdf') return;
     if (readBaseline(doc) || !doc.entities.size || doc.canUndo()) return;

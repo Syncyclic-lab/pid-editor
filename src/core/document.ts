@@ -40,6 +40,20 @@ export interface ChangeSet {
   full: boolean;
 }
 
+/** Changes made elsewhere (a live session host), applied as-is: not undoable, never dirty. */
+export interface RemotePatch {
+  ents?: Entity[];
+  removed?: string[];
+  layers?: Layer[];
+  layersRemoved?: string[];
+  blocks?: BlockDef[];
+  blocksRemoved?: string[];
+  linetypes?: Linetype[];
+  assets?: Record<string, string | null>;
+  settings?: DocSettings;
+  info?: DrawingInfo;
+}
+
 export interface HistoryEntry {
   label: string;
   ops: Op[];
@@ -130,6 +144,8 @@ export class Drawing {
   /** Revision at last save. */
   savedRevision = 0;
   historyLimit = 300;
+  /** Refuse local edits (live view). Remote patches and load() still apply. */
+  readOnly = false;
 
   constructor(empty = false) {
     if (!empty) this.resetToDefault();
@@ -231,6 +247,7 @@ export class Drawing {
   }
 
   private record(key: string, op: Op) {
+    if (this.readOnly) throw new Error('This is a read-only live view.');
     if (this.depth === 0) {
       this.tx('Edit', () => this.record(key, op));
       return;
@@ -666,6 +683,27 @@ export class Drawing {
     ch.layers = ch.linetypes = ch.settings = ch.info = ch.assets = true;
     this.emit('change', ch);
     this.emit('history');
+  }
+
+  /** Apply a patch received from a live session host (not undoable; keeps the drawing clean). */
+  applyRemote(p: RemotePatch) {
+    if (this.depth) throw new Error('Cannot apply a remote patch inside a transaction');
+    const ch = emptyChanges();
+    const put = (op: Op) => this.applyOp(op, 'after', ch);
+    for (const e of p.ents ?? []) put({ k: 'ent', id: e.id, before: null, after: e });
+    for (const id of p.removed ?? []) put({ k: 'ent', id, before: null, after: null });
+    for (const l of p.layers ?? []) put({ k: 'layer', name: l.name, before: null, after: l });
+    for (const n of p.layersRemoved ?? []) put({ k: 'layer', name: n, before: null, after: null });
+    for (const b of p.blocks ?? []) put({ k: 'block', name: b.name, before: null, after: b });
+    for (const n of p.blocksRemoved ?? []) put({ k: 'block', name: n, before: null, after: null });
+    for (const lt of p.linetypes ?? []) put({ k: 'lt', name: lt.name, before: null, after: lt });
+    for (const [id, data] of Object.entries(p.assets ?? {})) put({ k: 'asset', id, before: null, after: data });
+    if (p.settings) put({ k: 'settings', before: this.settings, after: p.settings });
+    if (p.info) put({ k: 'info', before: this.info, after: p.info });
+    this.sortedCache = null;
+    this.revision++;
+    this.savedRevision = this.revision;
+    this.emit('change', ch);
   }
 
   /** Reset to an empty new drawing. */

@@ -1,0 +1,116 @@
+/* Live view: host badge and share dialog, viewer banner and read-only chrome. */
+
+.live-badge {
+  color: #fff !important;
+  background: #c62828 !important;
+  border-radius: 3px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.live-dlg p {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+.live-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.live-url {
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.live-count {
+  font-weight: 600;
+  margin: 4px 0 10px;
+}
+.live-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.live-banner {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.live-banner .live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e53935;
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+.live-banner[data-state='wait'] .live-dot {
+  background: var(--warn);
+}
+.live-banner[data-state='bad'] .live-dot {
+  background: var(--muted);
+  animation: none;
+}
+.live-banner[data-state='bad'] .live-state {
+  white-space: normal;
+  max-width: 460px;
+}
+.live-banner .live-state,
+.live-banner .live-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-banner .live-where {
+  color: var(--muted);
+}
+.live-banner .live-sp {
+  flex: 1;
+}
+.live-banner button {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 4px;
+  padding: 3px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.live-banner button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.live-banner button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@keyframes live-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* a viewer only looks: no ribbon, workspace switch, editing toolbars or file buttons */
+body.live-viewer .ribbon,
+body.live-viewer .ws-switch,
+body.live-viewer .pha-toolbar,
+body.live-viewer .quick,
+body.live-viewer .pha-ptools button:first-child {
+  display: none !important;
+}
+body.live-viewer .dock.left,
+body.live-viewer .dock-handle.left {
+  display: none !important;
+}

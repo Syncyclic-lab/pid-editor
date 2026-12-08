@@ -16,6 +16,10 @@ src/
   io/        project.ts (.pidx save/open/autosave), cad/ (DXF/DWG), pdf/ (PDF/SVG/PNG)
   features/  draw/, modify/
   pid/       layers.ts (standard P&ID layers), library/ (symbols + panel), smart/ (P&ID tools)
+  pha/       PHA workspaces: register.ts (PhaStore: nodes, R-/C- items), styles.ts (60 node styles),
+             tools.ts (node + redline commands), tag-card.ts, panel.ts, workspace.ts, persistence.ts
+  live/      live view: protocol.ts (messages, ChangeTracker), transport.ts (Trystero / local),
+             host.ts (LIVESHARE), viewer.ts (#live= boot path)
   sheets/    drawing sets: store.ts (IndexedDB), manager.ts (SheetManager), navigator.ts, tabs.ts,
              titleblock.ts (DN/title/rev/tag extraction), export.ts (package splicing)
 ```
@@ -107,6 +111,25 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
 * Vectorizing runs in `io/pdf/vectorize.worker.ts` via `setVectorJobRunner`; when the worker is unavailable it runs inline.
 * `app.sheetScope` lets features (reports) iterate the edited sheets; `app.saveTransforms` lets modules adjust
   JSON on `.pidx` save (sheets embeds just the sheet's own source page).
+
+## PHA (`pha/`)
+* `PhaStore` holds the register (`workspace`, `nodes`, `items`, `current`); `window.pha` in the page. It is saved in
+  `SetMeta.pha` for a drawing set (and `pha.json` in exported packages) or `doc.info.props.pha` for a single drawing.
+* Node graphics carry `data['pha.node' | 'pha.kind' | 'pha.id']` on the `PHA-NODES` layer; redline markups carry
+  `data['rl.id' | 'rl.kind' | 'rl.type' | 'rl.ref' | 'rl.node']` on `REDLINE`. The panel indexes these per sheet.
+* Workspaces set `body.dataset.workspace`; Prep / Update hide the ribbon and show `.pha-toolbar`.
+
+## Live view (`live/`)
+* The host (`LIVESHARE`) joins a Trystero room (`appId 'pid-studio-live'`, room and password from the link
+  `#live=<room>.<key>`). It sends a `full` snapshot on join and whenever the drawing is replaced (`ChangeSet.full`,
+  e.g. a sheet switch), then `ops` patches built from change sets every 150 ms (only new assets are sent),
+  `pha` with the register, and `view` (visible world box) when the host's view changes.
+* A `#live=` URL boots the viewer path in `main.ts`: no autosave, no drawing sets, `app.run` limited to viewing
+  commands, `doc.readOnly` (local edits throw) and `PhaStore.readOnly`. Patches apply via `doc.applyRemote`,
+  which is not undoable and keeps the drawing clean. Modules that edit the drawing in the background must skip
+  when `doc.readOnly` is set.
+* Tests: `localStorage['pid-editor.live.transport'] = 'local'` switches to a BroadcastChannel transport
+  (`tests/live/e2e-live.mjs`; `LIVE_NET=1` runs it over the real peer-to-peer transport).
 
 ## UI
 * `shell.addButton(tab, group, { cmd: 'LINE', size: 'lg' | 'sm', label?, icon?, onClick?, el? })`.

@@ -58,11 +58,16 @@ export function normalizeRegister(r: Partial<PhaRegister> | null | undefined): P
 
 export class PhaStore {
   reg: PhaRegister = emptyRegister();
+  /** Set in a live view: the register is the host's and only load() changes it. */
+  readOnly = false;
   private listeners = new Set<(why: string) => void>();
 
   on(fn: (why: string) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+  private writable() {
+    if (this.readOnly) throw new Error('The PHA register is read-only in a live view.');
   }
   private changed(why: string) {
     for (const fn of [...this.listeners]) fn(why);
@@ -78,6 +83,7 @@ export class PhaStore {
 
   // ---------------------------------------------------------------- workspace
   setWorkspace(w: Workspace) {
+    this.writable();
     if (this.reg.workspace === w) return;
     this.reg.workspace = w;
     this.changed('workspace');
@@ -95,6 +101,7 @@ export class PhaStore {
   }
   /** Add a node (number defaults to the next free one). Throws past 60 nodes or on a duplicate number. */
   addNode(name: string, id?: string): PhaNode {
+    this.writable();
     if (this.reg.nodes.length >= NODE_MAX) throw new Error(`A PHA can have up to ${NODE_MAX} nodes.`);
     const nid = normalizeNodeId(id) ?? this.nextNodeId();
     if (this.node(nid)) throw new Error(`Node ${nid} already exists.`);
@@ -106,12 +113,14 @@ export class PhaStore {
     return node;
   }
   renameNode(id: string, name: string) {
+    this.writable();
     const n = this.node(id);
     if (!n) return;
     n.name = name.trim();
     this.changed('nodes');
   }
   setNodeStyle(id: string, style: NodeStyle | undefined) {
+    this.writable();
     const n = this.node(id);
     if (!n) return;
     if (style) n.style = style;
@@ -119,6 +128,7 @@ export class PhaStore {
     this.changed('nodes');
   }
   removeNode(id: string) {
+    this.writable();
     const i = this.reg.nodes.findIndex((n) => n.id === id);
     if (i < 0) return;
     this.reg.nodes.splice(i, 1);
@@ -150,6 +160,7 @@ export class PhaStore {
     return pre + (max + 1);
   }
   upsertItem(it: Omit<PhaItem, 'created'> & { created?: number }): PhaItem {
+    this.writable();
     const ref = it.ref.trim();
     if (!ref) throw new Error('A reference number is required.');
     let cur = this.item(ref);
@@ -162,12 +173,14 @@ export class PhaStore {
     return cur;
   }
   removeItem(ref: string) {
+    this.writable();
     const i = this.reg.items.findIndex((x) => x.ref === ref);
     if (i < 0) return;
     this.reg.items.splice(i, 1);
     this.changed('items');
   }
   setLast(last: { type: ItemType; ref: string } | undefined) {
+    this.writable();
     this.reg.current.last = last;
     this.changed('current');
   }

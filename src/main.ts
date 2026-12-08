@@ -1,6 +1,7 @@
 import './styles.css';
 import { App } from './app/app';
 import { registerBuiltins } from './app/builtin';
+import { parseLiveHash } from './live/protocol';
 import { clearAutosave, getAutosave, installAutosave, registerProjectIO } from './io/project';
 import { CommandLine } from './ui/commandline';
 import { confirmDialog, setBusy, toast } from './ui/dialog';
@@ -22,6 +23,14 @@ async function boot() {
   shell.bind(app);
   window.app = app;
   window.shell = shell;
+  // a #live=<room>.<key> link opens a read-only live view of someone else's drawing
+  const live = parseLiveHash(location.hash);
+  const viewer = live ? await import('./live/viewer') : null;
+  viewer?.prepareViewer(app);
+  window.addEventListener('hashchange', () => {
+    const next = parseLiveHash(location.hash);
+    if (next ? next.room !== live?.room || next.key !== live?.key : live) location.reload();
+  });
 
   // Ribbon skeleton (tabs and groups in display order). Feature modules add buttons to these.
   shell.addTab('home', 'Home', 10);
@@ -70,9 +79,11 @@ async function boot() {
     ['pid', async () => (await import('./pid')).registerPid],
     // after pdf-io: drawing sets take over opening PDFs
     ['sheets', async () => (await import('./sheets')).registerSheets],
+    // before pha: the PHA Update toolbar offers Share live
+    ['live', async () => (await import('./live')).registerLive],
     // after sheets: the PHA register follows the open drawing set
     ['pha', async () => (await import('./pha')).registerPha],
-  ];
+  ].filter(([name]) => !(live && (name === 'sheets' || name === 'live'))) as typeof modules;
   // Fetch all module chunks in parallel, then register in deterministic order.
   const loaded = await Promise.allSettled(modules.map(async ([name, load]) => ({ name, reg: await load() })));
   for (let i = 0; i < loaded.length; i++) {
@@ -196,7 +207,7 @@ async function boot() {
     e.preventDefault();
     document.body.classList.remove('dragging');
     const f = e.dataTransfer?.files?.[0];
-    if (!f) return;
+    if (!f || live) return;
     // let modules handle custom drops (e.g. library symbols) first
     if (e.defaultPrevented && (e as any).handled) return;
     const mode = app.doc.entities.size && !e.shiftKey ? ((await confirmDialog('Open file', `Open "${f.name}" as a new drawing? (Cancel to insert into the current drawing)`, 'Open')) ? 'open' : 'insert') : 'open';
@@ -204,8 +215,15 @@ async function boot() {
     await app.openFile(f, mode);
   });
 
-  installAutosave(app);
   app.view.fit({ minX: 0, minY: 0, maxX: 841, maxY: 594 }, 0.04, false);
+  if (viewer && live) {
+    app.message('Live view (read-only). You see the host’s changes as they happen.');
+    await viewer.startViewer(app, shell, live);
+    app.emit('ready');
+    document.body.classList.add('ready');
+    return;
+  }
+  installAutosave(app);
   app.message('Welcome to P&ID Studio. Open a DWG/DXF/PDF (Ctrl+O), or start drawing. Type HELP or press F1 for commands.');
 
   const saved = await getAutosave();
