@@ -60,3 +60,63 @@ describe('PHA register from untrusted sources', () => {
     expect(validStyle(null)).toBeUndefined();
   });
 });
+
+describe('undo restores only what a step changed in drawing info', () => {
+  const phaOf = (d: Drawing) => d.info.props?.pha;
+
+  it('a title rename undone and redone keeps the current PHA register', () => {
+    const d = new Drawing();
+    d.setInfoSilent({ props: { pha: 'P1' } });
+    d.setInfo({ title: 'Cooling water' });
+    d.setInfoSilent({ props: { ...d.info.props, pha: 'P2' } });
+    d.undo();
+    expect(d.info.title).toBe('Untitled');
+    expect(phaOf(d)).toBe('P2');
+    d.redo();
+    expect(d.info.title).toBe('Cooling water');
+    expect(phaOf(d)).toBe('P2');
+  });
+
+  it('a props write that copies the register (revision log) keeps the current one', () => {
+    const d = new Drawing();
+    d.setInfoSilent({ props: { pha: 'P1' } });
+    d.setInfo({ props: { ...(d.info.props ?? {}), revlog: '[1]' } });
+    d.setInfoSilent({ props: { ...d.info.props, pha: 'P2' } });
+    d.undo();
+    expect(d.info.props?.revlog).toBeUndefined();
+    expect(phaOf(d)).toBe('P2');
+    d.redo();
+    expect(d.info.props?.revlog).toBe('[1]');
+    expect(phaOf(d)).toBe('P2');
+  });
+
+  it('two info edits in one transaction end on the second, and undo returns to the start', () => {
+    const d = new Drawing();
+    d.tx('t', () => {
+      d.setInfo({ title: 'A' });
+      d.setInfo({ title: 'Untitled' });
+    });
+    expect(d.info.title).toBe('Untitled');
+    d.tx('t2', () => {
+      d.setInfo({ title: 'B' });
+      d.setInfo({ title: 'C' });
+    });
+    expect(d.info.title).toBe('C');
+    d.undo();
+    expect(d.info.title).toBe('Untitled');
+  });
+
+  it('a key removed by a step is removed again on redo and comes back on undo', () => {
+    const d = new Drawing();
+    d.setInfo({ fileName: 'a.pidx', props: { x: '1', y: '2' } });
+    d.setInfo({ fileName: undefined, props: { y: '2' } });
+    expect(d.info.fileName).toBeUndefined();
+    expect(d.info.props).toEqual({ y: '2' });
+    d.undo();
+    expect(d.info.fileName).toBe('a.pidx');
+    expect(d.info.props).toEqual({ x: '1', y: '2' });
+    d.redo();
+    expect('fileName' in d.info && d.info.fileName !== undefined).toBe(false);
+    expect(d.info.props).toEqual({ y: '2' });
+  });
+});

@@ -263,10 +263,14 @@ export class Drawing {
     } else {
       this.txOps.set(key, op);
     }
-    this.applyOp(op, 'after', this.txChanges);
+    this.applyOp(op, 'after', this.txChanges, true);
   }
 
-  private applyOp(op: Op, which: 'before' | 'after', ch: ChangeSet) {
+  /**
+   * Apply one side of an op. `live` = the op is being applied as it is recorded (or arrives from a
+   * live host): its snapshot is compared with the current state rather than with its other side.
+   */
+  private applyOp(op: Op, which: 'before' | 'after', ch: ChangeSet, live = false) {
     // Ops hold owned immutable snapshots, so we avoid re-cloning on every apply/undo/redo.
     const val = (op as any)[which];
     switch (op.k) {
@@ -329,10 +333,34 @@ export class Drawing {
         }
         break;
       }
-      case 'info':
-        this.info = val;
+      case 'info': {
+        // Only what this step changed is restored: metadata written outside undo (setInfoSilent,
+        // e.g. the PHA register in props) keeps its current value through undo and redo.
+        const other: DrawingInfo = live ? this.info : (op as any)[which === 'before' ? 'after' : 'before'];
+        const next: DrawingInfo = { ...this.info };
+        for (const k of new Set([...Object.keys(val), ...Object.keys(other)]) as Set<keyof DrawingInfo>) {
+          if (k === 'props' || deepEqual(val[k], other[k])) continue;
+          if (val[k] === undefined) delete next[k];
+          else (next as any)[k] = clone(val[k]);
+        }
+        const vp: Record<string, string> = val.props ?? {};
+        const op2: Record<string, string> = other.props ?? {};
+        const nextProps: Record<string, string> = { ...(this.info.props ?? {}) };
+        let propsChanged = false;
+        for (const pk of new Set([...Object.keys(vp), ...Object.keys(op2)])) {
+          if (vp[pk] === op2[pk]) continue;
+          propsChanged = true;
+          if (vp[pk] === undefined) delete nextProps[pk];
+          else nextProps[pk] = vp[pk];
+        }
+        if (propsChanged) {
+          if (Object.keys(nextProps).length || val.props) next.props = nextProps;
+          else delete next.props;
+        }
+        this.info = next;
         ch.info = true;
         break;
+      }
     }
   }
 
@@ -727,7 +755,7 @@ export class Drawing {
   applyRemote(p: RemotePatch) {
     if (this.depth) throw new Error('Cannot apply a remote patch inside a transaction');
     const ch = emptyChanges();
-    const put = (op: Op) => this.applyOp(op, 'after', ch);
+    const put = (op: Op) => this.applyOp(op, 'after', ch, true);
     for (const e of p.ents ?? []) put({ k: 'ent', id: e.id, before: null, after: e });
     for (const id of p.removed ?? []) put({ k: 'ent', id, before: null, after: null });
     for (const l of p.layers ?? []) put({ k: 'layer', name: l.name, before: null, after: l });
