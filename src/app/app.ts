@@ -73,6 +73,15 @@ export interface SheetScope {
   docs(): Promise<{ page: number; name: string; doc: Drawing; current: boolean }[]>;
 }
 
+/** Where an imported drawing came from (for import transforms such as auto-block). */
+export interface ImportContext {
+  source: 'pdf' | 'dwg' | 'dxf';
+  /** A sheet of a drawing set. */
+  sheet?: boolean;
+}
+
+export type ImportTransform = (json: DrawingJSON, ctx: ImportContext) => DrawingJSON | Promise<DrawingJSON>;
+
 export type EntityEditor = (e: Entity, app: App) => boolean | Promise<boolean>;
 
 export interface ContextMenuItem {
@@ -118,6 +127,8 @@ export class App {
   saveTransforms: ((json: DrawingJSON) => DrawingJSON | Promise<DrawingJSON>)[] = [];
   /** Set by the drawing-set module. */
   sheetScope: SheetScope | null = null;
+  /** Applied to a freshly imported drawing before it is loaded. */
+  importTransforms: ImportTransform[] = [];
   exporters: Exporter[] = [];
   contextMenuProviders: ((app: App) => ContextMenuItem[])[] = [];
   prompt: PromptState | null = null;
@@ -467,6 +478,19 @@ export class App {
     } finally {
       this.emit('busy', null);
     }
+  }
+
+  /** Run the import transforms; a failing one is reported and skipped. */
+  async transformImport(json: DrawingJSON, ctx: ImportContext): Promise<DrawingJSON> {
+    for (const t of this.importTransforms) {
+      try {
+        json = await t(json, ctx);
+      } catch (e) {
+        console.error(e);
+        this.message(`Import step failed: ${(e as Error)?.message ?? e}`, 'warn');
+      }
+    }
+    return json;
   }
 
   /** Trigger a download (or File System Access save) of a blob. */

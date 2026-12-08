@@ -137,6 +137,8 @@ async function pdfText(bytes) {
 
 const { browser, page, errors } = await openApp({ viewport: { width: 1500, height: 900 } });
 try {
+  // importer checks count raw geometry: auto-block is tested at the end
+  await page.evaluate(() => window.autoBlock.setSettings({ enabled: false }));
   console.log('registration');
   const reg = await page.evaluate(() => ({
     cmds: ['PDFIMPORT', 'PDFI', 'PDFATTACH', 'IMAGEATTACH', 'UNDERLAYFADE', 'PDFEXPORT', 'SVGEXPORT', 'PNGEXPORT', 'PRINTPREVIEW'].filter((c) => !window.app.commands.get(c)),
@@ -401,6 +403,22 @@ try {
   const dt = Date.now() - tb;
   console.log(`    ${nb} entities in ${dt} ms`);
   check(nb > 50000 && dt < 15000, 'big PDF (~120k ops) imports in a few seconds');
+
+  // smart auto-block on a vector PDF import
+  console.log('auto-block');
+  await page.evaluate(() => window.autoBlock.setSettings({ enabled: true }));
+  await openBytes(pidBytes)(page);
+  const ab = await page.evaluate(() => {
+    const ins = [...window.app.doc.entities.values()].filter((e) => e.type === 'insert' && e.data?.['ab.kind']);
+    return { n: ins.length, kinds: ins.map((e) => e.data['ab.kind']).sort(), names: ins.map((e) => e.block) };
+  });
+  console.log('    ' + ab.names.join(', '));
+  check(ab.n >= 4 && ab.kinds.includes('instrument') && ab.kinds.includes('frame') && new Set(ab.names).size === ab.n, `vector PDF import is auto-blocked, one block per object (${ab.kinds.join(', ')})`);
+  const tbig = Date.now();
+  await openBytes(big, 'big.pdf')(page);
+  const dbig = Date.now() - tbig;
+  console.log(`    big PDF with auto-block: ${dbig} ms`);
+  check(dbig < 20000, 'big PDF still imports in a few seconds with auto-block on');
 
   // pdf.js run-time assets (scanned CCITT / JBIG2 / JPEG 2000 images render blank without the wasm decoders)
   console.log('pdf.js assets');

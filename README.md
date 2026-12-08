@@ -50,6 +50,12 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 - `LIVESHARE` (Share live, in PHA Update and Output) gives a link. Anyone who opens it watches the drawing as you work: redlines, node highlights, sheet changes, the PHA register and, if they choose, your view. Viewers cannot edit.
 - Browsers connect directly (WebRTC). Public Nostr relays are only used to find each other, and that exchange is encrypted with the secret key in the link. Nothing is uploaded to a server; closing the host tab ends the session.
 
+**Smart auto-block**
+- PDF, DWG and DXF uploads are grouped into one block per object: the title block (drawing number, title, revision and every revision-table cell as attributes, blank rows included), valves, instruments (function and loop as attributes), equipment and other symbols. Revision clouds become cloud polylines. Scanned pages are left as they are.
+- Objects are named from the built-in symbol library, or from a client's legend sheet (`ABLEGEND`: symbols with their descriptions). `ABTEMPLATE` learns a client's sheet frame so every sheet gets the same title-block fields. Both are kept in a client profile (`ABSETTINGS`).
+- `AUTOBLOCK` runs it on demand (on the selection or the whole drawing); `BEDIT` edits a block in place with the rest of the drawing faded, `BCLOSE` saves or discards. `EXPLODE` turns an object back into loose geometry.
+- Auto-block only changes drawing geometry; PHA nodes, redlines and the register are not touched. A large sheet (about 7,000 entities) takes under 0.2 s.
+
 ## Performance
 
 Measured in headless Edge on a desktop PC with synthetic P&ID content (pipes with flow arrows, lines, text, valve and instrument symbols):

@@ -369,7 +369,7 @@ export class SheetManager {
     };
     const dt = ((performance.now() - t0) / 1000).toFixed(1);
     this.app.message(`${name}: ${built.summary}${mode !== 'vector' ? ' Scanned sheet detected: imported as an underlay.' : ''} (${dt} s)`);
-    return json;
+    return mode === 'underlay' ? json : await this.app.transformImport(json, { source: 'pdf', sheet: true });
   }
 
   /** Persist the active sheet when it has unsaved changes (snapshot taken now, written async). */

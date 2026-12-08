@@ -67,7 +67,7 @@ async function report(app: App, r: DxfImportResult) {
 async function loadResult(app: App, r: DxfImportResult) {
   app.emit('busy', `Building drawing (${r.json.entities.length} objects)…`);
   await tick();
-  app.doc.load(r.json);
+  app.doc.load(await app.transformImport(r.json, { source: r.json.info?.source === 'dwg' ? 'dwg' : 'dxf' }));
   app.zoomExtents();
   await report(app, r);
 }

@@ -60,9 +60,18 @@ export function findByName(app: App, name: string): SymRef | null {
 
 /** Drawing blocks worth listing (no anonymous, empty or built-in definitions). */
 export function drawingBlocks(app: App): BlockDef[] {
+  // auto-block makes one definition per object (GATE VALVE-1, GATE VALVE-2...): list one of each
+  const autoSeen = new Set<string>();
   return [...app.doc.blocks.values()]
     .filter((b) => !b.name.startsWith('*') && !b.name.startsWith('_') && b.entities.length > 0 && !isBuiltinName(b.name))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+    .filter((b) => {
+      if (!b.auto) return true;
+      const stem = b.name.replace(/-d+$/, '');
+      if (autoSeen.has(stem)) return false;
+      autoSeen.add(stem);
+      return true;
+    });
 }
 
 /** Everything that can be inserted, grouped for pickers. */

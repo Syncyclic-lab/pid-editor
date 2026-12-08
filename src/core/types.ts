@@ -235,6 +235,8 @@ export interface BlockDef {
   description?: string;
   category?: string;
   pid?: PidMeta;
+  /** Made by auto-block (one definition per object; the library lists one per symbol). */
+  auto?: boolean;
 }
 
 export interface Layer {

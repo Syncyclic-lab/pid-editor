@@ -1,0 +1,362 @@
+// Sheet frame detection: border, title block and revision table, with their fields as attributes.
+// A template (learned from one sheet) pins the regions and fields so every matching sheet gets the
+// same attributes, including empty revision rows ready to fill in.
+
+import type { BBox, Vec2 } from '../core/geom';
+import { looksLikeDrawingNo } from '../sheets/titleblock';
+import type { EmptyAttr } from './detect';
+import { type Item, boxCenter, boxInside, itemsTouch } from './geometry';
+
+export interface TemplateField {
+  tag: string;
+  /** Relative to the inner border's lower-left corner, paper mm. */
+  box: BBox;
+  height: number;
+}
+
+export interface FrameTemplate {
+  v: 1;
+  name: string;
+  /** Inner border size, paper mm. */
+  w: number;
+  h: number;
+  regions: BBox[];
+  fields: TemplateField[];
+  rev?: { cols: { tag: string; x0: number; x1: number }[]; rows: { y0: number; y1: number }[]; height: number };
+}
+
+export interface FrameResult {
+  ids: string[];
+  box: BBox;
+  inner: BBox;
+  regions: BBox[];
+  fields: { id: string; tag: string }[];
+  empty: EmptyAttr[];
+  /** Template describing this sheet (for "Set template"). */
+  learned: FrameTemplate;
+  /** The given template was applied. */
+  usedTemplate: boolean;
+}
+
+interface Edge {
+  it: Item;
+  h: boolean;
+  /** y of a horizontal edge, x of a vertical one. */
+  c: number;
+  lo: number;
+  hi: number;
+}
+
+const LABELS: [RegExp, string][] = [
+  [/^(DR(AWIN)?G|DWG)\.?\s*(NO|NUMBER|#)\.?\s*:?$/i, 'DWG_NO'],
+  [/^TITLE\s*:?$/i, 'TITLE'],
+  [/^REV(ISION)?\.?\s*(NO\.?)?\s*:?$/i, 'REV'],
+  [/^DATE\s*:?$/i, 'DATE'],
+  [/^SCALE\s*:?$/i, 'SCALE'],
+  [/^SHEET(\s*NO\.?)?\s*:?$/i, 'SHEET'],
+  [/^(DRAWN|DRN|DR\.?)(\s*BY)?\s*:?$/i, 'DRAWN'],
+  [/^(CHECKED|CHK'?D?|CHKD)(\s*BY)?\s*:?$/i, 'CHECKED'],
+  [/^(APPROVED|APPR?'?D?|APPD)(\s*BY)?\s*:?$/i, 'APPROVED'],
+  [/^(PROJECT|PROJ|JOB)(\s*NO\.?)?\s*:?$/i, 'PROJECT'],
+  [/^(CLIENT|OWNER)\s*:?$/i, 'CLIENT'],
+];
+
+const REV_COLS: [RegExp, string][] = [
+  [/^(REV|REV\.|REV\s*NO\.?|NO\.?|ISSUE)$/i, 'REV'],
+  [/^DATE$/i, 'DATE'],
+  [/^(DESCRIPTION|DESC\.?|REVISIONS?|REMARKS)$/i, 'DESC'],
+  [/^(BY|DRN|DRAWN)$/i, 'BY'],
+  [/^(CHK'?D?|CHECKED|CHKD)$/i, 'CHK'],
+  [/^(APP'?D?|APPR'?D?|APPROVED|APPD)$/i, 'APP'],
+];
+
+const txt = (it: Item) => ((it.e as any).text as string).trim();
+const textH = (it: Item) => (it.e as any).height as number;
+const boxOf = (its: Item[]): BBox => its.slice(1).reduce((b, it) => ({ minX: Math.min(b.minX, it.box.minX), minY: Math.min(b.minY, it.box.minY), maxX: Math.max(b.maxX, it.box.maxX), maxY: Math.max(b.maxY, it.box.maxY) }), { ...its[0].box });
+const rel = (b: BBox, o: Vec2, u: number): BBox => ({ minX: (b.minX - o.x) / u, minY: (b.minY - o.y) / u, maxX: (b.maxX - o.x) / u, maxY: (b.maxY - o.y) / u });
+const abs = (b: BBox, o: Vec2, u: number): BBox => ({ minX: b.minX * u + o.x, minY: b.minY * u + o.y, maxX: b.maxX * u + o.x, maxY: b.maxY * u + o.y });
+const inBox = (p: Vec2, b: BBox) => p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY;
+const median = (a: number[]) => (a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)] : 0);
+
+function edgesOf(it: Item, tolAng = 0.01): Edge[] {
+  const out: Edge[] = [];
+  for (const c of it.curves) {
+    if (c.k !== 'seg') continue;
+    const dx = Math.abs(c.b.x - c.a.x);
+    const dy = Math.abs(c.b.y - c.a.y);
+    if (dy <= dx * tolAng && dx > 0) out.push({ it, h: true, c: (c.a.y + c.b.y) / 2, lo: Math.min(c.a.x, c.b.x), hi: Math.max(c.a.x, c.b.x) });
+    else if (dx <= dy * tolAng && dy > 0) out.push({ it, h: false, c: (c.a.x + c.b.x) / 2, lo: Math.min(c.a.y, c.b.y), hi: Math.max(c.a.y, c.b.y) });
+  }
+  return out;
+}
+
+/** The table cell around a point: nearest edges on each side (falls back to the given bounds). */
+function cellAt(p: Vec2, edges: Edge[], bounds: BBox, tol: number): BBox {
+  let { minX, minY, maxX, maxY } = bounds;
+  for (const e of edges) {
+    if (e.h) {
+      if (p.x < e.lo - tol || p.x > e.hi + tol) continue;
+      if (e.c <= p.y && e.c > minY) minY = e.c;
+      if (e.c >= p.y && e.c < maxY) maxY = e.c;
+    } else {
+      if (p.y < e.lo - tol || p.y > e.hi + tol) continue;
+      if (e.c <= p.x && e.c > minX) minX = e.c;
+      if (e.c >= p.x && e.c < maxX) maxX = e.c;
+    }
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+export function detectFrame(items: Item[], unit: number, template: FrameTemplate | null): FrameResult | null {
+  const tol = 0.3 * unit;
+  const geo = items.filter((it) => it.kind !== 'text');
+  if (geo.length < 4) return null;
+  const ext = boxOf(geo);
+  const W = ext.maxX - ext.minX;
+  const H = ext.maxY - ext.minY;
+  if (W < 50 * unit || H < 50 * unit) return null;
+  const all = geo.flatMap((it) => edgesOf(it));
+
+  // ---------------------------------------------------- border
+  const longH = all.filter((e) => e.h && e.hi - e.lo >= 0.6 * W);
+  const longV = all.filter((e) => !e.h && e.hi - e.lo >= 0.6 * H);
+  const bottom = longH.filter((e) => e.c <= ext.minY + 0.12 * H);
+  const top = longH.filter((e) => e.c >= ext.maxY - 0.12 * H);
+  const left = longV.filter((e) => e.c <= ext.minX + 0.12 * W);
+  const right = longV.filter((e) => e.c >= ext.maxX - 0.12 * W);
+  if (!bottom.length || !top.length || !left.length || !right.length) return null;
+  const inner: BBox = {
+    minX: Math.max(...left.map((e) => e.c)),
+    maxX: Math.min(...right.map((e) => e.c)),
+    minY: Math.max(...bottom.map((e) => e.c)),
+    maxY: Math.min(...top.map((e) => e.c)),
+  };
+  if (inner.maxX - inner.minX < 0.6 * W || inner.maxY - inner.minY < 0.6 * H) return null;
+  const border = new Set<Item>([...bottom, ...top, ...left, ...right].map((e) => e.it));
+  const outside = (b: BBox) => b.maxX <= inner.minX + tol || b.minX >= inner.maxX - tol || b.maxY <= inner.minY + tol || b.minY >= inner.maxY - tol;
+  const members = new Set<Item>(border);
+  for (const it of items) if (!members.has(it) && outside(it.box)) members.add(it);
+  const origin = { x: inner.minX, y: inner.minY };
+  const iw = (inner.maxX - inner.minX) / unit;
+  const ih = (inner.maxY - inner.minY) / unit;
+  const innerEdges: Edge[] = [
+    { it: geo[0], h: true, c: inner.minY, lo: inner.minX, hi: inner.maxX },
+    { it: geo[0], h: true, c: inner.maxY, lo: inner.minX, hi: inner.maxX },
+    { it: geo[0], h: false, c: inner.minX, lo: inner.minY, hi: inner.maxY },
+    { it: geo[0], h: false, c: inner.maxX, lo: inner.minY, hi: inner.maxY },
+  ];
+
+  const useTpl = !!template && Math.abs(template.w - iw) <= template.w * 0.03 && Math.abs(template.h - ih) <= template.h * 0.03;
+
+  // ---------------------------------------------------- title block / revision regions
+  let regions: BBox[];
+  if (useTpl) regions = template!.regions.map((r) => abs(r, origin, unit));
+  else {
+    const inside = geo.filter((it) => !members.has(it) && boxInside(it.box, inner, tol));
+    const tabItems = inside.filter((it) => it.e.type !== 'hatch' && it.curves.length && it.curves.every((c) => c.k === 'seg') && edgesOf(it).length === it.curves.length);
+    const onBorder = (e: Edge) =>
+      e.h ? Math.abs(e.lo - inner.minX) <= tol || Math.abs(e.hi - inner.maxX) <= tol : Math.abs(e.lo - inner.minY) <= tol || Math.abs(e.hi - inner.maxY) <= tol;
+    const anchored = new Set(tabItems.filter((it) => edgesOf(it).some(onBorder)));
+    // connected tables of axis-aligned lines that reach the border
+    const comp = new Map<Item, number>();
+    let n = 0;
+    for (const a of anchored) {
+      if (comp.has(a)) continue;
+      const id = n++;
+      const stack = [a];
+      comp.set(a, id);
+      while (stack.length) {
+        const x = stack.pop()!;
+        for (const y of tabItems) if (!comp.has(y) && itemsTouch(x, y, tol)) (comp.set(y, id), stack.push(y));
+      }
+    }
+    const groups = new Map<number, Item[]>();
+    for (const [it, id] of comp) (groups.get(id) ?? groups.set(id, []).get(id)!).push(it);
+    regions = [];
+    const area = (b: BBox) => (b.maxX - b.minX) * (b.maxY - b.minY);
+    for (const g of groups.values()) {
+      const es = g.flatMap((it) => edgesOf(it));
+      if (es.filter((e) => e.h).length < 2 || !es.some((e) => !e.h)) continue;
+      const b = boxOf(g);
+      if (area(b) > 0.5 * area(inner)) continue;
+      const touchesBottom = Math.abs(b.minY - inner.minY) <= tol;
+      const touchesRight = Math.abs(b.maxX - inner.maxX) <= tol;
+      if (!touchesBottom && !touchesRight) continue;
+      regions.push(b);
+    }
+  }
+  for (const it of items) {
+    if (members.has(it)) continue;
+    if (regions.some((r) => boxInside(it.box, r, tol))) members.add(it);
+  }
+
+  // ---------------------------------------------------- fields
+  const regionEdges = [...innerEdges, ...geo.filter((it) => members.has(it)).flatMap((it) => edgesOf(it))];
+  const texts = [...members].filter((it) => it.kind === 'text' && regions.some((r) => inBox(boxCenter(it.box), r)));
+  const fields: { id: string; tag: string }[] = [];
+  const empty: EmptyAttr[] = [];
+  const taken = new Set<Item>();
+  const learned: FrameTemplate = { v: 1, name: '', w: iw, h: ih, regions: regions.map((r) => rel(r, origin, unit)), fields: [] };
+  const hMed = median(texts.map(textH)) || 2.5 * unit;
+  const regionOf = (p: Vec2) => regions.find((r) => inBox(p, r)) ?? inner;
+
+  if (useTpl) {
+    const t = template!;
+    for (const f of t.fields) {
+      const b = abs(f.box, origin, unit);
+      const hit = texts.find((x) => !taken.has(x) && inBox(boxCenter(x.box), b));
+      if (hit) {
+        taken.add(hit);
+        fields.push({ id: hit.e.id, tag: f.tag });
+      } else empty.push({ tag: f.tag, p: { x: b.minX + 0.8 * unit, y: (b.minY + b.maxY) / 2 }, height: f.height * unit, align: 'left' });
+    }
+    if (t.rev) revCells(t.rev.cols.map((c) => ({ tag: c.tag, x0: c.x0 * unit + origin.x, x1: c.x1 * unit + origin.x })), t.rev.rows.map((r) => ({ y0: r.y0 * unit + origin.y, y1: r.y1 * unit + origin.y })), t.rev.height * unit);
+    learned.fields = t.fields;
+    learned.rev = t.rev;
+  } else {
+    // revision table first: its header (REV, DATE, DESCRIPTION...) must not be read as title-block labels
+    const rows = groupRows(texts.filter((x) => x.e.type === 'text'));
+    for (const row of rows) {
+      const hdr = row.map((x) => ({ x, col: REV_COLS.find(([re]) => re.test(txt(x)))?.[1] })).filter((h) => h.col);
+      const cols = new Set(hdr.map((h) => h.col));
+      if (cols.size < 3 || !(cols.has('DESC') || cols.has('DATE'))) continue;
+      const hy = boxCenter(hdr[0].x.box).y;
+      const bounds = regionOf(boxCenter(hdr[0].x.box));
+      const colDefs = hdr
+        .map((h) => {
+          const cell = cellAt(boxCenter(h.x.box), regionEdges, bounds, tol);
+          return { tag: h.col!, x0: cell.minX, x1: cell.maxX };
+        })
+        .sort((a, b) => a.x0 - b.x0);
+      const hcell = cellAt(boxCenter(hdr[0].x.box), regionEdges, bounds, tol);
+      const tx0 = colDefs[0].x0;
+      const tx1 = colDefs[colDefs.length - 1].x1;
+      // the table spans as far as its own column separators do
+      let tLo = bounds.minY;
+      let tHi = bounds.maxY;
+      for (const c of colDefs.slice(0, -1)) {
+        const sep = regionEdges.find((e) => !e.h && Math.abs(e.c - c.x1) <= tol && e.lo <= hy && e.hi >= hy);
+        if (sep) {
+          tLo = Math.max(tLo, sep.lo);
+          tHi = Math.min(tHi, sep.hi);
+        }
+      }
+      const spanning = regionEdges.filter((e) => e.h && e.lo <= tx0 + (tx1 - tx0) * 0.2 && e.hi >= tx1 - (tx1 - tx0) * 0.2).map((e) => e.c);
+      const ys = [...new Set(spanning.map((y) => Math.round(y / tol) * tol))].filter((y) => y >= tLo - tol && y <= tHi + tol).sort((a, b) => a - b);
+      const bandsFrom = (dir: 1 | -1) => {
+        const out: { y0: number; y1: number }[] = [];
+        let cur = dir > 0 ? hcell.maxY : hcell.minY;
+        const next = dir > 0 ? ys.filter((y) => y > cur + tol) : ys.filter((y) => y < cur - tol).reverse();
+        for (const y of next) {
+          if (Math.abs(y - cur) < hMed * 0.8) continue;
+          out.push(dir > 0 ? { y0: cur, y1: y } : { y0: y, y1: cur });
+          cur = y;
+          if (out.length >= 12) break;
+        }
+        return out;
+      };
+      const up = bandsFrom(1);
+      const down = bandsFrom(-1);
+      const filled = (bs: { y0: number; y1: number }[]) =>
+        texts.filter((x) => !hdr.some((h) => h.x === x) && boxCenter(x.box).x >= tx0 && boxCenter(x.box).x <= tx1 && bs.some((b) => boxCenter(x.box).y > b.y0 && boxCenter(x.box).y < b.y1)).length;
+      const fu = filled(up);
+      const fd = filled(down);
+      const bands = fu > fd ? up : fd > fu ? down : up.length >= down.length ? up : down;
+      for (const h of hdr) taken.add(h.x);
+      revCells(colDefs, bands, hMed);
+      learned.rev = {
+        cols: colDefs.map((c) => ({ tag: c.tag, x0: (c.x0 - origin.x) / unit, x1: (c.x1 - origin.x) / unit })),
+        rows: bands.map((b) => ({ y0: (b.y0 - origin.y) / unit, y1: (b.y1 - origin.y) / unit })),
+        height: hMed / unit,
+      };
+      break;
+    }
+
+    // labelled fields: value in the label's cell, else the cell to the right, else below
+    const isLabel = (x: Item) => LABELS.some(([re]) => re.test(txt(x)));
+    for (const lab of texts) {
+      if (taken.has(lab)) continue;
+      const tag = LABELS.find(([re]) => re.test(txt(lab)))?.[1];
+      if (!tag || fields.some((f) => f.tag === tag || f.tag === tag + '1')) continue;
+      const p = boxCenter(lab.box);
+      const bounds = regionOf(p);
+      let cell = cellAt(p, regionEdges, bounds, tol);
+      const valuesIn = (c: BBox) => texts.filter((x) => x !== lab && !taken.has(x) && !isLabel(x) && inBox(boxCenter(x.box), c));
+      let vals = valuesIn(cell);
+      if (!vals.length && cell.maxX < bounds.maxX - tol) {
+        cell = cellAt({ x: cell.maxX + tol * 2, y: p.y }, regionEdges, bounds, tol);
+        vals = valuesIn(cell);
+      }
+      if (!vals.length && cell.minY > bounds.minY + tol) {
+        const c2 = cellAt({ x: p.x, y: cellAt(p, regionEdges, bounds, tol).minY - tol * 2 }, regionEdges, bounds, tol);
+        vals = valuesIn(c2);
+        if (vals.length) cell = c2;
+      }
+      if (!vals.length) continue;
+      taken.add(lab);
+      const sorted = vals.sort((a, b) => boxCenter(b.box).y - boxCenter(a.box).y);
+      const multi = tag === 'TITLE' && sorted.length > 1;
+      const list = multi ? sorted : sorted.slice(0, 1);
+      list.forEach((x, k) => {
+        taken.add(x);
+        const t = multi ? `${tag}${k + 1}` : tag;
+        fields.push({ id: x.e.id, tag: t });
+        const fb = multi ? { minX: cell.minX, maxX: cell.maxX, minY: x.box.minY - textH(x) * 0.4, maxY: x.box.maxY + textH(x) * 0.4 } : cell;
+        learned.fields.push({ tag: t, box: rel(fb, origin, unit), height: textH(x) / unit });
+      });
+    }
+    // no label for the drawing number: the most prominent number-like text
+    if (!fields.some((f) => f.tag === 'DWG_NO')) {
+      const dn = texts
+        .filter((x) => !taken.has(x) && x.e.type === 'text' && looksLikeDrawingNo(txt(x)))
+        .sort((a, b) => textH(b) - textH(a))[0];
+      if (dn) {
+        taken.add(dn);
+        fields.push({ id: dn.e.id, tag: 'DWG_NO' });
+        const cell = cellAt(boxCenter(dn.box), regionEdges, regionOf(boxCenter(dn.box)), tol);
+        learned.fields.push({ tag: 'DWG_NO', box: rel(cell, origin, unit), height: textH(dn) / unit });
+      }
+    }
+  }
+
+  function revCells(cols: { tag: string; x0: number; x1: number }[], bands: { y0: number; y1: number }[], height: number) {
+    bands.forEach((b, r) => {
+      for (const c of cols) {
+        const tag = `R${r + 1}_${c.tag}`;
+        const hit = texts.find((x) => !taken.has(x) && inBox(boxCenter(x.box), { minX: c.x0, maxX: c.x1, minY: b.y0, maxY: b.y1 }));
+        if (hit) {
+          taken.add(hit);
+          fields.push({ id: hit.e.id, tag });
+        } else {
+          const wide = c.tag === 'DESC';
+          empty.push({ tag, p: { x: wide ? c.x0 + 0.8 * unit : (c.x0 + c.x1) / 2, y: (b.y0 + b.y1) / 2 }, height: Math.min(height, (b.y1 - b.y0) * 0.6), align: wide ? 'left' : 'center' });
+        }
+      }
+    });
+  }
+
+  const memberList = [...members];
+  return {
+    ids: memberList.map((it) => it.e.id),
+    box: boxOf(memberList),
+    inner,
+    regions,
+    fields,
+    empty,
+    learned,
+    usedTemplate: useTpl,
+  };
+}
+
+/** Texts grouped into rows sharing a baseline. */
+function groupRows(ts: Item[]): Item[][] {
+  const sorted = ts.slice().sort((a, b) => boxCenter(b.box).y - boxCenter(a.box).y);
+  const rows: Item[][] = [];
+  for (const t of sorted) {
+    const y = boxCenter(t.box).y;
+    const row = rows.find((r) => Math.abs(boxCenter(r[0].box).y - y) <= textH(r[0]) * 0.6);
+    if (row) row.push(t);
+    else rows.push([t]);
+  }
+  return rows.map((r) => r.sort((a, b) => a.box.minX - b.box.minX));
+}

@@ -83,7 +83,9 @@ async function boot() {
     ['live', async () => (await import('./live')).registerLive],
     // after sheets: the PHA register follows the open drawing set
     ['pha', async () => (await import('./pha')).registerPha],
-  ].filter(([name]) => !(live && (name === 'sheets' || name === 'live'))) as typeof modules;
+    // after pid (block library) and sheets (drawing-set imports run its import transform)
+    ['autoblock', async () => (await import('./autoblock')).registerAutoBlock],
+  ].filter(([name]) => !(live && (name === 'sheets' || name === 'live' || name === 'autoblock'))) as typeof modules;
   // Fetch all module chunks in parallel, then register in deterministic order.
   const loaded = await Promise.allSettled(modules.map(async ([name, load]) => ({ name, reg: await load() })));
   for (let i = 0; i < loaded.length; i++) {

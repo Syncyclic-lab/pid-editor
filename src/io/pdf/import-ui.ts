@@ -292,7 +292,7 @@ async function pdfImportFile(file: File, app: App, insert: boolean): Promise<boo
       const ids = mergeDrawing(app, json, 'Insert PDF', ['pdf-source', 'pdf-import']);
       app.select(ids, false);
     } else {
-      app.doc.load(built.json);
+      app.doc.load(await app.transformImport(built.json, { source: 'pdf' }));
       app.zoomExtents();
     }
     const dt = ((performance.now() - t0) / 1000).toFixed(1);

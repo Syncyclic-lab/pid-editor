@@ -14,6 +14,7 @@ import { arcToCubics } from './curves';
 import { type ImportTracking, type PdfJsLike, closePdfDocument, entityHash, importPageVectors, importedId, openPdfDocument } from './import';
 import { type Layout, type PlotOptions, type PrimsOf, computeLayout, defaultPrimsOf, isRevisionLayer, plotEntities, plotExtents, plottable } from './layout';
 import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE } from './options';
+import { AB_SRC, autoUnchanged } from '../../autoblock/apply';
 import { readTracking } from './tracking';
 export { readTracking };
 import { PT_PER_MM, dataUrlToBytes, dataUrlToText, hexToRgb01, yieldToUI } from './util';
@@ -493,11 +494,21 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
     };
     const unchanged = new Set<string>();
     const maskIdx: number[] = [];
+    // auto-blocked objects that are still exactly as created stand for their original page content
+    const autoKept = new Set<string>();
+    const autoSkip = new Set<string>();
+    for (const e of doc.entities.values()) {
+      const src = e.data?.[AB_SRC];
+      if (!src || !autoUnchanged(e, (b) => doc.blocks.get(b))) continue;
+      if (!plottable(doc, e, opts.honourLayers)) continue;
+      autoSkip.add(e.id);
+      for (const id of src.split(',')) autoKept.add(id);
+    }
     for (let i = 0; i < n; i++) {
       const id = importedId(i);
       const cur = doc.get(id);
       if (!cur) {
-        maskIdx.push(i);
+        if (!autoKept.has(id)) maskIdx.push(i);
         continue;
       }
       const same = entityHash(cur) === tracking.hashes[i];
@@ -505,7 +516,7 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
       else if (same) unchanged.add(id);
       else maskIdx.push(i);
     }
-    toDraw = toDraw.filter((e) => !unchanged.has(e.id) && !(e.type === 'image' && tracking.underlay && e.asset === tracking.underlay));
+    toDraw = toDraw.filter((e) => !unchanged.has(e.id) && !autoSkip.has(e.id) && !(e.type === 'image' && tracking.underlay && e.asset === tracking.underlay));
     if (maskIdx.length) {
       if (!inp.pdfjs || (!srcBytes && !inp.sourcePdf)) warnings.push(`${maskIdx.length} deleted/modified original item(s) could not be masked (PDF engine unavailable).`);
       else {

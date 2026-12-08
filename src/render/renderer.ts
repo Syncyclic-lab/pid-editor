@@ -68,6 +68,8 @@ export class Renderer {
   hooks: OverlayHook[] = [];
   /** Extra prims drawn on the main layer (e.g. temporary markers). */
   mainHooks: OverlayHook[] = [];
+  /** When set (block editing), entities it rejects are drawn faded. */
+  focus: ((e: Entity) => boolean) | null = null;
   private mainDirty = true;
   private overDirty = true;
   private raf = 0;
@@ -254,9 +256,15 @@ export class Renderer {
     const vis = this.view.visibleBBox();
     const ents = this.scene.queryEntities(vis);
     const prims: Prim[] = [];
+    const faded: Prim[] = [];
+    const focus = this.focus;
     for (const e of ents) {
       const ps = this.scene.prims(e);
-      for (let i = 0; i < ps.length; i++) prims.push(ps[i]);
+      const into = focus && !focus(e) ? faded : prims;
+      for (let i = 0; i < ps.length; i++) into.push(ps[i]);
+    }
+    if (faded.length) {
+      drawPrims(ctx, faded, this.view, { ...this.baseOpts(), alpha: 0.22 });
     }
     drawPrims(ctx, prims, this.view, this.baseOpts());
     for (const h of this.mainHooks) {

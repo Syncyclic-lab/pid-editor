@@ -131,6 +131,24 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
 * Tests: `localStorage['pid-editor.live.transport'] = 'local'` switches to a BroadcastChannel transport
   (`tests/live/e2e-live.mjs`; `LIVE_NET=1` runs it over the real peer-to-peer transport).
 
+## Auto-block (`autoblock/`)
+* `App.importTransforms` run on every PDF / DWG / DXF import (`app.transformImport(json, { source, sheet })`,
+  called by `io/cad`, `io/pdf/import-ui` and `sheets/manager.buildSheet`). Auto-block registers one; pages
+  that are only an image (scans) are returned unchanged.
+* Pipeline: `geometry.ts` (items, curves, boxes) → `detect.ts` (frame, clouds, connected clusters with
+  long lines excluded, containment merge, text assignment, classification; thresholds in paper mm via the
+  drawing's `unit`) → `frame.ts` (border, title-block regions, label/value fields, revision table rows incl.
+  empty ones; `FrameTemplate` pins fields by position) → `match.ts` (chamfer distance over 8 orientations,
+  legend targets preferred) → `apply.ts` (one block per object, texts → attributes, clouds → cloud polylines).
+* Auto objects carry `data['ab.src' | 'ab.kind' | 'ab.h' | 'ab.dh' | 'ab.match']`. `autoUnchanged(e, getBlock)`
+  is true while the object and its definition are as imported; the PDF overlay export keeps those as
+  the original page content instead of masking and redrawing them.
+* Settings in `localStorage['pid-editor.autoblock.v1']`; client profiles (`FrameTemplate` + legend symbols in
+  paper mm) in IndexedDB under `autoblock.profile:<id>`. `window.autoBlock` exposes them for tests.
+* Block editor (`bedit.ts`): `BEDIT` replaces the reference with its definition's geometry tagged
+  `data.bedit` (attributes as texts with `data.attdef`), `renderer.focus` fades the rest; `BCLOSE` rebuilds the
+  definition through the inverse insert matrix, restores the reference (same id) and syncs other references.
+
 ## UI
 * `shell.addButton(tab, group, { cmd: 'LINE', size: 'lg' | 'sm', label?, icon?, onClick?, el? })`.
   Tabs: `home, pid, insert, annotate, view, output`. Pre-created groups: `home/draw, home/modify,
