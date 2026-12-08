@@ -48,7 +48,8 @@ export function installPersistence(c: PhaCtx) {
     const props = { ...(app.doc.info.props ?? {}) };
     if (empty && !props[PHA_PROP]) return;
     props[PHA_PROP] = JSON.stringify(json);
-    app.doc.info.props = props; // metadata only: not an undoable edit
+    // metadata only: not an undoable edit, but it is a change autosave must store
+    app.doc.setInfoSilent({ props });
   };
 
   store.on((why) => {

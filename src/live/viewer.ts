@@ -32,6 +32,10 @@ export function prepareViewer(app: App) {
     if (def && NAV_COMMANDS.has(def.name)) app.emit('live-unfollow');
     return run(name);
   };
+  // editing paths that do not go through commands: grips, double-click editors, opening files
+  app.startGripEdit = () => {};
+  app.editEntity = async () => {};
+  app.openFile = async () => {};
 }
 
 export async function startViewer(app: App, shell: Shell, link: LiveLink) {
@@ -102,14 +106,18 @@ export async function startViewer(app: App, shell: Shell, link: LiveLink) {
   const timeout = window.setTimeout(() => {
     if (!haveFull && !ended) setState('Can’t reach the host. Check the link, or ask the host to keep the drawing open and share again.', 'bad');
   }, CONNECT_TIMEOUT_MS);
-  // ask for a snapshot if joining did not bring one (e.g. the host's join event was missed)
+  // ask for a snapshot if joining did not bring one (the host missed our join, or the host came
+  // back with a new peer id after a disconnect)
   let helloTimer = 0;
+  let hostConnected = false;
   t.onJoin(() => {
     clearTimeout(helloTimer);
-    helloTimer = window.setTimeout(() => !haveFull && t.send({ t: 'hello', v: LIVE_VERSION }), 4000);
+    helloTimer = window.setTimeout(() => !hostConnected && !ended && t.send({ t: 'hello', v: LIVE_VERSION }), 4000);
   });
   t.onLeave((p) => {
-    if (p === hostId && !ended) setState('Host disconnected. Waiting for it to come back…', 'wait');
+    if (p !== hostId) return;
+    hostConnected = false;
+    if (!ended) setState('Host disconnected. Waiting for it to come back…', 'wait');
   });
   t.onMessage((m, from) => {
     if (ended || m.t === 'hello') return;
@@ -123,6 +131,8 @@ export async function startViewer(app: App, shell: Shell, link: LiveLink) {
     }
     if (m.t === 'full') {
       hostId = from;
+      hostConnected = true;
+      clearTimeout(helloTimer);
       clearTimeout(timeout);
       const first = !haveFull;
       applyLiveDoc(app.doc, m, haveFull);
@@ -142,5 +152,11 @@ export async function startViewer(app: App, shell: Shell, link: LiveLink) {
       applyView();
     }
   });
-  (window as any).liveViewer = { get follow() { return follow; }, get hostId() { return hostId; }, get connected() { return haveFull; } };
+  (window as any).liveViewer = {
+    get follow() { return follow; },
+    get hostId() { return hostId; },
+    get connected() { return haveFull; },
+    /** Ask the host for a fresh snapshot (the same request sent when a join is missed). */
+    requestSnapshot: () => t.send({ t: 'hello', v: LIVE_VERSION }),
+  };
 }

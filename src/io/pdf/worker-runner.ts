@@ -50,6 +50,11 @@ function getWorker(): Worker | null {
     e.preventDefault();
     failAll();
   };
+  // a result that cannot be deserialized would otherwise leave its job (and the busy spinner) waiting forever
+  worker.onmessageerror = () => {
+    console.warn('PDF vectorize worker message error; continuing on the main thread');
+    failAll();
+  };
   return worker;
 }
 

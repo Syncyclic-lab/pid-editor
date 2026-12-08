@@ -266,7 +266,23 @@ try {
     __t.key('Enter');
     await run;
     await __t.tick(600);
-    const panelSheets = [...document.querySelectorAll('.pha-panel .pha-item')].find((i) => i.querySelector('b')?.textContent === 'R-1')?.querySelector('.pha-item-sheets')?.textContent;
+    // an edit is in the stored sheet as soon as it is asked for (no wait for the 2.5 s timer)
+    app.doc.add({ type: 'line', layer: '0', p1: { x: 11, y: 13 }, p2: { x: 61, y: 13 } });
+    const stored = await mgr.sheetJSON(1);
+    const persisted = !!stored?.entities.some((e) => e.type === 'line' && e.p1.x === 11 && e.p1.y === 13);
+    const cleanAfter = !app.doc.dirty;
+    // workspace layer switch: a settings change the layer UI hears, not an unsaved edit
+    let layerChanges = 0;
+    const off = app.doc.on('change', (ch) => ch.settings && ch.settingKeys.has('currentLayer') && layerChanges++);
+    document.querySelector('.ws-btn[data-ws="edit"]').click();
+    await __t.tick(50);
+    const editLayer = app.doc.settings.currentLayer;
+    document.querySelector('.ws-btn[data-ws="update"]').click();
+    await __t.tick(50);
+    const updLayer = app.doc.settings.currentLayer;
+    const layerDirty = app.doc.dirty;
+    off();
+    const panelSheets =[...document.querySelectorAll('.pha-panel .pha-item')].find((i) => i.querySelector('b')?.textContent === 'R-1')?.querySelector('.pha-item-sheets')?.textContent;
     const meta = mgr.set.pha;
     // export full package
     let saved = null;
@@ -281,7 +297,7 @@ try {
     [...d.querySelectorAll('button')].find((b) => /export/i.test(b.textContent)).click();
     for (let i = 0; i < 400 && !saved; i++) await __t.tick(50);
     await exp;
-    return { askText, busyShown, ws0, fresh, scanTypes, panelSheets, meta: meta && { items: meta.items.map((i) => i.ref), nodes: meta.nodes.map((n) => n.id), ws: meta.workspace }, pkg: saved?.bytes ?? null };
+    return { persisted, cleanAfter, layerChanges, editLayer, updLayer, layerDirty, askText, busyShown, ws0, fresh, scanTypes, panelSheets, meta: meta && { items: meta.items.map((i) => i.ref), nodes: meta.nodes.map((n) => n.id), ws: meta.workspace }, pkg: saved?.bytes ?? null };
   }, bytes);
   check(/Discard unsaved changes/.test(set.askText) && !set.busyShown, 'opening a set over unsaved work asks once, above the spinner');
   check(set.ws0 === 'update' && set.fresh, 'a new set starts empty in the last-used workspace');
@@ -289,6 +305,8 @@ try {
   check(set.meta && set.meta.items.join() === 'R-1' && set.meta.nodes.join() === 'N-1' && set.meta.ws === 'update', 'register stored with the set ' + JSON.stringify(set.meta));
   check(/^PID-100-001, Page 2$|^Page 2, PID-100-001$/.test(set.panelSheets ?? ''), 'R-1 markups listed on both sheets: ' + set.panelSheets);
   check(!!set.pkg, 'package exported');
+  check(set.persisted && set.cleanAfter, 'an edit is stored with the sheet as soon as it is read back');
+  check(set.layerChanges === 2 && set.editLayer !== 'REDLINE' && set.updLayer === 'REDLINE' && !set.layerDirty, `workspace switches the current layer as a settings change (${set.editLayer} → ${set.updLayer}, ${set.layerChanges} changes, dirty=${set.layerDirty})`);
 
   const back = await page.evaluate(async (bytes) => {
     const app = window.app;

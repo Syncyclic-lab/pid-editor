@@ -196,6 +196,20 @@ try {
   const count2 = await host.evaluate(() => __t.until(() => /2 viewers/.test(document.querySelector('.live-badge').textContent)));
   check(count2, 'host badge counts 2 viewers');
 
+  // a viewer the host does not know about (its join was missed) still gets a snapshot on request
+  await host.evaluate(async () => {
+    const s = window.liveHost.session;
+    s.viewers.clear();
+    s.onViewers?.(0);
+    await __t.start('LINE', ['-50,-50', '-20,-40', '']);
+  });
+  const hostN2 = await host.evaluate(() => app.doc.entities.size);
+  const missed = await viewer.evaluate((n) => app.doc.entities.size !== n, hostN2);
+  await viewer.evaluate(() => window.liveViewer.requestSnapshot());
+  const caught = await viewer.evaluate((n) => __t.until(() => app.doc.entities.size === n), hostN2);
+  const known = await host.evaluate(() => window.liveHost.session.viewers.size);
+  check(missed && caught && known >= 1, `a viewer missed by the host recovers with a snapshot request (${known} viewer(s) known)`);
+
   // stop sharing: viewers are told the session ended
   await host.evaluate(() => window.liveHost.stop());
   const ended = await viewer.evaluate(() => __t.until(() => /ended/.test(document.querySelector('.live-banner').textContent)));

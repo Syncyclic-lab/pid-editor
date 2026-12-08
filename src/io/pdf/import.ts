@@ -201,17 +201,23 @@ export function setVectorJobRunner(r: VectorJobRunner | null) {
 }
 
 /** Vectorize one page into entities (world coordinates, origin at the page's lower-left corner). */
-export async function importPageVectors(pdfjs: PdfJsLike, pdf: PDFDocumentProxy, opts: PdfImportOptions, progress?: Progress): Promise<VectorImport> {
+/** Page content the caller already read (with the same annotation mode), so it is not fetched twice. */
+export interface PreloadedPage {
+  operatorList?: unknown;
+  textContent?: unknown;
+}
+
+export async function importPageVectors(pdfjs: PdfJsLike, pdf: PDFDocumentProxy, opts: PdfImportOptions, progress?: Progress, pre?: PreloadedPage): Promise<VectorImport> {
   const page = await pdf.getPage(opts.page);
   const vp = page.getViewport({ scale: 1 });
   const geom = pageGeometry(vp as any, (page as any).userUnit ?? 1, opts.scale);
   progress?.('Reading page content…');
   const am = pdfjs.AnnotationMode ?? { DISABLE: 0, ENABLE: 1 };
-  const ol = await page.getOperatorList({ annotationMode: opts.annotations ? am.ENABLE : am.DISABLE } as any);
+  const ol = (pre?.operatorList as Awaited<ReturnType<typeof page.getOperatorList>> | undefined) ?? (await page.getOperatorList({ annotationMode: opts.annotations ? am.ENABLE : am.DISABLE } as any));
   let text: VectorJob['text'] = null;
   if (opts.text) {
     progress?.('Reading text…');
-    const tc: any = await page.getTextContent();
+    const tc: any = pre?.textContent ?? (await page.getTextContent());
     text = { items: tc.items, styles: tc.styles };
   }
   const ocgs = await getOcgs(pdf);
@@ -286,6 +292,8 @@ export async function buildDrawingFromPdf(
     keepSource?: boolean;
     /** Reference to the source PDF in the drawing-set store (replaces embedding). */
     sourceRef?: string;
+    /** Content of the page already read by the caller. */
+    preloaded?: PreloadedPage;
   } = {},
 ): Promise<BuiltDrawing> {
   const base = new Drawing().toJSON();
@@ -294,7 +302,7 @@ export async function buildDrawingFromPdf(
   const geom = pageGeometry(vp as any, (page as any).userUnit ?? 1, opts.scale);
   const f = geom.scale;
   let vec: VectorImport | null = null;
-  if (opts.mode !== 'underlay') vec = await importPageVectors(pdfjs, pdf, opts, deps.progress);
+  if (opts.mode !== 'underlay') vec = await importPageVectors(pdfjs, pdf, opts, deps.progress, deps.preloaded);
   const layers = new Map<string, Layer>(base.layers.map((l) => [l.name, l]));
   for (const l of vec?.layers ?? []) if (!layers.has(l.name)) layers.set(l.name, l);
   const entities: Entity[] = [];

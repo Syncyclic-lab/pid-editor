@@ -68,6 +68,8 @@ export class SheetManager {
   private gen = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private persistTimer = 0;
+  /** The sheet write in progress, if any. */
+  private persistInFlight: Promise<void> | null = null;
   private metaTimer = 0;
   private listeners = new Map<Ev, Set<() => void>>();
   private thumbs = new Map<number, string>();
@@ -93,8 +95,12 @@ export class SheetManager {
         this.persistTimer = window.setTimeout(() => this.persistActive(), 2500);
       });
     });
-    window.addEventListener('pagehide', () => this.persistActive());
-    window.addEventListener('beforeunload', () => this.persistActive());
+    // (not beforeunload: it runs even when leaving is cancelled, and would clear the unsaved state
+    // the leave warning checks; going to the background starts the write before the page unloads)
+    window.addEventListener('pagehide', () => void this.persistActive());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') void this.persistActive();
+    });
   }
 
   // ------------------------------------------------------------ events
@@ -218,7 +224,7 @@ export class SheetManager {
 
   private async closeSet(keepDrawing: boolean) {
     if (!this.set) return;
-    this.persistActive();
+    await this.persistActive();
     clearTimeout(this.metaTimer);
     await store.saveSetMeta(this.set);
     const id = this.set.id;
@@ -288,7 +294,7 @@ export class SheetManager {
     if (this.set !== set) return;
     // 2. park the current sheet (persisted first, so the LRU may drop it at any time)
     if (this.attached && this.active && !this.switching) {
-      this.persistActive();
+      await this.persistActive();
       this.views.set(this.active, { scale: app.view.scale, ox: app.view.ox, oy: app.view.oy });
       if (this.active !== page) this.parked.set(this.active, app.doc.detachState());
     }
@@ -344,17 +350,26 @@ export class SheetManager {
     ]);
     const d = set.defaults;
     let mode = d.mode === 'auto' ? undefined : d.mode;
+    // content read to choose the mode is handed to the import, not read again
+    const preloaded: { operatorList?: unknown; textContent?: unknown } = {};
     if (!mode) {
       const pg = await pdf.getPage(page);
       const am = pdfjs.AnnotationMode ?? { DISABLE: 0, ENABLE: 1 };
       const ol = await pg.getOperatorList({ annotationMode: d.annotations ? am.ENABLE : am.DISABLE } as any);
-      const textItems = s.indexed ? s.textItems : ((await pg.getTextContent()) as any).items.length;
+      preloaded.operatorList = ol;
+      let textItems = s.textItems;
+      if (!s.indexed) {
+        const tc: any = await pg.getTextContent();
+        preloaded.textContent = tc;
+        textItems = tc.items.length;
+      }
       mode = autoMode(operatorStats(ol, pdfjs.OPS as any), textItems);
     }
     const opts: PdfImportOptions = { ...DEFAULT_IMPORT_OPTIONS, ...d, page, mode };
     const t0 = performance.now();
     const built = await buildDrawingFromPdf(pdfjs, pdf, null, set.name, opts, {
       sourceRef: set.id,
+      preloaded,
       progress,
       renderUnderlay: (pg, o) => renderPageImage(pg, o.dpi, o.underlayStyle, o.annotations),
     });
@@ -372,29 +387,45 @@ export class SheetManager {
     return mode === 'underlay' ? json : await this.app.transformImport(json, { source: 'pdf', sheet: true });
   }
 
-  /** Persist the active sheet when it has unsaved changes (snapshot taken now, written async). */
-  persistActive() {
+  /**
+   * Persist the active sheet when it has unsaved changes. The snapshot is taken now; the returned
+   * promise settles when it is stored (or when an earlier write still in flight is). A failed write
+   * marks the drawing unsaved again.
+   */
+  persistActive(): Promise<void> {
     clearTimeout(this.persistTimer);
     const set = this.set;
     const app = this.app;
-    if (!set || !this.attached || !this.active || !app.doc.dirty) return;
+    if (!set || !this.attached || !this.active || !app.doc.dirty) return this.persistInFlight ?? Promise.resolve();
     const json = app.doc.snapshotJSON();
     const page = this.active;
-    app.doc.savedRevision = app.doc.revision;
+    const doc = app.doc;
+    const rev = doc.revision;
+    const prevSaved = doc.savedRevision;
+    doc.savedRevision = rev;
     const s = set.sheets[page - 1];
     s.status = 'edited';
-    store.putSheet(set.id, page, json).catch((e) => {
-      console.error('Saving sheet failed', e);
-      app.message(`Could not store sheet ${sheetName(s, false)} in the browser (${(e as Error).message}). Export the set to keep your changes.`, 'error');
-    });
+    const p: Promise<void> = store
+      .putSheet(set.id, page, json)
+      .catch((e) => {
+        console.error('Saving sheet failed', e);
+        // still the same sheet, nothing saved since: it is unsaved again
+        if (this.set === set && this.attached && this.active === page && doc.savedRevision === rev) doc.savedRevision = prevSaved;
+        app.message(`Could not store sheet ${sheetName(s, false)} in the browser (${(e as Error).message}). Export the set to keep your changes.`, 'error');
+      })
+      .finally(() => {
+        if (this.persistInFlight === p) this.persistInFlight = null;
+      });
+    this.persistInFlight = p;
     this.saveMetaSoon();
     this.emit('meta');
+    return p;
   }
 
   /** Something else replaced the drawing (OPEN, NEW, …): store the sheet and step out of the set. */
   private onBeforeLoad() {
     if (this.switching || !this.attached) return;
-    this.persistActive();
+    void this.persistActive();
     this.views.set(this.active, { scale: this.app.view.scale, ox: this.app.view.ox, oy: this.app.view.oy });
     this.attached = false;
     queueMicrotask(() => this.emit('active'));
@@ -486,7 +517,7 @@ export class SheetManager {
   async sheetDocs(): Promise<{ page: number; name: string; doc: Drawing; current: boolean }[]> {
     const set = this.set;
     if (!set) return [];
-    this.persistActive();
+    await this.persistActive();
     const out: { page: number; name: string; doc: Drawing; current: boolean }[] = [];
     for (const s of set.sheets) {
       const current = this.attached && s.page === this.active;
@@ -507,7 +538,7 @@ export class SheetManager {
 
   /** Stored drawing of an edited sheet (the active one is persisted first). */
   async sheetJSON(page: number): Promise<DrawingJSON | null> {
-    if (this.attached && page === this.active) this.persistActive();
+    if (this.attached && page === this.active) await this.persistActive();
     return this.set ? ((await store.getSheet(this.set.id, page)) ?? null) : null;
   }
 

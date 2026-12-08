@@ -226,7 +226,12 @@ export class Drawing {
     const changes = this.txChanges;
     this.txOps = new Map();
     this.txChanges = emptyChanges();
-    if (!ops.length) return;
+    if (!ops.length) {
+      // only silent metadata / settings changed (setInfoSilent, setSettingsSilent)
+      if (changes.info) this.revision++;
+      if (changes.info || changes.settings) this.emit('change', changes);
+      return;
+    }
     if (ops.length) {
       if (this.group) this.group.ops.push(...ops);
       else this.pushHistory({ label, ops });
@@ -505,6 +510,39 @@ export class Drawing {
     const prev = this.txOps.get('info') as Extract<Op, { k: 'info' }> | undefined;
     const before = prev ? prev.before : this.info;
     this.record('info', { k: 'info', before, after: clone({ ...this.info, ...patch }) });
+  }
+
+  /**
+   * Change drawing metadata without an undo step (e.g. the PHA register kept in info.props). The
+   * drawing becomes unsaved and a change is emitted, so autosave and the leave warning see it.
+   * Inside a transaction the change is reported with the transaction's own change set.
+   */
+  setInfoSilent(patch: Partial<DrawingInfo>) {
+    if (this.readOnly) return;
+    this.info = clone({ ...this.info, ...patch });
+    if (this.depth > 0) {
+      this.txChanges.info = true;
+      return;
+    }
+    this.revision++;
+    this.emit('change', { ...emptyChanges(), info: true });
+  }
+
+  /**
+   * Change view-like settings (e.g. the current layer chosen by a workspace) without an undo step
+   * and without making the drawing unsaved. Listeners get a normal settings change.
+   */
+  setSettingsSilent(patch: Partial<DocSettings>) {
+    if (this.readOnly) return;
+    const keys = Object.keys(patch).filter((k) => !deepEqual((this.settings as any)[k], (patch as any)[k]));
+    if (!keys.length) return;
+    this.settings = clone({ ...this.settings, ...patch });
+    if (this.depth > 0) {
+      this.txChanges.settings = true;
+      for (const k of keys) this.txChanges.settingKeys.add(k);
+      return;
+    }
+    this.emit('change', { ...emptyChanges(), settings: true, settingKeys: new Set(keys) });
   }
 
   /** Layer of an entity (falls back to '0'). */

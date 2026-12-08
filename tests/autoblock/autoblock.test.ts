@@ -173,3 +173,40 @@ describe('auto-block shapes', () => {
     expect(d[0].kind).not.toBe('instrument');
   });
 });
+
+describe('auto-block objects', () => {
+  it('keeps every child where it was and the drawing order of the sources', () => {
+    const d = new Drawing();
+    const ring = d.add({ type: 'circle', layer: '0', c: { x: 300, y: 200 }, r: 4 } as any);
+    const fill = d.add({ type: 'hatch', layer: '0', loops: [[{ x: 298, y: 198 }, { x: 302, y: 198 }, { x: 302, y: 202 }, { x: 298, y: 202 }]], pattern: 'SOLID' } as any);
+    const t1 = d.add({ type: 'text', layer: '0', p: { x: 300, y: 201 }, text: 'PI', height: 2, rot: 0, align: 'center', valign: 'middle' } as any);
+    const t2 = d.add({ type: 'text', layer: '0', p: { x: 300, y: 198.5 }, text: '7', height: 2, rot: 0, align: 'center', valign: 'middle' } as any);
+    const zMin = Math.min(ring.z!, fill.z!, t1.z!, t2.z!);
+    const zMax0 = Math.max(...[...d.entities.values()].map((e) => e.z!));
+    autoBlockDoc(d, { unit: 1 });
+    const ins = [...d.entities.values()].find((e) => e.type === 'insert') as InsertEnt;
+    expect(ins).toBeTruthy();
+    expect(ins.z).toBe(zMin);
+    // nothing was added above the existing objects
+    expect(Math.max(...[...d.entities.values()].map((e) => e.z!))).toBeLessThanOrEqual(zMax0);
+    const def = d.blocks.get(ins.block)!;
+    const c = def.entities.find((e) => e.type === 'circle') as any;
+    const h = def.entities.find((e) => e.type === 'hatch') as any;
+    expect(c.c.x + ins.p.x).toBeCloseTo(300);
+    expect(c.c.y + ins.p.y).toBeCloseTo(200);
+    expect(h.loops[0][0].x + ins.p.x).toBeCloseTo(298);
+    expect(h.loops[0][0].y + ins.p.y).toBeCloseTo(198);
+  });
+
+  it('numbers many objects of one kind uniquely', () => {
+    const d = new Drawing();
+    for (let i = 0; i < 40; i++) {
+      d.add({ type: 'circle', layer: '0', c: { x: i * 30, y: 0 }, r: 4 } as any);
+      d.add({ type: 'text', layer: '0', p: { x: i * 30, y: 0 }, text: 'TI', height: 2, rot: 0, align: 'center', valign: 'middle' } as any);
+    }
+    autoBlockDoc(d, { unit: 1 });
+    const names = [...d.entities.values()].filter((e) => e.type === 'insert').map((e) => (e as InsertEnt).block);
+    expect(names).toHaveLength(40);
+    expect(new Set(names.map((n) => n.toUpperCase())).size).toBe(40);
+  });
+});

@@ -54,6 +54,11 @@ class HostSession {
     });
     t.onMessage((m, from) => {
       if (m.t === 'hello') {
+        // a viewer whose join we missed: count it, or the snapshot would not be sent
+        if (!this.viewers.has(from)) {
+          this.viewers.add(from);
+          this.onViewers?.(this.viewers.size);
+        }
         this.flush();
         this.sendFull(from);
       }
@@ -197,11 +202,13 @@ export function installLiveHost(app: App, shell: Shell) {
       if (session) return showDialog(session);
       if (starting) return;
       starting = true;
+      let s: HostSession | null = null;
       try {
         const link = newLiveLink();
         const t = await openTransport(link);
-        session = new HostSession(app, t, link);
-        session.onViewers = () => updBadge();
+        s = new HostSession(app, t, link);
+        session = s;
+        s.onViewers = () => updBadge();
         updBadge();
         app.message('Live view started. Share the link to let others watch.', 'success');
       } catch (e) {
@@ -211,7 +218,7 @@ export function installLiveHost(app: App, shell: Shell) {
       } finally {
         starting = false;
       }
-      await showDialog(session!);
+      if (s && session === s) await showDialog(s);
     },
   });
   app.register({

@@ -41,7 +41,7 @@ export async function exportSetDialog(mgr: SheetManager, app: App, scope?: Expor
     app.message('No drawing set is open. Open a multi-page PDF first.', 'warn');
     return;
   }
-  mgr.persistActive();
+  await mgr.persistActive();
   const p = loadPrefs();
   const edited = set.sheets.filter((s) => s.status === 'edited').length;
   const cur = mgr.sheet(mgr.active);
@@ -102,7 +102,7 @@ export interface SetExportResult {
 export async function exportSet(mgr: SheetManager, app: App, o: SetExportPrefs): Promise<SetExportResult | null> {
   const set = mgr.set!;
   const t0 = performance.now();
-  mgr.persistActive();
+  await mgr.persistActive();
   const editedPages = new Set(set.sheets.filter((s) => s.status === 'edited').map((s) => s.page));
   let pages: number[];
   if (o.scope === 'current') pages = mgr.active ? [mgr.active] : [];

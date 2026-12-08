@@ -1,7 +1,7 @@
 // The PHA register: nodes (number + name, up to 60) and the recommendations / clarifications that
 // redline markups point to. Stored with the drawing set (or in the drawing) by persistence.ts.
 
-import { NODE_MAX, type NodeStyle, nodeStyle } from './styles';
+import { NODE_MAX, type NodeStyle, nodeStyle, validStyle } from './styles';
 
 export type Workspace = 'edit' | 'prep' | 'update';
 export type ItemType = 'recommendation' | 'clarification';
@@ -50,7 +50,10 @@ export function normalizeRegister(r: Partial<PhaRegister> | null | undefined): P
   return {
     v: 1,
     workspace: ws.includes(r.workspace as Workspace) ? (r.workspace as Workspace) : 'edit',
-    nodes: Array.isArray(r.nodes) ? r.nodes.filter((n) => n && typeof n.id === 'string').slice(0, NODE_MAX).map((n) => ({ id: n.id, name: String(n.name ?? ''), ...(n.style ? { style: n.style } : {}) })) : [],
+    nodes: Array.isArray(r.nodes) ? r.nodes.filter((n) => n && typeof n.id === 'string').slice(0, NODE_MAX).map((n) => {
+            const style = validStyle(n.style);
+            return { id: n.id, name: String(n.name ?? ''), ...(style ? { style } : {}) };
+          }) : [],
     items: Array.isArray(r.items) ? r.items.filter((i) => i && typeof i.ref === 'string' && (i.type === 'recommendation' || i.type === 'clarification')) : [],
     current: r.current && typeof r.current === 'object' ? { ...r.current } : {},
   };
@@ -137,6 +140,7 @@ export class PhaStore {
   }
   setCurrentNode(id: string | undefined) {
     if (this.reg.current.node === id) return;
+    this.writable();
     this.reg.current.node = id;
     this.changed('current');
   }

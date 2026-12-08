@@ -9,7 +9,7 @@ import { h } from '../ui/dom';
 import { type PhaCtx, groupEntities } from './context';
 import { PHA_ICONS } from './icons';
 import { type PhaItem, cmpRef, itemsCsv, nodesCsv, styleOf } from './register';
-import { cssDash } from './styles';
+import { styleSwatch } from './styles';
 
 interface MarkupRef {
   page: number; // 0 = not a drawing set
@@ -190,11 +190,12 @@ export function installPanel(c: PhaCtx) {
       const row = h(
         'div',
         { class: 'pha-item node' + (store.reg.current.node === n.id ? ' current' : '') },
-        h('div', { class: 'pha-item-head' }, h('span', { class: 'pha-swatch', html: `<svg width="30" height="10"><line x1="1" y1="5" x2="29" y2="5" stroke="${st.color}" stroke-width="3" stroke-dasharray="${cssDash(st.linetype)}"/></svg>` }), h('b', null, n.id), h('span', { class: 'pha-node-name' }, n.name), h('span', { class: 'pha-count' }, g.length ? `${g.length} sheet${g.length > 1 ? 's' : ''}` : '—')),
+        h('div', { class: 'pha-item-head' }, h('span', { class: 'pha-swatch' }, styleSwatch(st, 30)), h('b', null, n.id), h('span', { class: 'pha-node-name' }, n.name), h('span', { class: 'pha-count' }, g.length ? `${g.length} sheet${g.length > 1 ? 's' : ''}` : '—')),
         g.length ? h('div', { class: 'pha-item-sheets' }, g.map((x) => pageName(x.page)).join(', ')) : null,
       );
       row.addEventListener('click', () => {
-        store.setCurrentNode(n.id);
+        // a live viewer only jumps to the node; the current node is the host's
+        if (!store.readOnly) store.setCurrentNode(n.id);
         if (!g.length) return;
         const i = ((cursor.get(n.id) ?? -1) + 1) % g.length;
         cursor.set(n.id, i);
@@ -202,6 +203,7 @@ export function installPanel(c: PhaCtx) {
       });
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
+        if (store.readOnly) return;
         contextMenu(e.clientX, e.clientY, [
           { label: 'Rename…', action: async () => {
             const t = await promptText(n.id, 'Name', n.name);

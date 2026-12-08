@@ -48,3 +48,27 @@ export function cssDash(linetype: string): string {
       return '';
   }
 }
+
+/** A node style from a file or a peer, or undefined when it is not one we draw (colors are #hex only). */
+export function validStyle(s: unknown): NodeStyle | undefined {
+  if (!s || typeof s !== 'object') return undefined;
+  const { color, linetype } = s as Record<string, unknown>;
+  if (typeof color !== 'string' || !/^#[0-9a-fA-F]{3,8}$/.test(color)) return undefined;
+  if (typeof linetype !== 'string' || !(NODE_LINETYPES as readonly string[]).includes(linetype)) return undefined;
+  return { color, linetype };
+}
+
+/** Line swatch of a node style, built as DOM (never from markup). */
+export function styleSwatch(st: NodeStyle, width: number): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('width', String(width));
+  svg.setAttribute('height', '10');
+  const ln = document.createElementNS(NS, 'line');
+  for (const [k, v] of Object.entries({ x1: '1', y1: '5', x2: String(width - 1), y2: '5', 'stroke-width': '3' })) ln.setAttribute(k, v);
+  ln.setAttribute('stroke', st.color);
+  const dash = cssDash(st.linetype);
+  if (dash) ln.setAttribute('stroke-dasharray', dash);
+  svg.append(ln);
+  return svg;
+}

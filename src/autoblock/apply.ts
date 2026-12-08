@@ -3,6 +3,7 @@
 // PDF overlay export can still treat an untouched object as original page content.
 
 import type { Drawing } from '../core/document';
+import { translateEntity } from '../core/entity-utils';
 import type { BBox, Vec2 } from '../core/geom';
 import type { AttDef, AttribVal, BlockDef, DrawingJSON, Entity, InsertEnt, PolylineEnt, TextEnt } from '../core/types';
 import { hashString } from '../io/pdf/util';
@@ -54,29 +55,18 @@ function majority<T>(xs: T[]): T | undefined {
   return best;
 }
 
-function shift<T extends Entity>(e: T, d: Vec2): T {
-  const c: any = structuredClone(e);
-  const mv = (p: Vec2) => ({ x: p.x - d.x, y: p.y - d.y });
-  if ('p1' in c) ((c.p1 = mv(c.p1)), (c.p2 = mv(c.p2)));
-  if ('pts' in c) c.pts = c.pts.map(mv);
-  if ('loops' in c) c.loops = c.loops.map((l: Vec2[]) => l.map(mv));
-  if ('c' in c && typeof c.c === 'object') c.c = mv(c.c);
-  if ('p' in c && typeof c.p === 'object') c.p = mv(c.p);
-  if ('pos' in c) c.pos = mv(c.pos);
-  return c;
-}
-
 /** Build the objects for detections (no ids assigned yet). */
 export function buildObjects(dets: Detection[], byId: Map<string, Entity>, usedNames: Set<string>, unit: number): Built {
   const objects: Built['objects'] = [];
   const counts: Counts = {};
+  const up = new Set([...usedNames].map((s) => s.toUpperCase()));
   const nextName = (stem: string) => {
     const base = stem.replace(/[<>/\\":;?*|,=`]/g, ' ').replace(/\s+/g, ' ').trim() || 'OBJECT';
     let n = 1;
-    const up = new Set([...usedNames].map((s) => s.toUpperCase()));
     while (up.has(`${base}-${n}`.toUpperCase())) n++;
     const name = `${base}-${n}`;
     usedNames.add(name);
+    up.add(name.toUpperCase());
     return name;
   };
   for (const det of dets) {
@@ -115,7 +105,7 @@ export function buildObjects(dets: Detection[], byId: Map<string, Entity>, usedN
         attribs.push(av);
         continue;
       }
-      const c: any = shift(e, base);
+      const c: any = translateEntity(e, { x: -base.x, y: -base.y });
       c.id = 'e' + ++i;
       delete c.z;
       delete c.data;
@@ -215,11 +205,12 @@ export function autoBlockDoc(doc: Drawing, o: AutoBlockOpts): AutoBlockSummary {
   doc.tx('Auto-block', () => {
     for (const ob of built.objects) {
       const src = ob.det.ids.map((id) => byId.get(id)).filter(Boolean) as Entity[];
+      if (!src.length) continue;
+      // the object keeps the drawing order of its lowest source
       const z = Math.min(...src.map((e) => e.z ?? 0));
       if (ob.block) doc.setBlock(ob.block);
       doc.removeMany(src.map((e) => e.id));
-      const added = doc.add({ ...(ob.entity as any), id: undefined });
-      doc.update({ ...added, z });
+      doc.add({ ...(ob.entity as any), id: undefined, z });
     }
   });
   return summary;

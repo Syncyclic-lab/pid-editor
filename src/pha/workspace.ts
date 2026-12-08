@@ -5,7 +5,7 @@ import { h, svgIcon } from '../ui/dom';
 import { NODE_LAYER, type PhaCtx, REDLINE_LAYER, ensureLayer } from './context';
 import { PHA_ICONS } from './icons';
 import { type Workspace, styleOf } from './register';
-import { cssDash } from './styles';
+import { styleSwatch } from './styles';
 
 const LAST_WS = 'pid-editor.pha.workspace';
 export const lastWorkspace = (): Workspace => {
@@ -50,13 +50,13 @@ export function installWorkspace(c: PhaCtx) {
       const n = store.currentNode;
       swatch.style.setProperty('--c', n ? styleOf(n).color : 'transparent');
       swatch.dataset.dash = n ? styleOf(n).linetype : '';
-      swatch.innerHTML = n ? `<svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" stroke="${styleOf(n).color}" stroke-width="3" stroke-dasharray="${cssDash(styleOf(n).linetype)}"/></svg>` : '';
+      swatch.replaceChildren(...(n ? [styleSwatch(styleOf(n), 26)] : []));
     };
     sel.addEventListener('change', () => {
       if (sel.value === '__new') {
         sel.value = store.reg.current.node ?? '';
         void app.run('PHANODE');
-      } else store.setCurrentNode(sel.value || undefined);
+      } else if (!store.readOnly) store.setCurrentNode(sel.value || undefined);
     });
     fill();
     return { el: h('label', { class: 'pha-node' }, h('span', null, 'Node'), swatch, sel), fill };
@@ -129,13 +129,12 @@ export function installWorkspace(c: PhaCtx) {
       }
       if (doc.settings.currentLayer !== REDLINE_LAYER) {
         prevLayer = doc.settings.currentLayer;
-        doc.settings.currentLayer = REDLINE_LAYER;
+        doc.setSettingsSilent({ currentLayer: REDLINE_LAYER });
       }
     } else if (doc.settings.currentLayer === REDLINE_LAYER || doc.settings.currentLayer === NODE_LAYER) {
-      doc.settings.currentLayer = prevLayer && doc.layers.has(prevLayer) ? prevLayer : '0';
+      doc.setSettingsSilent({ currentLayer: prevLayer && doc.layers.has(prevLayer) ? prevLayer : '0' });
       prevLayer = null;
     }
-    app.emit('settings');
   };
 
   let shown: Workspace | null = null;
