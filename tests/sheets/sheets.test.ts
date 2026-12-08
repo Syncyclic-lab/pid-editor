@@ -91,7 +91,7 @@ describe('title block indexing', () => {
 
 describe('scanned sheet detection', () => {
   it('tells vector sheets from scanned ones by their operator list', async () => {
-    const { bytes } = await makePidSet(3, { scannedPage: 2 });
+    const { bytes } = await makePidSet(4, { scannedPage: 2, ocrPage: 3, scanTextPage: 4 });
     const pdfjs = await nodePdfJs();
     const pdf = await openPdfDocument(pdfjs, bytes);
     const kind = async (n: number) => {
@@ -102,6 +102,9 @@ describe('scanned sheet detection', () => {
     };
     expect(await kind(1)).toBe('vector');
     expect(await kind(2)).toBe('underlay');
+    // a hidden OCR layer is not drawn over the scan; visible text on a scan is kept
+    expect(await kind(3)).toBe('underlay');
+    expect(await kind(4)).toBe('both');
     await closePdfDocument(pdf);
   });
 });

@@ -402,6 +402,17 @@ try {
   console.log(`    ${nb} entities in ${dt} ms`);
   check(nb > 50000 && dt < 15000, 'big PDF (~120k ops) imports in a few seconds');
 
+  // pdf.js run-time assets (scanned CCITT / JBIG2 / JPEG 2000 images render blank without the wasm decoders)
+  console.log('pdf.js assets');
+  const assets = await page.evaluate(async () => {
+    const r = {};
+    for (const f of ['wasm/jbig2.wasm', 'wasm/openjpeg.wasm', 'standard_fonts/FoxitSerif.pfb', 'cmaps/UniJIS-UTF16-H.bcmap', 'iccs/CGATS001Compat-v2-micro.icc']) {
+      const res = await fetch(new URL('pdfjs/' + f, document.baseURI));
+      r[f] = res.ok ? (await res.arrayBuffer()).byteLength : res.status;
+    }
+    return r;
+  });
+  check(Object.values(assets).every((n) => n > 1000), 'pdf.js wasm decoders, fonts, cmaps and ICC profile are served ' + JSON.stringify(assets));
   console.log('console errors:', errors.length ? errors : 'none');
   check(errors.length === 0, 'no console errors');
 } catch (e) {

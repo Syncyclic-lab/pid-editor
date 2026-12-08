@@ -28,6 +28,7 @@ export async function openPdfDocument(
   transfer = false,
 ): Promise<PDFDocumentProxy> {
   const task = pdfjs.getDocument({
+    ...pdfDocParams,
     data: transfer ? bytes : bytes.slice(), // pdf.js transfers (detaches) the buffer
     isEvalSupported: false,
     verbosity: 0,
@@ -44,6 +45,18 @@ export async function openPdfDocument(
     };
   }
   return task.promise;
+}
+
+/**
+ * Where pdf.js finds its run-time assets: wasmUrl (CCITT fax / JBIG2 / JPEG 2000 image decoders; without it
+ * scanned sheets render blank), standardFontDataUrl, cMapUrl and iccUrl. Set once by the platform loader.
+ */
+let pdfDocParams: Record<string, unknown> = {};
+export function setPdfDocParams(p: Record<string, unknown>) {
+  pdfDocParams = p;
+}
+export function getPdfDocParams(): Record<string, unknown> {
+  return pdfDocParams;
 }
 
 /** Release a document and its worker (API differs between pdf.js versions). */

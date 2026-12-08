@@ -2,7 +2,7 @@
 // number, title, revision), some process graphics and tags, bookmarks per area, an optional
 // scanned (image-only) sheet and an optional rotated sheet.
 
-import { PDFDocument, PDFHexString, PDFName, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { PDFDocument, PDFHexString, PDFName, StandardFonts, TextRenderingMode, degrees, popGraphicsState, pushGraphicsState, rgb, setTextRenderingMode } from 'pdf-lib';
 import { makePng } from '../pdf/fixtures';
 
 export const AREAS = ['FEED SYSTEM', 'COOLING WATER SYSTEM', 'STEAM GENERATION', 'FLARE & RELIEF'];
@@ -27,7 +27,7 @@ export function sheetSpec(i: number, n: number): SetSheet {
   };
 }
 
-export async function makePidSet(n: number, opts: { scannedPage?: number; rotatedPage?: number; bookmarks?: boolean; dense?: number } = {}): Promise<{ bytes: Uint8Array; sheets: SetSheet[] }> {
+export async function makePidSet(n: number, opts: { scannedPage?: number; ocrPage?: number; scanTextPage?: number; rotatedPage?: number; bookmarks?: boolean; dense?: number } = {}): Promise<{ bytes: Uint8Array; sheets: SetSheet[] }> {
   const doc = await PDFDocument.create();
   doc.setTitle('P&ID package');
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -35,7 +35,7 @@ export async function makePidSet(n: number, opts: { scannedPage?: number; rotate
   const sheets: SetSheet[] = [];
   const W = 1191; // A2 landscape (pt)
   const H = 842;
-  const scanPng = opts.scannedPage
+  const scanPng = opts.scannedPage || opts.ocrPage || opts.scanTextPage
     ? await doc.embedPng(Uint8Array.from(atob(makePng(240, 170, (x, y) => ((x * 7 + y * 13) % 29 < 3 ? [20, 20, 20] : [250, 250, 250])).split(',')[1]), (c) => c.charCodeAt(0)))
     : null;
   for (let i = 0; i < n; i++) {
@@ -44,6 +44,16 @@ export async function makePidSet(n: number, opts: { scannedPage?: number; rotate
     if (opts.scannedPage === i + 1 && scanPng) {
       // scanned sheet: one full-page image, no text
       page.drawImage(scanPng, { x: 0, y: 0, width: W, height: H });
+      sheets.push({ ...spec, scanned: true });
+      continue;
+    }
+    if ((opts.ocrPage === i + 1 || opts.scanTextPage === i + 1) && scanPng) {
+      // scan plus a text layer: hidden (Tr 3, as OCR tools write it) or visible
+      page.drawImage(scanPng, { x: 0, y: 0, width: W, height: H });
+      const hidden = opts.ocrPage === i + 1;
+      if (hidden) page.pushOperators(pushGraphicsState(), setTextRenderingMode(TextRenderingMode.Invisible));
+      for (let k = 0; k < 30; k++) page.drawText(`OCR WORD ${k}`, { x: 60 + (k % 6) * 170, y: 120 + Math.floor(k / 6) * 120, size: 10, font });
+      if (hidden) page.pushOperators(popGraphicsState());
       sheets.push({ ...spec, scanned: true });
       continue;
     }

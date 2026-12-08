@@ -51,7 +51,7 @@ export const runVectorJobInline: VectorJobRunner = async (job, progress) => {
 };
 
 /** Content statistics of an operator list, used to tell scanned (raster) sheets from vector ones. */
-export function operatorStats(ol: OperatorListLike, ops: OpsTable): { images: number; paths: number } {
+export function operatorStats(ol: OperatorListLike, ops: OpsTable): { images: number; paths: number; text: number; hiddenText: number } {
   const img = new Set([
     ops.paintImageXObject,
     ops.paintInlineImageXObject,
@@ -61,22 +61,38 @@ export function operatorStats(ol: OperatorListLike, ops: OpsTable): { images: nu
     ops.paintImageMaskXObjectGroup,
     ops.paintImageMaskXObjectRepeat,
   ]);
+  const show = new Set([ops.showText, ops.showSpacedText, ops.nextLineShowText, ops.nextLineSetSpacingShowText]);
   let images = 0;
   let paths = 0;
+  let text = 0;
+  let hiddenText = 0;
+  // text rendering mode is graphics state: 3 (and 7, clip only) paint nothing, which is how OCR layers are written
+  let tr = 0;
+  const stack: number[] = [];
   const f = ol.fnArray;
   for (let i = 0; i < f.length; i++) {
     const op = f[i];
     if (op === ops.constructPath) paths++;
     else if (img.has(op)) images++;
+    else if (show.has(op)) {
+      text++;
+      if (tr === 3 || tr === 7) hiddenText++;
+    } else if (op === ops.setTextRenderingMode) tr = Number(ol.argsArray[i]?.[0]) || 0;
+    else if (op === ops.save) stack.push(tr);
+    else if (op === ops.restore) tr = stack.pop() ?? 0;
   }
-  return { images, paths };
+  return { images, paths, text, hiddenText };
 }
 
 /**
- * Pick the import mode for a page: scanned sheets (images, almost no vector paths) become an
- * underlay; scans with an OCR text layer get the underlay plus their (searchable) text.
+ * Pick the import mode for a page: scanned sheets (images, almost no vector paths) become an underlay.
+ * A scan that also carries visible text gets the underlay plus that text. A hidden OCR layer is not drawn
+ * (it would print garbled text over the scan); it stays searchable through the sheet index.
  */
-export function autoMode(s: { images: number; paths: number }, textItems: number): 'vector' | 'underlay' | 'both' {
-  if (s.images > 0 && s.paths < 40) return textItems > 20 ? 'both' : 'underlay';
+export function autoMode(s: { images: number; paths: number; text?: number; hiddenText?: number }, textItems: number): 'vector' | 'underlay' | 'both' {
+  if (s.images > 0 && s.paths < 40) {
+    const visible = s.text === undefined ? textItems : s.text - (s.hiddenText ?? 0);
+    return textItems > 20 && visible > (s.text ?? textItems) / 2 ? 'both' : 'underlay';
+  }
   return 'vector';
 }

@@ -37,6 +37,7 @@ export const DEFAULT_OPS = {
   endPath: 28,
   beginText: 31,
   setLeading: 36,
+  setTextRenderingMode: 38,
   moveText: 40,
   setLeadingMoveText: 41,
   setTextMatrix: 42,

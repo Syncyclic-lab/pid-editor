@@ -5,7 +5,7 @@ import type { CommandDef } from '../../app/commands';
 import type { Entity } from '../../core/types';
 import { type FormField, formDialog, openDialog } from '../../ui/dialog';
 import { h } from '../../ui/dom';
-import { closePdfDocument } from './import';
+import { closePdfDocument, getPdfDocParams } from './import';
 import { getPdfJs } from './import-ui';
 import { DEFAULT_PLOT, PAPERS, scaleLabel } from './layout';
 import type { PdfExportOptions, PdfExportResult } from './pdf-export';
@@ -362,7 +362,7 @@ export async function printPreview(app: App) {
       current = r;
       currentGen = my;
       const pdfjs = await getPdfJs();
-      const doc = await pdfjs.getDocument({ data: r.bytes.slice(), isEvalSupported: false, verbosity: 0 }).promise;
+      const doc = await pdfjs.getDocument({ ...getPdfDocParams(), data: r.bytes.slice(), isEvalSupported: false, verbosity: 0 }).promise;
       try {
         const page = await doc.getPage(1);
         const vp1 = page.getViewport({ scale: 1 });
