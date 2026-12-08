@@ -479,7 +479,10 @@ export function registerBuiltins(app: App) {
       repeatable: false,
       description: 'Open a DWG, DXF, PDF or P&ID Studio project',
       run: async (ctx) => {
-        if (ctx.doc.dirty && ctx.doc.entities.size && !(await confirmDialog('Open drawing', 'Discard unsaved changes to the current drawing?', 'Discard', true))) return;
+        if (ctx.doc.dirty && ctx.doc.entities.size) {
+          if (!(await confirmDialog('Open drawing', 'Discard unsaved changes to the current drawing?', 'Discard', true))) return;
+          ctx.app.discardConfirmed = ctx.doc.revision;
+        }
         const accept = ctx.app.importers.flatMap((i) => i.exts).join(',');
         const [f] = await pickFile(accept);
         if (f) await ctx.app.openFile(f, 'open');

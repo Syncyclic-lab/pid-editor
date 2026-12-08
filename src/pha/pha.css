@@ -1,0 +1,325 @@
+/* ---------------------------------------------------------------- workspace switch */
+.ws-switch {
+  display: flex;
+  margin-left: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  flex: none;
+}
+.ws-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 12px var(--font);
+  cursor: pointer;
+}
+.ws-btn + .ws-btn {
+  border-left: 1px solid var(--border);
+}
+.ws-btn:hover {
+  color: var(--text);
+  background: var(--panel2);
+}
+.ws-btn.on {
+  color: #fff;
+  background: var(--accent2);
+}
+.ws-btn[data-ws='update'].on {
+  background: #c0261f;
+}
+.ws-btn[data-ws='prep'].on {
+  background: #0f766e;
+}
+
+/* ---------------------------------------------------------------- PHA toolbar */
+.pha-toolbar {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 46px;
+  padding: 4px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+  overflow-x: auto;
+}
+body[data-workspace='prep'] .ribbon,
+body[data-workspace='update'] .ribbon {
+  display: none;
+}
+body[data-workspace='prep'] .pha-toolbar,
+body[data-workspace='update'] .pha-toolbar {
+  display: flex;
+}
+body[data-workspace='update'] .pha-toolbar {
+  border-bottom: 2px solid #c0261f;
+}
+body[data-workspace='prep'] .pha-toolbar {
+  border-bottom: 2px solid #0f766e;
+}
+.pha-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 54px;
+  height: 40px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: 11px var(--font);
+  cursor: pointer;
+}
+.pha-tool.icon {
+  min-width: 34px;
+}
+.pha-tool:hover {
+  background: var(--panel2);
+  border-color: var(--border);
+}
+.pha-tool.running {
+  background: var(--panel3);
+  border-color: var(--accent);
+}
+body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
+  color: #ff6b61;
+}
+.pha-sep {
+  width: 1px;
+  height: 30px;
+  margin: 0 6px;
+  background: var(--border);
+}
+.pha-grow {
+  flex: 1;
+}
+.pha-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 12px var(--font);
+  color: var(--muted);
+}
+.pha-node select {
+  min-width: 190px;
+  max-width: 280px;
+  height: 28px;
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.pha-swatch {
+  display: inline-flex;
+  align-items: center;
+}
+.pha-next {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--input);
+  color: var(--text);
+  font: 12px var(--mono);
+  cursor: pointer;
+}
+
+/* ---------------------------------------------------------------- tag card */
+.pha-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pha-segs {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.pha-seg {
+  flex: 1;
+  height: 30px;
+  border: 0;
+  background: var(--input);
+  color: var(--muted);
+  font: 13px var(--font);
+  cursor: pointer;
+}
+.pha-seg.on {
+  background: #c0261f;
+  color: #fff;
+}
+.pha-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pha-row > span {
+  width: 62px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pha-row input,
+.pha-row select {
+  flex: 1;
+  height: 28px;
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0 6px;
+}
+.pha-ref {
+  font-family: var(--mono);
+  max-width: 140px;
+}
+.pha-card-status {
+  min-height: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- panel */
+.pha-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  font: 12px var(--font);
+}
+.pha-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 8px 0;
+}
+.pha-tab {
+  flex: 1;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+  background: var(--panel2);
+  color: var(--muted);
+  cursor: pointer;
+  font: 12px var(--font);
+}
+.pha-tab.on {
+  background: var(--panel3);
+  color: var(--text);
+}
+.pha-pbar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.pha-filter {
+  flex: 1;
+  height: 26px;
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.pha-ptools {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.pha-list {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 6px 12px;
+}
+.pha-sec {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 2px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.pha-item {
+  padding: 6px 8px;
+  margin: 3px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel2);
+  cursor: pointer;
+}
+.pha-item:hover {
+  border-color: var(--accent);
+}
+.pha-item.none {
+  opacity: 0.75;
+  cursor: default;
+}
+.pha-item.current {
+  border-color: var(--accent);
+}
+.pha-item.untagged {
+  border-style: dashed;
+}
+.pha-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pha-item-head b {
+  font-family: var(--mono);
+}
+.pha-node-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pha-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pha-item-text {
+  margin-top: 3px;
+  color: var(--text);
+}
+.pha-item-sheets {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.pha-chip {
+  padding: 0 5px;
+  border: 1.5px solid;
+  border-radius: 8px;
+  font-size: 10.5px;
+}
+.pha-prio {
+  padding: 0 5px;
+  border-radius: 3px;
+  color: #fff;
+  font-size: 10.5px;
+}
+.pha-prio.pH {
+  background: #c0261f;
+}
+.pha-prio.pM {
+  background: #b7791f;
+}
+.pha-prio.pL {
+  background: #2f855a;
+}
+.pha-empty {
+  padding: 16px 8px;
+  color: var(--muted);
+  line-height: 1.5;
+}

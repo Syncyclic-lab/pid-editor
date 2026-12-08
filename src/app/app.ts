@@ -108,6 +108,8 @@ export class App {
   previousSelection: string[] = [];
   lastCommand: string | null = null;
   active: CommandContext | null = null;
+  /** doc.revision at which the user agreed to discard unsaved changes (OPEN, drop). */
+  discardConfirmed = -1;
   /** Ids preselected when the active command started. */
   panMode = false;
   editors: EntityEditor[] = [];

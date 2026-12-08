@@ -70,6 +70,8 @@ async function boot() {
     ['pid', async () => (await import('./pid')).registerPid],
     // after pdf-io: drawing sets take over opening PDFs
     ['sheets', async () => (await import('./sheets')).registerSheets],
+    // after sheets: the PHA register follows the open drawing set
+    ['pha', async () => (await import('./pha')).registerPha],
   ];
   // Fetch all module chunks in parallel, then register in deterministic order.
   const loaded = await Promise.allSettled(modules.map(async ([name, load]) => ({ name, reg: await load() })));
@@ -198,6 +200,7 @@ async function boot() {
     // let modules handle custom drops (e.g. library symbols) first
     if (e.defaultPrevented && (e as any).handled) return;
     const mode = app.doc.entities.size && !e.shiftKey ? ((await confirmDialog('Open file', `Open "${f.name}" as a new drawing? (Cancel to insert into the current drawing)`, 'Open')) ? 'open' : 'insert') : 'open';
+    if (mode === 'open') app.discardConfirmed = app.doc.revision;
     await app.openFile(f, mode);
   });
 

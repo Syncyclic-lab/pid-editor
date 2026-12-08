@@ -134,6 +134,12 @@ export class SheetManager {
 
   private async doOpenFile(file: File): Promise<boolean> {
     const app = this.app;
+    // ask before anything replaces an unsaved drawing (OPEN / drop already asked)
+    if (!this.attached && app.doc.dirty && app.doc.entities.size && app.discardConfirmed !== app.doc.revision) {
+      app.emit('busy', null);
+      const ok = await confirmDialog('Open drawing set', `Discard unsaved changes to the current drawing and open "${file.name}"?`, 'Discard', true);
+      if (!ok) return false;
+    }
     app.emit('busy', `Opening ${file.name}…`);
     const ui = await import('../io/pdf/import-ui');
     const id = await store.fileId(file);
@@ -158,6 +164,10 @@ export class SheetManager {
       // the source is stored once (raw Blob, never base64 inside a drawing)
       if (!resumed || !(await store.getSource(id))) await store.putSource(id, file);
       if (!resumed && sheetsInPdf.size) await restoreSheets(meta, sheetsInPdf);
+      if (!resumed && !meta.pha) {
+        const pha = await readJsonAttachment(pdf, 'pha.json');
+        if (pha) meta.pha = pha;
+      }
 
       this.set = meta;
       this.pdf = pdf;
@@ -257,7 +267,7 @@ export class SheetManager {
       app.cancel();
       await app.idle();
     }
-    if (!this.attached && app.doc.dirty && app.doc.entities.size) {
+    if (!force && !this.attached && app.doc.dirty && app.doc.entities.size) {
       const ok = await confirmDialog('Return to drawing set', 'Discard unsaved changes to the current drawing and return to the drawing set?', 'Discard', true);
       if (!ok) return;
     }
@@ -783,6 +793,30 @@ async function applyOutline(meta: SetMeta, pdf: PDFDocumentProxy) {
 }
 
 /** Edited sheets embedded by a drawing-set export (attachments named sheet-<page>.pidx). */
+/** A JSON attachment by file name (e.g. pha.json written by package export). */
+export async function readJsonAttachment(pdf: PDFDocumentProxy, fileName: string): Promise<unknown> {
+  let att: any;
+  try {
+    att = await pdf.getAttachments();
+  } catch {
+    return null;
+  }
+  if (!att) return null;
+  const entries: [string, any][] = att instanceof Map ? [...att.entries()] : Object.entries(att);
+  for (const [key, val] of entries) {
+    if (String(val?.filename ?? key).toLowerCase() !== fileName.toLowerCase()) continue;
+    let content: Uint8Array | null = val?.content ?? null;
+    if (!content && typeof (pdf as any).getAttachmentContent === 'function') content = await (pdf as any).getAttachmentContent(key).catch(() => null);
+    if (!content) return null;
+    try {
+      return JSON.parse(new TextDecoder().decode(content));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 async function readSheetAttachments(pdf: PDFDocumentProxy): Promise<Map<number, DrawingJSON>> {
   const out = new Map<number, DrawingJSON>();
   let att: any;

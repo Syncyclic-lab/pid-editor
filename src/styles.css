@@ -761,6 +761,10 @@ textarea:focus {
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
+/* a dialog asked while busy must stay reachable */
+body:has(.dlg-backdrop) .busy {
+  display: none;
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);

@@ -48,6 +48,8 @@ export interface SetMeta {
   active: number;
   /** Grouping source: 'bookmarks' | 'series' | ''. */
   grouping: string;
+  /** PHA register (nodes, recommendations, workspace) of this set. */
+  pha?: unknown;
 }
 
 const kMeta = (id: string) => `set:${id}`;

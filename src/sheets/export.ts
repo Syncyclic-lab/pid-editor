@@ -176,6 +176,10 @@ export async function exportSet(mgr: SheetManager, app: App, o: SetExportPrefs):
     bookmarks.push({ title: sheetName(s), page });
   }
   if (o.bookmarks) addBookmarks(out, bookmarks, PDFName, PDFHexString);
+  // the PHA register travels with the package (restored when it is reopened)
+  if (o.embed && set.pha) {
+    await out.attach(new TextEncoder().encode(JSON.stringify(set.pha)), 'pha.json', { mimeType: 'application/json', description: 'P&ID Studio PHA nodes, recommendations and clarifications', creationDate: now });
+  }
   app.emit('busy', 'Saving PDF…');
   const bytes = await out.save({ useObjectStreams: true });
   const name =

@@ -1,0 +1,352 @@
+// PHA commands: node highlighting (Prep) and redline markups tied to recommendations (Update).
+// Every tool works by points/windows, so it works on scanned sheets too, and none of them
+// touches entities outside the PHA layers.
+
+import type { CommandContext, CommandDef } from '../app/commands';
+import type { Drawing } from '../core/document';
+import { type Vec2, dist } from '../core/geom';
+import type { Entity, NewEntity } from '../core/types';
+import { cloudFromPath } from '../features/draw/geometry';
+import { formDialog, toast } from '../ui/dialog';
+import {
+  NODE_LAYER,
+  type PhaCtx,
+  REDLINE_LAYER,
+  bboxOfPts,
+  ensureLayer,
+  groupEntities,
+  isNodeGraphic,
+  isRedline,
+  newGroupId,
+  paper,
+  rectPts,
+} from './context';
+import { type PhaNode, styleOf } from './register';
+import { type TagChoice, tagCard } from './tag-card';
+import { PHA_ICONS } from './icons';
+
+let previewSeq = 0;
+const preview = (e: NewEntity): Entity => ({ ...(e as any), id: '_pha_prev_' + ++previewSeq }) as Entity;
+
+// ------------------------------------------------------------------ nodes
+
+/** Ask for a node when none is current (creates the first one). */
+async function requireNode(c: PhaCtx): Promise<PhaNode | null> {
+  const cur = c.store.currentNode;
+  if (cur) return cur;
+  return newNodeDialog(c);
+}
+
+export async function newNodeDialog(c: PhaCtx): Promise<PhaNode | null> {
+  const s = c.store;
+  if (s.reg.nodes.length >= 60) {
+    toast('A PHA can have up to 60 nodes.', 'warn');
+    return null;
+  }
+  const r = await formDialog('New PHA node', [
+    { key: 'id', label: 'Number', type: 'text', value: s.nextNodeId() },
+    { key: 'name', label: 'Name', type: 'text', value: '', placeholder: 'e.g. Cooling water supply' },
+  ]);
+  if (!r) return null;
+  try {
+    return s.addNode(String(r.name ?? ''), String(r.id ?? ''));
+  } catch (e) {
+    toast((e as Error).message, 'warn');
+    return null;
+  }
+}
+
+function nodeProps(doc: Drawing, node: PhaNode, kind: string, gid: string) {
+  const st = styleOf(node);
+  return { layer: NODE_LAYER, color: st.color, linetype: st.linetype, data: { 'pha.node': node.id, 'pha.kind': kind, 'pha.id': gid } };
+}
+
+async function pickPolyline(ctx: CommandContext, first: string, min: number, close: boolean, make: (pts: Vec2[]) => NewEntity[]): Promise<Vec2[] | null> {
+  const pts: Vec2[] = [];
+  for (;;) {
+    const last = pts[pts.length - 1];
+    const r = await ctx.getPoint({
+      prompt: pts.length ? (pts.length >= min ? 'Next point (Enter to finish)' : 'Next point') : first,
+      base: last ?? null,
+      options: pts.length ? ['Undo'] : [],
+      allowEnter: pts.length >= min,
+      preview: (p) => (pts.length ? make([...pts, p]).map(preview) : []),
+    });
+    if (r.kind === 'enter') break;
+    if (r.kind === 'keyword') {
+      pts.pop();
+      continue;
+    }
+    if (!last || dist(last, r.p) > 1e-9) pts.push(r.p);
+  }
+  if (pts.length < min) return null;
+  if (close && pts.length > 2 && dist(pts[0], pts[pts.length - 1]) < 1e-9) pts.pop();
+  return pts;
+}
+
+/** Rectangle by two corners, or a polygon (keyword). */
+async function pickArea(ctx: CommandContext, make: (pts: Vec2[]) => NewEntity[], prompt = 'First corner'): Promise<Vec2[] | null> {
+  const r0 = await ctx.getPoint({ prompt, options: ['Polygon'] });
+  if (r0.kind === 'enter') return null;
+  if (r0.kind === 'keyword') return pickPolyline(ctx, 'First point of the area', 3, true, (p) => make(p));
+  const a = r0.p;
+  const r1 = await ctx.getPoint({ prompt: 'Opposite corner', preview: (p) => (Math.abs(p.x - a.x) > 1e-9 && Math.abs(p.y - a.y) > 1e-9 ? make(rectPts(a, p)).map(preview) : []), rubber: false });
+  if (r1.kind !== 'point' || Math.abs(r1.p.x - a.x) < 1e-9 || Math.abs(r1.p.y - a.y) < 1e-9) return null;
+  return rectPts(a, r1.p);
+}
+
+function lineHighlight(doc: Drawing, node: PhaNode, pts: Vec2[], gid: string): NewEntity[] {
+  return [{ type: 'polyline', ...nodeProps(doc, node, 'line', gid), pts, closed: false, width: paper(doc, 3.5), ltscale: 3, opacity: 0.45 } as NewEntity];
+}
+
+function areaHighlight(doc: Drawing, node: PhaNode, pts: Vec2[], gid: string): NewEntity[] {
+  return [
+    { type: 'hatch', ...nodeProps(doc, node, 'area', gid), linetype: 'CONTINUOUS', loops: [pts], pattern: 'SOLID', opacity: 0.18 } as NewEntity,
+    { type: 'polyline', ...nodeProps(doc, node, 'area', gid), pts, closed: true, width: paper(doc, 1.2), ltscale: 2, opacity: 0.85 } as NewEntity,
+  ];
+}
+
+function boundaryFlag(doc: Drawing, node: PhaNode, p: Vec2, gid: string): NewEntity[] {
+  const k = paper(doc, 1);
+  const th = 3 * k;
+  const w = (node.id.length * 0.72 * 3 + 3) * k;
+  const top = { x: p.x, y: p.y + 14 * k };
+  const props = { ...nodeProps(doc, node, 'boundary', gid), linetype: 'CONTINUOUS' };
+  return [
+    { type: 'polyline', ...props, pts: [p, top], closed: false, width: 0.6 * k } as NewEntity,
+    { type: 'polyline', ...props, pts: [top, { x: top.x + w, y: top.y }, { x: top.x + w, y: top.y - 6 * k }, { x: top.x, y: top.y - 6 * k }], closed: true, width: 0.5 * k } as NewEntity,
+    { type: 'hatch', ...props, loops: [[top, { x: top.x + w, y: top.y }, { x: top.x + w, y: top.y - 6 * k }, { x: top.x, y: top.y - 6 * k }]], pattern: 'SOLID', opacity: 0.25 } as NewEntity,
+    { type: 'text', ...props, p: { x: top.x + w / 2, y: top.y - 3 * k }, text: node.id, height: th, rot: 0, align: 'center', valign: 'middle' } as NewEntity,
+    { type: 'circle', ...props, c: p, r: 0.9 * k } as NewEntity,
+  ];
+}
+
+function addAll(doc: Drawing, label: string, layer: string, ents: NewEntity[]) {
+  doc.tx(label, () => {
+    ensureLayer(doc, layer);
+    for (const e of ents) doc.add(e);
+  });
+}
+
+// ------------------------------------------------------------------ redlines
+
+const RL = (doc: Drawing) => ({ layer: REDLINE_LAYER, lineweight: 0.5 });
+
+function cloudEnt(doc: Drawing, pts: Vec2[], data: Record<string, string>): NewEntity {
+  const c = cloudFromPath(pts, true, paper(doc, 7));
+  return { type: 'polyline', ...RL(doc), pts: c.pts, bulges: c.bulges, closed: true, cloud: true, data } as NewEntity;
+}
+
+function markupData(c: PhaCtx, kind: string, id: string): Record<string, string> {
+  const d: Record<string, string> = { 'rl.id': id, 'rl.kind': kind, 'rl.at': new Date().toISOString() };
+  const node = c.store.reg.current.node;
+  if (node) d['rl.node'] = node;
+  return d;
+}
+
+/** Tag bubble (circle + ref) at the top-right corner of the markup. */
+function bubble(doc: Drawing, pts: Vec2[], ref: string, data: Record<string, string>): NewEntity[] {
+  const b = bboxOfPts(pts);
+  const k = paper(doc, 1);
+  const th = 2.8 * k;
+  const r = Math.max(4.2 * k, (ref.length * 0.72 * 2.8 * k) / 2 + 1.4 * k);
+  const c = { x: b.maxX + r * 0.6, y: b.maxY + r * 0.6 };
+  const d = { ...data, 'rl.part': 'bubble' };
+  return [
+    { type: 'circle', ...RL(doc), c, r, data: d } as NewEntity,
+    { type: 'text', ...RL(doc), p: c, text: ref, height: th, rot: 0, align: 'center', valign: 'middle', data: d } as NewEntity,
+  ];
+}
+
+function applyTag(c: PhaCtx, choice: TagChoice) {
+  const s = c.store;
+  const existing = s.item(choice.ref);
+  s.upsertItem({
+    ref: choice.ref,
+    type: choice.type,
+    text: choice.text || existing?.text || '',
+    priority: choice.type === 'recommendation' ? choice.priority ?? existing?.priority : undefined,
+    node: choice.node ?? existing?.node,
+  });
+  s.setLast({ type: choice.type, ref: choice.ref });
+}
+
+/** Add a markup, ask for its tag, then tag it (one undo step: the command's group). */
+async function commitMarkup(c: PhaCtx, ctx: CommandContext, label: string, kind: string, build: (data: Record<string, string>) => NewEntity[], extent: Vec2[]) {
+  const doc = ctx.doc;
+  const id = newGroupId('m');
+  const data = markupData(c, kind, id);
+  addAll(doc, label, REDLINE_LAYER, build(data));
+  const choice = await tagCard(c.store);
+  if (!choice) {
+    ctx.print('Markup left untagged (RLTAG tags it later).');
+    return;
+  }
+  tagGroup(c, doc, id, choice, extent);
+  ctx.print(`Markup tagged ${choice.ref}.`);
+}
+
+/** Write the tag into every entity of a markup and (re)place its bubble. */
+function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice, extent?: Vec2[]) {
+  applyTag(c, choice);
+  const ents = groupEntities(doc, 'rl.id', id);
+  const body = ents.filter((e) => e.data?.['rl.part'] !== 'bubble');
+  const pts = extent ?? body.flatMap((e) => {
+    const b = c.app.scene.bbox(e);
+    return [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }];
+  });
+  doc.tx('Tag markup', () => {
+    for (const e of ents) if (e.data?.['rl.part'] === 'bubble') doc.remove(e.id);
+    let data: Record<string, string> = {};
+    for (const e of body) {
+      data = { ...e.data, 'rl.type': choice.type, 'rl.ref': choice.ref };
+      if (choice.node) data['rl.node'] = choice.node;
+      doc.modify(e.id, (x) => {
+        x.data = { ...data, ...(x.data?.['rl.part'] ? { 'rl.part': x.data['rl.part'] } : {}) };
+      });
+    }
+    if (pts.length) for (const e of bubble(doc, pts, choice.ref, data)) doc.add(e);
+  });
+}
+
+// ------------------------------------------------------------------ commands
+
+export function phaCommands(c: PhaCtx): CommandDef[] {
+  const nodeCmd = (name: string, label: string, icon: string, description: string, run: (ctx: CommandContext, node: PhaNode) => Promise<void>): CommandDef => ({
+    name,
+    label,
+    icon,
+    description,
+    run: async (ctx) => {
+      const node = await requireNode(c);
+      if (!node) return;
+      ctx.print(`Node ${node.id} ${node.name}`);
+      await run(ctx, node);
+    },
+  });
+  return [
+    {
+      name: 'PHANODE',
+      aliases: ['NODE'],
+      label: 'New node',
+      icon: PHA_ICONS.node,
+      description: 'Create a PHA node (number and name, up to 60 nodes); it becomes the current node.',
+      repeatable: false,
+      run: async () => {
+        await newNodeDialog(c);
+      },
+    },
+    nodeCmd('NODELINE', 'Highlight line', PHA_ICONS.hline, 'Highlight a pipe run in the current node style: click points along it, Enter to finish.', async (ctx, node) => {
+      const gid = newGroupId('n');
+      const pts = await pickPolyline(ctx, 'First point of the line to highlight', 2, false, (p) => lineHighlight(ctx.doc, node, p, gid));
+      if (pts) addAll(ctx.doc, 'Node highlight', NODE_LAYER, lineHighlight(ctx.doc, node, pts, gid));
+    }),
+    nodeCmd('NODEAREA', 'Highlight area', PHA_ICONS.harea, 'Highlight equipment or a package: drag a rectangle, or Polygon to click its outline.', async (ctx, node) => {
+      const gid = newGroupId('n');
+      const pts = await pickArea(ctx, (p) => areaHighlight(ctx.doc, node, p, gid));
+      if (pts) addAll(ctx.doc, 'Node area', NODE_LAYER, areaHighlight(ctx.doc, node, pts, gid));
+    }),
+    nodeCmd('NODEFLAG', 'Boundary', PHA_ICONS.flag, 'Place a node boundary flag (start or end of the node).', async (ctx, node) => {
+      const gid = newGroupId('n');
+      const r = await ctx.getPoint({ prompt: 'Boundary point', preview: (p) => boundaryFlag(ctx.doc, node, p, gid).map(preview) });
+      if (r.kind === 'point') addAll(ctx.doc, 'Node boundary', NODE_LAYER, boundaryFlag(ctx.doc, node, r.p, gid));
+    }),
+    {
+      name: 'NODEERASE',
+      label: 'Erase highlight',
+      icon: PHA_ICONS.erase,
+      description: 'Remove node highlights and flags (only PHA node graphics, never the drawing).',
+      run: async (ctx) => {
+        for (;;) {
+          const r = await ctx.getEntity({ prompt: 'Pick a node highlight or flag (Enter to finish)', filter: isNodeGraphic, allowEnter: true });
+          if (r.kind !== 'entity') return;
+          const gid = r.entity.data!['pha.id'];
+          ctx.doc.tx('Erase node highlight', () => {
+            for (const e of groupEntities(ctx.doc, 'pha.id', gid)) ctx.doc.remove(e.id);
+          });
+        }
+      },
+    },
+    {
+      name: 'RLCLOUD',
+      label: 'Cloud',
+      icon: PHA_ICONS.cloud,
+      description: 'Redline cloud: drag a rectangle (or Polygon), then tag it to a recommendation or clarification.',
+      run: async (ctx) => {
+        const pts = await pickArea(ctx, (p) => [cloudEnt(ctx.doc, p, {})]);
+        if (pts) await commitMarkup(c, ctx, 'Redline cloud', 'cloud', (d) => [cloudEnt(ctx.doc, pts, d)], pts);
+      },
+    },
+    {
+      name: 'RLADD',
+      label: 'Add',
+      icon: PHA_ICONS.add,
+      description: 'Redline new linework (red polyline): click points, Enter to finish.',
+      run: async (ctx) => {
+        const make = (p: Vec2[]): NewEntity[] => [{ type: 'polyline', ...RL(ctx.doc), pts: p, closed: false } as NewEntity];
+        const pts = await pickPolyline(ctx, 'First point of the new line', 2, false, make);
+        if (pts) await commitMarkup(c, ctx, 'Redline add', 'add', (d) => make(pts).map((e) => ({ ...e, data: d }) as NewEntity), pts);
+      },
+    },
+    {
+      name: 'RLDELETE',
+      label: 'Delete',
+      icon: PHA_ICONS.del,
+      description: 'Mark something for removal: drag a window; it gets a red cloud with an X (the drawing is not changed).',
+      run: async (ctx) => {
+        const make = (p: Vec2[], d: Record<string, string> = {}): NewEntity[] => {
+          const b = bboxOfPts(p);
+          return [
+            cloudEnt(ctx.doc, p, d),
+            { type: 'line', ...RL(ctx.doc), p1: { x: b.minX, y: b.minY }, p2: { x: b.maxX, y: b.maxY }, data: d } as NewEntity,
+            { type: 'line', ...RL(ctx.doc), p1: { x: b.minX, y: b.maxY }, p2: { x: b.maxX, y: b.minY }, data: d } as NewEntity,
+          ];
+        };
+        const pts = await pickArea(ctx, (p) => make(p), 'First corner of what to remove');
+        if (pts) await commitMarkup(c, ctx, 'Redline delete', 'delete', (d) => make(pts, d), pts);
+      },
+    },
+    {
+      name: 'RLNOTE',
+      label: 'Note',
+      icon: PHA_ICONS.note,
+      description: 'Redline note: pick the point it refers to, then where the text goes, then type the note.',
+      run: async (ctx) => {
+        const doc = ctx.doc;
+        const k = paper(doc, 1);
+        const r0 = await ctx.getPoint({ prompt: 'Point the note refers to' });
+        if (r0.kind !== 'point') return;
+        const tip = r0.p;
+        const leader = (p: Vec2, d: Record<string, string> = {}): NewEntity => ({ type: 'polyline', ...RL(doc), pts: [p, tip], closed: false, arrows: { end: true, size: 3 }, data: d }) as NewEntity;
+        const r1 = await ctx.getPoint({ prompt: 'Text location', base: tip, rubber: false, preview: (p) => [preview(leader(p))] });
+        if (r1.kind !== 'point') return;
+        const text = (await ctx.getString({ prompt: 'Note text', spaces: true })).trim();
+        if (!text) return;
+        const at = r1.p;
+        const left = at.x < tip.x;
+        const th = 3 * k;
+        const make = (d: Record<string, string>): NewEntity[] => [
+          leader(at, d),
+          { type: 'text', ...RL(doc), p: { x: at.x + (left ? -1 : 1) * k, y: at.y }, text, height: th, rot: 0, align: left ? 'right' : 'left', valign: 'middle', data: d } as NewEntity,
+        ];
+        const w = text.length * 0.72 * th;
+        const ext = [tip, at, { x: at.x + (left ? -w : w), y: at.y + th }];
+        await commitMarkup(c, ctx, 'Redline note', 'note', make, ext);
+      },
+    },
+    {
+      name: 'RLTAG',
+      label: 'Tag markup',
+      icon: PHA_ICONS.tag,
+      description: 'Tag (or re-tag) a redline markup to a recommendation or clarification.',
+      run: async (ctx) => {
+        const r = await ctx.getEntity({ prompt: 'Pick a redline markup', filter: isRedline });
+        if (r.kind !== 'entity') return;
+        const d = r.entity.data!;
+        const initial = d['rl.ref'] && (d['rl.type'] === 'recommendation' || d['rl.type'] === 'clarification') ? { type: d['rl.type'] as 'recommendation' | 'clarification', ref: d['rl.ref'] } : undefined;
+        const choice = await tagCard(c.store, { title: 'Tag markup', initial });
+        if (choice) tagGroup(c, ctx.doc, d['rl.id'], choice);
+      },
+    },
+  ];
+}
