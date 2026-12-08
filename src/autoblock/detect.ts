@@ -2,7 +2,7 @@
 // valves, equipment, other symbols) in loose geometry. Pure; sizes are judged in paper millimetres
 // (`unit` = drawing units per paper mm).
 
-import { type BBox, type Vec2, TAU, bboxUnion, normAngle, pointInPolygon } from '../core/geom';
+import { type BBox, type Vec2, TAU, bboxUnion, distPointSeg, normAngle, pointInPolygon } from '../core/geom';
 import type { Entity, Layer, PidKind, PidMeta } from '../core/types';
 import { type FrameResult, type FrameTemplate, detectFrame } from './frame';
 import { type Item, arcEnds, boxCenter, boxInside, distPointCurve, itemsTouch, makeItem, outlineOf } from './geometry';
@@ -23,13 +23,20 @@ export interface CloudPath {
   bulges: number[];
 }
 
+/** A text that becomes an attribute; `line` picks one line of a multi-line text. */
+export interface DetAttr {
+  id: string;
+  tag: string;
+  line?: number;
+}
+
 export interface Detection {
   kind: DetKind;
   /** Source entity ids (geometry and text) that become the object. */
   ids: string[];
   box: BBox;
   /** Text entities that become attributes. */
-  attrs: { id: string; tag: string }[];
+  attrs: DetAttr[];
   /** Attributes without a text yet (empty revision-table cells, template fields). */
   empty?: EmptyAttr[];
   /** Block name stem, e.g. 'GATE VALVE' (a number is appended). */
@@ -73,6 +80,10 @@ const LONG = 20;
 const SYMBOL_MAX = 20;
 const EQUIP_MAX = 200;
 const CLOUD_R_MAX = 15;
+/** Largest stroke-text glyph cluster (letters drawn as lines in PDFs). */
+const GLYPH_MAX = 5;
+/** Tallest lettering a dash / dot may sit beside and still count as text. */
+const PUNCT_MAX = 3.5;
 const INST_R = [2.4, 9] as const;
 const TAG_RE = /^[A-Z]{1,5}\s*-?\s*\d{1,6}[A-Z]?$/i;
 
@@ -158,6 +169,8 @@ function arcPieces(items: Item[], unit: number): Piece[] {
   const rMax = CLOUD_R_MAX * unit;
   for (const it of items) {
     const e = it.e;
+    // pieces of a circle (bubbles drawn as arcs) are never cloud scallops
+    if (it.circle) continue;
     if (e.type === 'arc') {
       if (e.r > rMax) continue;
       const sweep = normAngle(e.a1 - e.a0) || TAU;
@@ -265,8 +278,70 @@ function detectClouds(items: Item[], unit: number): { det: Detection; used: Item
 // ------------------------------------------------------------------ clusters
 
 function circleOf(it: Item): { c: Vec2; r: number } | null {
+  if (it.circle) return it.circle;
   return it.e.type === 'circle' ? { c: it.e.c, r: it.e.r } : null;
 }
+
+/**
+ * Circles drawn as several arcs sharing one centre and radius (PDF bubbles are 4–8 Bezier arcs):
+ * marks every piece with the circle and one piece as its representative.
+ */
+function markArcCircles(items: Item[], tol: number) {
+  const groups: { c: Vec2; r: number; sweep: number; its: Item[] }[] = [];
+  const cell = Math.max(tol, 1e-9) * 2;
+  const grid = new Map<string, number[]>();
+  for (const it of items) {
+    if (it.kind === 'text' || it.e.type === 'circle' || !it.curves.length) continue;
+    let c: Vec2 | null = null;
+    let r = 0;
+    let sweep = 0;
+    let ok = true;
+    for (const cv of it.curves) {
+      if (cv.k !== 'arc') {
+        ok = false;
+        break;
+      }
+      if (!c) {
+        c = cv.c;
+        r = cv.r;
+      } else if (Math.hypot(cv.c.x - c.x, cv.c.y - c.y) > tol || Math.abs(cv.r - r) > tol) {
+        ok = false;
+        break;
+      }
+      sweep += cv.full ? TAU : normAngle(cv.a1 - cv.a0) || TAU;
+    }
+    if (!ok || !c) continue;
+    const gx = Math.round(c.x / cell);
+    const gy = Math.round(c.y / cell);
+    let g = -1;
+    for (let dx = -1; dx <= 1 && g < 0; dx++)
+      for (let dy = -1; dy <= 1 && g < 0; dy++)
+        for (const k of grid.get(`${gx + dx},${gy + dy}`) ?? []) {
+          const q = groups[k];
+          if (Math.hypot(q.c.x - c.x, q.c.y - c.y) <= tol && Math.abs(q.r - r) <= tol) {
+            g = k;
+            break;
+          }
+        }
+    if (g < 0) {
+      g = groups.length;
+      groups.push({ c, r, sweep: 0, its: [] });
+      const key = `${gx},${gy}`;
+      let a = grid.get(key);
+      if (!a) grid.set(key, (a = []));
+      a.push(g);
+    }
+    groups[g].sweep += sweep;
+    groups[g].its.push(it);
+  }
+  for (const g of groups) {
+    if (g.sweep < TAU * 0.97 || g.sweep > TAU * 1.5) continue;
+    for (const it of g.its) it.circle = { c: g.c, r: g.r };
+    g.its[0].circleRep = true;
+  }
+}
+
+const circleBox = (c: { c: Vec2; r: number }): BBox => ({ minX: c.c.x - c.r, minY: c.c.y - c.r, maxX: c.c.x + c.r, maxY: c.c.y + c.r });
 
 function insideShape(container: Item, p: Vec2): boolean {
   const c = circleOf(container);
@@ -301,6 +376,57 @@ function segCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
   return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
 }
 
+/** An instrument-bubble-sized circle (entity or arcs) of an item. */
+function bubbleCircle(it: Item, unit: number): { c: Vec2; r: number } | null {
+  const c = circleOf(it);
+  return c && c.r / unit >= INST_R[0] && c.r / unit <= INST_R[1] ? c : null;
+}
+
+/**
+ * Touches that do not join a bubble to its neighbour: a line leaving the bubble radially (the
+ * connection to the process or another instrument) and another bubble touching it. A tangent line
+ * (pump discharge) and strokes inside the bubble still join.
+ */
+function bubbleLink(a: Item, b: Item, tol: number, unit: number): boolean {
+  const ca = bubbleCircle(a, unit);
+  const cb = bubbleCircle(b, unit);
+  if (!ca && !cb) return false;
+  if (ca && cb) return Math.hypot(ca.c.x - cb.c.x, ca.c.y - cb.c.y) > tol || Math.abs(ca.r - cb.r) > tol;
+  const c = (ca ?? cb)!;
+  const q = ca ? b : a;
+  if (q.kind === 'text' || !q.curves.length) return false;
+  const dist = (p: Vec2) => Math.hypot(p.x - c.c.x, p.y - c.c.y);
+  const inner = c.r - 2 * tol;
+  // anything reaching inside the bubble (lettering, a divider line, an inner shape) belongs to it
+  const inside = q.curves.some((cv) => {
+    if (cv.k === 'seg') return distPointSeg(c.c, cv.a, cv.b) < inner;
+    const sw = cv.full ? TAU : normAngle(cv.a1 - cv.a0) || TAU;
+    for (let k = 0; k <= 16; k++) {
+      const t = cv.a0 + (sw * k) / 16;
+      if (dist({ x: cv.c.x + cv.r * Math.cos(t), y: cv.c.y + cv.r * Math.sin(t) }) < inner) return true;
+    }
+    return false;
+  });
+  if (inside) return false;
+  // hung from the circle at both ends (a pump base, a bracket): part of the symbol
+  const first = q.curves[0];
+  const last = q.curves[q.curves.length - 1];
+  const p0 = first.k === 'seg' ? first.a : first.full ? null : arcEnds(first)[0];
+  const p1 = last.k === 'seg' ? last.b : last.full ? null : arcEnds(last)[1];
+  const onC = (p: Vec2 | null) => !!p && Math.abs(dist(p) - c.r) <= 2 * tol;
+  if (onC(p0) && onC(p1) && Math.hypot(p0!.x - p1!.x, p0!.y - p1!.y) > 2 * tol) return false;
+  // outside it only touches: a connection line / leader or a neighbouring symbol. A straight piece
+  // running along the circle (pump discharge, the square of a shared display) still joins.
+  const tangent = q.curves.some((cv) => {
+    if (cv.k !== 'seg') return false;
+    const L = Math.hypot(cv.b.x - cv.a.x, cv.b.y - cv.a.y);
+    if (L < 1e-9) return false;
+    const off = Math.abs((cv.b.y - cv.a.y) * (c.c.x - cv.a.x) - (cv.b.x - cv.a.x) * (c.c.y - cv.a.y)) / L;
+    return off >= 0.85 * c.r && distPointSeg(c.c, cv.a, cv.b) <= c.r + 2 * tol;
+  });
+  return !tangent;
+}
+
 function components(idx: number[], items: Item[], tol: number, unit: number): number[][] {
   const pos = new Map(idx.map((v, k) => [v, k]));
   const dsu = new DSU(idx.length);
@@ -309,7 +435,9 @@ function components(idx: number[], items: Item[], tol: number, unit: number): nu
   for (const i of idx) {
     for (const j of grid.query(items[i].box, tol)) {
       if (j <= i || !pos.has(j)) continue;
-      if (itemsTouch(items[i], items[j], tol)) dsu.union(pos.get(i)!, pos.get(j)!);
+      if (itemsTouch(items[i], items[j], tol) && !bubbleLink(items[i], items[j], tol, unit)) {
+        dsu.union(pos.get(i)!, pos.get(j)!);
+      }
     }
   }
   const groups = new Map<number, number[]>();
@@ -332,6 +460,7 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     const it = makeItem(e, i);
     if (it) items.push(it);
   });
+  markArcCircles(items, tol);
   const used = new Set<Item>();
   const detections: Detection[] = [];
 
@@ -383,7 +512,7 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   const shortGroups = components(shortAll, items, tol, unit);
   const small = new Set(shortGroups.filter((g) => g.length <= 60).flat());
   const loops = closedLoops(
-    geo.filter((k) => items[k].kind === 'open' && !dashed(items[k].e) && (isLong(items[k]) || small.has(k))),
+    geo.filter((k) => items[k].kind === 'open' && !items[k].circle && !dashed(items[k].e) && (isLong(items[k]) || small.has(k))),
     items,
     tol,
     unit,
@@ -403,7 +532,14 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   // containment: everything inside a closed outline (vessel, bubble) belongs to it, long lines included
   const owner = new Map<number, number>(); // item -> group index
   groups.forEach((g, gi) => g.forEach((k) => owner.set(k, gi)));
-  const containers = shortAll.filter((k) => !inLoop.has(k)).filter((k) => isContainer(items[k])).sort((a, b) => items[a].size - items[b].size);
+  // a circle drawn as arcs contains like a circle entity (its representative piece stands for it)
+  const csize = (k: number) => (items[k].circle ? items[k].circle!.r * 2 : items[k].size);
+  const cbox = (k: number) => (items[k].circle ? circleBox(items[k].circle!) : items[k].box);
+  const arcContainer = (it: Item) => !!it.circleRep && it.circle!.r * 2 >= 3 * unit && it.circle!.r * 2 <= EQUIP_MAX * unit;
+  const containers = shortAll
+    .filter((k) => !inLoop.has(k))
+    .filter((k) => isContainer(items[k]) || arcContainer(items[k]))
+    .sort((a, b) => csize(a) - csize(b));
   const grid = new Grid(10 * unit);
   for (const k of geo) grid.add(k, items[k].box);
   const merged = groups.map((_, gi) => gi);
@@ -424,10 +560,10 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     }
   };
   for (const c of containers) {
-    const cb = items[c].box;
+    const cb = cbox(c);
     const inside = [...grid.query(cb, tol)].filter((k) => k !== c && boxInside(items[k].box, cb, tol) && insideShape(items[c], boxCenter(items[k].box)));
     if (inside.length > 300) continue;
-    absorb(root(owner.get(c)!), items[c].size, inside);
+    absorb(root(owner.get(c)!), csize(c), inside);
   }
   for (const lp of loops) {
     const cb = boxOfItems(lp.map((k) => items[k]));
@@ -481,10 +617,17 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     if (best >= 0) textsOf[best].push(t);
   }
 
+  // stroke text (PDF lettering drawn as lines): rows of small look-alike clusters are not symbols
+  const glyph = glyphGroups(refined.map((g) => g.map((k) => items[k])), unit);
+
+  const glyphBoxes = [...glyph.values()];
   refined.forEach((g, gi) => {
+    if (glyph.has(gi)) return;
     const its = g.map((k) => items[k]);
     const det = classify(its, textsOf[gi], unit, o.matcher ?? null, g.some((k) => inLoop.has(k)));
     if (!det) return;
+    // a rectangle around a note is lettering, not equipment
+    if (det.kind === 'equipment' && !det.match && noteBox(its, textsOf[gi], glyphBoxes, boxOfItems(its), unit)) return;
     const on =
       det.kind === 'instrument' ? cat.instruments : det.kind === 'valve' ? cat.valves : det.kind === 'equipment' ? cat.equipment : det.kind === 'delta' ? cat.clouds : cat.symbols;
     if (on) detections.push(det);
@@ -568,6 +711,90 @@ function closedLoops(idx: number[], items: Item[], tol: number, unit: number, is
   return out;
 }
 
+/**
+ * Clusters that are letters of stroke text: small, no bubble, no valve body, and with a neighbour of
+ * similar height on the same text line (or, for vertical text, column) close by.
+ */
+function glyphGroups(groups: Item[][], unit: number): Map<number, BBox> {
+  const max = GLYPH_MAX * unit;
+  const cand: { gi: number; b: BBox; w: number; h: number }[] = [];
+  groups.forEach((its, gi) => {
+    const b = boxOfItems(its);
+    const w = b.maxX - b.minX;
+    const h = b.maxY - b.minY;
+    if (Math.max(w, h) > max) return;
+    if (its.some((it) => circleOf(it)) || triangleCount(its) >= 2) return;
+    cand.push({ gi, b, w, h });
+  });
+  const out = new Map<number, BBox>();
+  if (cand.length < 2) return out;
+  const grid = new Grid(max * 2);
+  cand.forEach((c, k) => grid.add(k, c.b));
+  const similar = (a: number, b: number) => Math.max(a, b) <= Math.max(Math.min(a, b) * 2, 0.4 * unit);
+  const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0);
+  cand.forEach((a, ka) => {
+    for (const kb of grid.query(a.b, max)) {
+      if (kb === ka) continue;
+      const b = cand[kb];
+      // same text line: heights alike (or punctuation within a letter's band), small gap along it
+      const line = (ha: number, hb: number, a0: number, a1: number, b0: number, b1: number, gap: number) => {
+        const H = Math.max(ha, hb);
+        if (gap > 1.2 * H) return false;
+        if (similar(ha, hb) && overlap(a0, a1, b0, b1) >= 0.5 * Math.min(ha, hb)) return true;
+        // a dash or dot beside a letter: inside the letter's band, lettering-sized
+        const [s0, s1, l0, l1] = ha < hb ? [a0, a1, b0, b1] : [b0, b1, a0, a1];
+        return H <= PUNCT_MAX * unit && s0 >= l0 - 0.15 * H && s1 <= l1 + 0.15 * H;
+      };
+      const gapX = Math.max(0, Math.max(a.b.minX, b.b.minX) - Math.min(a.b.maxX, b.b.maxX));
+      const gapY = Math.max(0, Math.max(a.b.minY, b.b.minY) - Math.min(a.b.maxY, b.b.maxY));
+      const row = line(a.h, b.h, a.b.minY, a.b.maxY, b.b.minY, b.b.maxY, gapX);
+      const col = line(a.w, b.w, a.b.minX, a.b.maxX, b.b.minX, b.b.maxX, gapY);
+      if (row || col) {
+        out.set(a.gi, a.b);
+        out.set(b.gi, b.b);
+      }
+    }
+  });
+  return out;
+}
+
+/**
+ * A note box: a plain rectangle (outline or straight lines) wrapped tightly around lettering only.
+ * Equipment with a tag inside leaves most of its outline empty.
+ */
+function noteBox(its: Item[], texts: Item[], glyphs: BBox[], gbox: BBox, unit: number): boolean {
+  const letter = PUNCT_MAX * unit;
+  const edge = 1 * unit;
+  const near = (v: number, w: number) => Math.abs(v - w) <= edge;
+  // the border: every larger piece runs along one side of the box (or fills it: hatch, wipeout)
+  const border = (it: Item) => {
+    const b = it.box;
+    if (it.e.type === 'hatch' || it.e.type === 'wipeout') return near(b.minX, gbox.minX) && near(b.maxX, gbox.maxX) && near(b.minY, gbox.minY) && near(b.maxY, gbox.maxY);
+    if (b.maxX - b.minX <= edge && (near(b.minX, gbox.minX) || near(b.maxX, gbox.maxX))) return true;
+    if (b.maxY - b.minY <= edge && (near(b.minY, gbox.minY) || near(b.maxY, gbox.maxY))) return true;
+    // one closed rectangle as the whole border
+    const e = it.e;
+    return (
+      e.type === 'polyline' && it.kind === 'closed' && !e.bulges?.some((x) => Math.abs(x) > 1e-9) &&
+      it.curves.every((c) => c.k === 'seg' && (Math.abs(c.a.x - c.b.x) < 1e-6 || Math.abs(c.a.y - c.b.y) < 1e-6)) &&
+      near(b.minX, gbox.minX) && near(b.maxX, gbox.maxX) && near(b.minY, gbox.minY) && near(b.maxY, gbox.maxY)
+    );
+  };
+  const frame = its.filter((it) => it.size > letter);
+  const inner = its.filter((it) => it.size <= letter);
+  if (!frame.length || !frame.every(border) || inner.some((it) => circleOf(it))) return false;
+  // what it holds is lettering only (stroke glyphs or texts)
+  const content = [...inner, ...texts].map((it) => it.box);
+  for (const g of glyphs) if (boxInside(g, gbox, 0.5 * unit)) content.push(g);
+  if (!content.length) return false;
+  const cb = content.slice(1).reduce((x, y) => bboxUnion(x, y), { ...content[0] });
+  const area = (x: BBox) => Math.max(0, x.maxX - x.minX) * Math.max(0, x.maxY - x.minY);
+  return area(cb) >= 0.3 * area(gbox) && cb.maxX - cb.minX >= 0.6 * (gbox.maxX - gbox.minX);
+}
+
+/** Lines of a text entity (mtext paragraphs, or a text with line breaks). */
+const textLines = (t: Item): string[] => (t.e.type === 'text' || t.e.type === 'mtext' ? t.e.text.split(/\r?\n/) : []);
+
 function sortTop(ts: Item[]): Item[] {
   return ts.slice().sort((a, b) => boxCenter(b.box).y - boxCenter(a.box).y || a.box.minX - b.box.minX);
 }
@@ -587,7 +814,9 @@ function tangentLine(its: Item[], c: { c: Vec2; r: number } | undefined): boolea
       const dist = Math.abs(dy * (c.c.x - p1.x) - dx * (c.c.y - p1.y)) / L;
       // tangent, and touching the circle (not a separate line nearby)
       const t = ((c.c.x - p1.x) * dx + (c.c.y - p1.y) * dy) / (L * L);
-      if (Math.abs(dist - c.r) < c.r * 0.08 && t > -0.2 && t < 1.2) return true;
+      // a discharge leaves the circle's box; the side of a square drawn round a bubble does not
+      const out = (p: Vec2) => Math.max(Math.abs(p.x - c.c.x), Math.abs(p.y - c.c.y)) > c.r * 1.05;
+      if (Math.abs(dist - c.r) < c.r * 0.08 && t > -0.2 && t < 1.2 && (out(p1) || out(p2))) return true;
     }
   }
   return false;
@@ -614,12 +843,19 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
   if (!strokes.length) return null;
 
   let kind: DetKind = 'symbol';
-  const attrs: { id: string; tag: string }[] = [];
+  const attrs: DetAttr[] = [];
   if (loop) kind = 'equipment';
   else if (big && big.r / unit >= INST_R[0] && big.r / unit <= INST_R[1] && size <= ((big.r * 2) / unit) * 1.45 && !tangentLine(its, big)) {
     kind = 'instrument';
     const inner = sortTop(texts.filter((t) => Math.hypot(boxCenter(t.box).x - big.c.x, boxCenter(t.box).y - big.c.y) <= big.r));
-    if (inner.length === 1) attrs.push({ id: inner[0].e.id, tag: 'TAG' });
+    const lines = inner.length === 1 ? textLines(inner[0]) : [];
+    const filled = lines.map((l, i) => (l.trim() ? i : -1)).filter((i) => i >= 0);
+    if (filled.length >= 2) {
+      // one text holding function letters and loop number on separate lines: split into FUNC / LOOP
+      const id = inner[0].e.id;
+      attrs.push({ id, tag: 'FUNC', line: filled[0] }, { id, tag: 'LOOP', line: filled[1] });
+      filled.slice(2).forEach((ln, k) => attrs.push({ id, tag: `LINE${k + 3}`, line: ln }));
+    } else if (inner.length === 1) attrs.push({ id: inner[0].e.id, tag: 'TAG' });
     else if (inner.length >= 2) attrs.push({ id: inner[0].e.id, tag: 'FUNC' }, { id: inner[1].e.id, tag: 'LOOP' });
   } else if (tri === 1 && size <= 15 && its.length <= 3 && texts.length === 1 && texts[0].e.type === 'text' && texts[0].e.text.trim().length <= 3) {
     kind = 'delta';

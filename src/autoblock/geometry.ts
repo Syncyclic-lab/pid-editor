@@ -20,6 +20,10 @@ export interface Item {
   size: number;
   /** Axis-aligned straight segment (line / 2-point polyline). */
   straight?: 'h' | 'v' | 'd';
+  /** Set when this item is one piece of a circle drawn as several arcs (PDF bubbles). */
+  circle?: { c: Vec2; r: number };
+  /** The piece that stands for the whole circle (as a container). */
+  circleRep?: boolean;
 }
 
 const angIn = (a: number, a0: number, a1: number) => {

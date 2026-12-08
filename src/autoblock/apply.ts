@@ -5,7 +5,8 @@
 import type { Drawing } from '../core/document';
 import { translateEntity } from '../core/entity-utils';
 import type { BBox, Vec2 } from '../core/geom';
-import type { AttDef, AttribVal, BlockDef, DrawingJSON, Entity, InsertEnt, PolylineEnt, TextEnt } from '../core/types';
+import type { AttDef, AttribVal, BlockDef, DrawingJSON, Entity, HAlign, InsertEnt, MTextEnt, PolylineEnt, TextEnt, VAlign } from '../core/types';
+import { layoutMText } from '../render/flatten';
 import { hashString } from '../io/pdf/util';
 import { type DetKind, type Detection, detect, type DetectOpts } from './detect';
 
@@ -14,6 +15,40 @@ export const AB_KIND = 'ab.kind';
 export const AB_HASH = 'ab.h';
 export const AB_DEFHASH = 'ab.dh';
 export const AB_MATCH = 'ab.match';
+
+interface TextAttr {
+  value: string;
+  p: Vec2;
+  height: number;
+  rot: number;
+  align: HAlign;
+  valign: VAlign;
+  widthFactor?: number;
+}
+
+/**
+ * Attribute placement for a text, or one line of it: an mtext (or a text with line breaks) is laid
+ * out line by line so each line keeps its place on the sheet.
+ */
+export function textAttr(e: TextEnt | MTextEnt, line?: number): TextAttr {
+  if (e.type === 'text') {
+    const lines = e.text.split(/\r?\n/);
+    if (line === undefined || lines.length < 2) return { value: line === undefined ? e.text : (lines[line] ?? '').trim(), p: e.p, height: e.height, rot: e.rot, align: e.align, valign: e.valign, widthFactor: e.widthFactor };
+    // a single-line text never wraps: step down one line pitch per line below the first
+    const lh = e.height * (5 / 3);
+    const d = line * lh;
+    const p = { x: e.p.x + d * Math.sin(e.rot), y: e.p.y - d * Math.cos(e.rot) };
+    return { value: lines[line].trim(), p, height: e.height, rot: e.rot, align: e.align, valign: e.valign, widthFactor: e.widthFactor };
+  }
+  const laid = layoutMText(e);
+  if (line === undefined) {
+    // the whole mtext as one value at its first line
+    const first = laid[0] ?? { p: e.p, align: 'left' as HAlign };
+    return { value: e.text.replace(/\s*\r?\n\s*/g, ' ').trim(), p: first.p, height: e.height, rot: e.rot, align: first.align, valign: 'baseline' };
+  }
+  const l = laid[Math.min(line, laid.length - 1)] ?? { p: e.p, text: '', align: 'left' as HAlign };
+  return { value: (e.text.split(/\r?\n/)[line] ?? l.text).trim(), p: l.p, height: e.height, rot: e.rot, align: l.align, valign: 'baseline' };
+}
 
 /** Hash of an entity's geometry and properties (not its id, draw order or data). */
 export function autoHash(e: Entity): string {
@@ -89,20 +124,27 @@ export function buildObjects(dets: Detection[], byId: Map<string, Entity>, usedN
 
     const q = unit * 0.01;
     const base = { x: round((det.box.minX + det.box.maxX) / 2, q), y: round((det.box.minY + det.box.maxY) / 2, q) };
-    const attrIds = new Map(det.attrs.map((a) => [a.id, a.tag]));
+    const attrIds = new Map<string, { tag: string; line?: number }[]>();
+    for (const a of det.attrs) {
+      let l = attrIds.get(a.id);
+      if (!l) attrIds.set(a.id, (l = []));
+      l.push(a);
+    }
     const entities: Entity[] = [];
     const attdefs: AttDef[] = [];
     const attribs: AttribVal[] = [];
     let i = 0;
     for (const e of src) {
-      const tag = attrIds.get(e.id);
-      if (tag && e.type === 'text') {
-        const t = e as TextEnt;
-        const p = { x: t.p.x - base.x, y: t.p.y - base.y };
-        attdefs.push({ tag, prompt: tag, value: t.text, p, height: t.height, rot: t.rot, align: t.align, valign: t.valign });
-        const av: AttribVal = { tag, value: t.text, p, height: t.height, rot: t.rot, align: t.align, valign: t.valign };
-        if (t.widthFactor && t.widthFactor !== 1) av.widthFactor = t.widthFactor;
-        attribs.push(av);
+      const tags = attrIds.get(e.id);
+      if (tags && (e.type === 'text' || e.type === 'mtext')) {
+        for (const { tag, line } of tags) {
+          const a = textAttr(e, line);
+          const p = { x: a.p.x - base.x, y: a.p.y - base.y };
+          attdefs.push({ tag, prompt: tag, value: a.value, p, height: a.height, rot: a.rot, align: a.align, valign: a.valign });
+          const av: AttribVal = { tag, value: a.value, p, height: a.height, rot: a.rot, align: a.align, valign: a.valign };
+          if (a.widthFactor && a.widthFactor !== 1) av.widthFactor = a.widthFactor;
+          attribs.push(av);
+        }
         continue;
       }
       const c: any = translateEntity(e, { x: -base.x, y: -base.y });
