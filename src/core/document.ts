@@ -25,9 +25,15 @@ export interface ChangeSet {
   added: Set<string>;
   removed: Set<string>;
   layers: boolean;
+  /** Specific layer names modified in this change. */
+  layerNames: Set<string>;
+  /** Layer names whose visual style (color/linetype/lineweight) changed or were added/removed. */
+  layerStyleChanged: Set<string>;
   blocks: Set<string>;
   linetypes: boolean;
   settings: boolean;
+  /** Specific DocSettings keys that changed. */
+  settingKeys: Set<string>;
   info: boolean;
   assets: boolean;
   /** Whole drawing replaced (load/new). */
@@ -63,9 +69,12 @@ const emptyChanges = (): ChangeSet => ({
   added: new Set(),
   removed: new Set(),
   layers: false,
+  layerNames: new Set(),
+  layerStyleChanged: new Set(),
   blocks: new Set(),
   linetypes: false,
   settings: false,
+  settingKeys: new Set(),
   info: false,
   assets: false,
   full: false,
@@ -182,7 +191,7 @@ export class Drawing {
     const changes = this.txChanges;
     this.txOps = new Map();
     this.txChanges = emptyChanges();
-    if (!ops.length && !changes.entities.size) return;
+    if (!ops.length) return;
     if (ops.length) {
       if (this.group) this.group.ops.push(...ops);
       else this.pushHistory({ label, ops });
@@ -217,7 +226,8 @@ export class Drawing {
   }
 
   private applyOp(op: Op, which: 'before' | 'after', ch: ChangeSet) {
-    const val = clone((op as any)[which]);
+    // Ops hold owned immutable snapshots, so we avoid re-cloning on every apply/undo/redo.
+    const val = (op as any)[which];
     switch (op.k) {
       case 'ent': {
         const existed = this.entities.has(op.id);
@@ -241,11 +251,17 @@ export class Drawing {
         this.sortedCache = null;
         break;
       }
-      case 'layer':
+      case 'layer': {
+        const prev = this.layers.get(op.name);
         if (val) this.layers.set(op.name, val);
         else this.layers.delete(op.name);
         ch.layers = true;
+        ch.layerNames.add(op.name);
+        if (!prev || !val || prev.color !== val.color || prev.linetype !== val.linetype || prev.lineweight !== val.lineweight) {
+          ch.layerStyleChanged.add(op.name);
+        }
         break;
+      }
       case 'block':
         if (val) this.blocks.set(op.name, val);
         else this.blocks.delete(op.name);
@@ -261,10 +277,17 @@ export class Drawing {
         else this.assets.delete(op.id);
         ch.assets = true;
         break;
-      case 'settings':
+      case 'settings': {
+        const prev = this.settings;
         this.settings = val;
         ch.settings = true;
+        if (prev && val) {
+          for (const k of Object.keys(val) as (keyof DocSettings)[]) {
+            if (!deepEqual(prev[k], val[k])) ch.settingKeys.add(k);
+          }
+        }
         break;
+      }
       case 'info':
         this.info = val;
         ch.info = true;
@@ -352,11 +375,14 @@ export class Drawing {
 
   /** Replace an entity (matched by id). */
   update(e: Entity) {
-    const cur = this.entities.get(e.id);
+    this.updateOwned(clone(e));
+  }
+
+  private updateOwned(next: Entity) {
+    const cur = this.entities.get(next.id);
     if (!cur) return;
-    const next = clone(e);
     if (next.z === undefined) next.z = cur.z;
-    this.record('e:' + e.id, { k: 'ent', id: e.id, before: cur, after: next });
+    this.record('e:' + next.id, { k: 'ent', id: next.id, before: cur, after: next });
   }
 
   /** Functional update: fn receives a deep copy and may mutate it or return a new object. */
@@ -365,7 +391,7 @@ export class Drawing {
     if (!cur) return;
     const copy = clone(cur);
     const r = fn(copy);
-    this.update((r as Entity) ?? copy);
+    this.updateOwned(r ? clone(r as Entity) : copy);
   }
 
   bringToFront(ids: Iterable<string>) {
@@ -388,7 +414,8 @@ export class Drawing {
 
   // ------------------------------------------------------------ tables
   setLayer(layer: Layer) {
-    this.record('l:' + layer.name, { k: 'layer', name: layer.name, before: this.layers.get(layer.name) ?? null, after: layer });
+    const next = clone(layer);
+    this.record('l:' + next.name, { k: 'layer', name: next.name, before: this.layers.get(next.name) ?? null, after: next });
   }
 
   /** Delete a layer; entities on it are moved to layer '0'. */
@@ -413,7 +440,8 @@ export class Drawing {
   }
 
   setBlock(def: BlockDef) {
-    this.record('b:' + def.name, { k: 'block', name: def.name, before: this.blocks.get(def.name) ?? null, after: def });
+    const next = clone(def);
+    this.record('b:' + next.name, { k: 'block', name: next.name, before: this.blocks.get(next.name) ?? null, after: next });
   }
 
   deleteBlock(name: string) {
@@ -423,7 +451,8 @@ export class Drawing {
   }
 
   setLinetype(lt: Linetype) {
-    this.record('t:' + lt.name, { k: 'lt', name: lt.name, before: this.linetypes.get(lt.name) ?? null, after: lt });
+    const next = clone(lt);
+    this.record('t:' + next.name, { k: 'lt', name: next.name, before: this.linetypes.get(next.name) ?? null, after: next });
   }
 
   setAsset(id: string, data: string | null) {
@@ -433,13 +462,13 @@ export class Drawing {
   setSettings(patch: Partial<DocSettings>) {
     const prev = this.txOps.get('settings') as Extract<Op, { k: 'settings' }> | undefined;
     const before = prev ? prev.before : this.settings;
-    this.record('settings', { k: 'settings', before, after: { ...this.settings, ...patch } });
+    this.record('settings', { k: 'settings', before, after: clone({ ...this.settings, ...patch }) });
   }
 
   setInfo(patch: Partial<DrawingInfo>) {
     const prev = this.txOps.get('info') as Extract<Op, { k: 'info' }> | undefined;
     const before = prev ? prev.before : this.info;
-    this.record('info', { k: 'info', before, after: { ...this.info, ...patch } });
+    this.record('info', { k: 'info', before, after: clone({ ...this.info, ...patch }) });
   }
 
   /** Layer of an entity (falls back to '0'). */
@@ -544,10 +573,29 @@ export class Drawing {
   }
 }
 
+function deepEqual(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const k = ka[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !deepEqual(a[k], b[k])) return false;
+  }
+  return true;
+}
+
 function opIsNoop(o: Op): boolean {
   const a = (o as any).before;
   const b = (o as any).after;
   if (a === null && b === null) return true;
   if (a === null || b === null) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
+  return deepEqual(a, b);
 }

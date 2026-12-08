@@ -17,9 +17,14 @@ export type ThumbLabels = 'all' | 'inside' | 'none';
  * labels: 'inside' keeps only attributes drawn inside the outline (bubble letters...), so
  * small tiles show the symbol rather than its tag text.
  */
+let sharedDoc: Drawing | null = null;
+
 export function defPrims(def: BlockDef, deps: BlockDef[] = [], values?: Record<string, string>, labels: ThumbLabels = 'all'): Prim[] {
-  const tmp = new Drawing();
-  for (const d of [...deps, def]) tmp.blocks.set(d.name, d);
+  if (!sharedDoc) sharedDoc = new Drawing();
+  const tmp = sharedDoc;
+  tmp.blocks.clear();
+  for (const d of deps) tmp.blocks.set(d.name, d);
+  tmp.blocks.set(def.name, def);
   const ins: InsertEnt = { id: 'T', type: 'insert', layer: '0', block: def.name, p: { x: def.base.x, y: def.base.y }, sx: 1, sy: 1, rot: 0, attribs: [] };
   const vals: Record<string, string> = {};
   for (const a of def.attdefs) {

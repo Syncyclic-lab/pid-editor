@@ -84,6 +84,11 @@ export class Renderer {
   private contentDirty = true;
   private snap: HTMLCanvasElement | null = null;
   private snapView: { scale: number; ox: number; oy: number } | null = null;
+  private selSnap: HTMLCanvasElement | null = null;
+  private selDirty = true;
+  private selCount = 0;
+  private selSig = '';
+  private ro: ResizeObserver;
   private settleTimer = 0;
 
   constructor(
@@ -104,8 +109,8 @@ export class Renderer {
       if (ch.assets || ch.full) this.images.clear();
       this.requestRender();
     });
-    const ro = new ResizeObserver(() => this.resize());
-    ro.observe(container);
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(container);
     this.resize();
   }
 
@@ -125,6 +130,7 @@ export class Renderer {
       c.style.height = h + 'px';
     }
     this.snapView = null;
+    this.selDirty = true;
     if (this.view.width !== w || this.view.height !== h) this.view.resize(w, h);
     this.requestRender();
   }
@@ -132,6 +138,7 @@ export class Renderer {
   requestRender() {
     this.contentDirty = true;
     this.mainDirty = true;
+    this.selDirty = true;
     this.overDirty = true;
     this.schedule();
   }
@@ -139,8 +146,20 @@ export class Renderer {
   /** Redraw after a pure view change (pan / zoom). */
   requestViewRender() {
     this.mainDirty = true;
+    this.selDirty = true;
     this.overDirty = true;
     this.schedule();
+  }
+
+  invalidateSelection() {
+    this.selDirty = true;
+    this.requestOverlay();
+  }
+
+  destroy() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    clearTimeout(this.settleTimer);
+    this.ro.disconnect();
   }
 
   requestOverlay() {
@@ -302,20 +321,44 @@ export class Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.over.width, this.over.height);
 
-    // Selection / highlight
+    // Selection / highlight (cached on an offscreen canvas so pointermove does not re-render up to 5000 entities twice)
     const hl = new Set<string>([...this.selection, ...o.highlight]);
     if (hl.size) {
-      const prims: Prim[] = [];
-      let count = 0;
-      for (const id of hl) {
-        const e = this.doc.entities.get(id);
-        if (!e) continue;
-        if (++count > 5000) break;
-        const ps = this.scene.prims(e);
-        for (let i = 0; i < ps.length; i++) prims.push(ps[i]);
+      let sig = String(hl.size);
+      if (hl.size <= 32) {
+        for (const id of hl) sig += ',' + id;
+      } else {
+        const it = hl.values();
+        sig += ':' + (it.next().value ?? '') + ':' + this.doc.revision;
       }
-      drawPrims(ctx, prims, v, { ...this.baseOpts(), overrideColor: c.sel, extraWidth: 2, alpha: 0.35 });
-      drawPrims(ctx, prims, v, { ...this.baseOpts(), overrideColor: c.sel, overrideDash: [6, 4], extraWidth: 0.5 });
+      if (this.selDirty || sig !== this.selSig || hl.size !== this.selCount || !this.selSnap || this.selSnap.width !== this.over.width || this.selSnap.height !== this.over.height) {
+        if (!this.selSnap) this.selSnap = document.createElement('canvas');
+        if (this.selSnap.width !== this.over.width || this.selSnap.height !== this.over.height) {
+          this.selSnap.width = this.over.width;
+          this.selSnap.height = this.over.height;
+        }
+        const sctx = this.selSnap.getContext('2d')!;
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        sctx.clearRect(0, 0, this.selSnap.width, this.selSnap.height);
+        const prims: Prim[] = [];
+        let count = 0;
+        for (const id of hl) {
+          const e = this.doc.entities.get(id);
+          if (!e) continue;
+          if (++count > 5000) break;
+          const ps = this.scene.prims(e);
+          for (let i = 0; i < ps.length; i++) prims.push(ps[i]);
+        }
+        drawPrims(sctx, prims, v, { ...this.baseOpts(), overrideColor: c.sel, extraWidth: 2, alpha: 0.35 });
+        drawPrims(sctx, prims, v, { ...this.baseOpts(), overrideColor: c.sel, overrideDash: [6, 4], extraWidth: 0.5 });
+        this.selDirty = false;
+        this.selSig = sig;
+        this.selCount = hl.size;
+      }
+      ctx.drawImage(this.selSnap, 0, 0);
+    } else {
+      this.selCount = 0;
+      this.selSig = '';
     }
     if (o.hover && !hl.has(o.hover)) {
       const e = this.doc.entities.get(o.hover);

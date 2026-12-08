@@ -89,21 +89,22 @@ export class LayersPanel {
       sw.addEventListener('click', (e) => {
         e.stopPropagation();
         const pop = h('div', { class: 'popover' });
+        const closePop = () => {
+          pop.remove();
+          document.removeEventListener('mousedown', off, true);
+        };
+        const off = (ev: Event) => {
+          if (!pop.contains(ev.target as Node)) closePop();
+        };
         const cp = colorPicker(l.color, (v) => {
           this.set(l, { color: v || 'FG' });
-          pop.remove();
+          closePop();
         });
         pop.appendChild(cp);
         document.body.appendChild(pop);
         const r = sw.getBoundingClientRect();
         pop.style.left = r.left + 'px';
         pop.style.top = r.bottom + 4 + 'px';
-        const off = (ev: Event) => {
-          if (!pop.contains(ev.target as Node)) {
-            pop.remove();
-            document.removeEventListener('mousedown', off, true);
-          }
-        };
         setTimeout(() => document.addEventListener('mousedown', off, true), 0);
       });
       const tbtn = (html: string, title: string, on: () => void) => h('button', { class: 'lp-ico', title, html, onclick: (e: Event) => (e.stopPropagation(), on()) });
@@ -111,9 +112,10 @@ export class LayersPanel {
         'div',
         {
           class: 'lp-row' + (cur ? ' current' : '') + (this.selected === l.name ? ' sel' : '') + (!l.on || l.frozen ? ' dim' : ''),
-          onclick: () => {
+          onclick: (e: MouseEvent) => {
             this.selected = l.name;
-            this.render();
+            this.list.querySelectorAll('.lp-row.sel').forEach((el) => el.classList.remove('sel'));
+            (e.currentTarget as HTMLElement).classList.add('sel');
           },
           ondblclick: (e: MouseEvent) => {
             if ((e.target as HTMLElement).closest('.lp-name,select,button')) return;

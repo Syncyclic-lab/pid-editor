@@ -12,10 +12,11 @@ import { CancelError, type CommandContext } from '../../app/commands';
 import { type Vec2, bboxIsEmpty, deg, rad } from '../../core/geom';
 import type { Entity } from '../../core/types';
 import { confirmDialog, formDialog, pickFile } from '../../ui/dialog';
+import { escapeHtml } from '../../ui/dom';
 import type { Shell } from '../../ui/shell';
 import './cad.css';
-import { type DxfVersion, exportDxf, exportSummary } from './dxf-export';
-import { type DxfImportResult, type ImportSpace, importDxf, importSummary } from './dxf-import';
+import type { DxfVersion } from './dxf-export';
+import type { DxfImportResult, ImportSpace } from './dxf-import';
 import { applyTables, bboxOutline, placeEntities, planMerge, uniqueBlockName, unitFactor } from './merge';
 
 const ICON_OPEN_CAD =
@@ -49,13 +50,15 @@ async function readCadSource(app: App, file: File): Promise<CadSource> {
   return { name: file.name, dxf, isDwg: true, dwgName: info.name };
 }
 
-function parseSource(src: CadSource, space: ImportSpace = 'auto'): DxfImportResult {
+async function parseSource(src: CadSource, space: ImportSpace = 'auto'): Promise<DxfImportResult> {
+  const { importDxf } = await import('./dxf-import');
   const r = importDxf(src.dxf, { fileName: src.name, source: src.isDwg ? 'dwg' : 'dxf', space });
   if (src.dwgName) r.versionName = src.dwgName + ' DWG';
   return r;
 }
 
-function report(app: App, r: DxfImportResult) {
+async function report(app: App, r: DxfImportResult) {
+  const { importSummary } = await import('./dxf-import');
   app.message(importSummary(r));
   r.warnings.slice(0, 6).forEach((w) => app.message(w, 'warn'));
   if (r.warnings.length > 6) app.message(`… and ${r.warnings.length - 6} more warnings.`, 'warn');
@@ -66,7 +69,7 @@ async function loadResult(app: App, r: DxfImportResult) {
   await tick();
   app.doc.load(r.json);
   app.zoomExtents();
-  report(app, r);
+  await report(app, r);
 }
 
 // ------------------------------------------------------------------ insert (merge)
@@ -103,7 +106,7 @@ async function insertDialog(app: App, r: DxfImportResult, fileName: string): Pro
     [
       {
         key: 'info',
-        label: `<div class="cad-io-note"><b>${n}</b> objects, <b>${r.json.blocks.length}</b> block definitions, ${r.json.layers.length} layers · ${r.versionName}<br>Source units: ${r.units.units} (${r.units.how})</div>`,
+        label: `<div class="cad-io-note"><b>${n}</b> objects, <b>${r.json.blocks.length}</b> block definitions, ${r.json.layers.length} layers · ${escapeHtml(r.versionName)}<br>Source units: ${escapeHtml(r.units.units)} (${escapeHtml(r.units.how)})</div>`,
         type: 'info',
       },
       {
@@ -310,7 +313,7 @@ export function registerCadIO(app: App, shell: Shell) {
       const src = await readCadSource(a, file);
       a.emit('busy', `Reading ${file.name}…`);
       await tick();
-      await loadResult(a, parseSource(src));
+      await loadResult(a, await parseSource(src));
     },
     insert: (file, a) => queueInsert(a, file),
   });
@@ -322,7 +325,7 @@ export function registerCadIO(app: App, shell: Shell) {
       const src = await readCadSource(a, file);
       a.emit('busy', `Reading ${file.name}…`);
       await tick();
-      await loadResult(a, parseSource(src));
+      await loadResult(a, await parseSource(src));
     },
     insert: (file, a) => queueInsert(a, file),
   });
@@ -337,6 +340,7 @@ export function registerCadIO(app: App, shell: Shell) {
       if (!o) return null;
       a.emit('busy', 'Writing DXF…');
       await tick();
+      const { exportDxf, exportSummary } = await import('./dxf-export');
       const res = exportDxf(a.doc, o);
       a.message(exportSummary(res, o.version));
       res.warnings.slice(0, 5).forEach((w) => a.message(w, 'warn'));
@@ -413,7 +417,7 @@ async function busyRead(app: App, f: File, space: ImportSpace = 'auto'): Promise
     const src = await readCadSource(app, f);
     app.emit('busy', `Reading ${f.name}…`);
     await tick();
-    return parseSource(src, space);
+    return await parseSource(src, space);
   } finally {
     app.emit('busy', null);
   }
@@ -429,7 +433,7 @@ async function openWithSpaceChoice(ctx: CommandContext, f: File) {
     src = await readCadSource(app, f);
     app.emit('busy', `Reading ${f.name}…`);
     await tick();
-    r = parseSource(src);
+    r = await parseSource(src);
   } finally {
     app.emit('busy', null);
   }
@@ -453,7 +457,7 @@ async function openWithSpaceChoice(ctx: CommandContext, f: File) {
       { okLabel: 'Open' },
     );
     if (!c) throw new CancelError();
-    if (c.space !== 'model') r = parseSource(src, c.space as ImportSpace);
+    if (c.space !== 'model') r = await parseSource(src, c.space as ImportSpace);
   }
   try {
     await loadResult(app, r);
@@ -468,7 +472,7 @@ async function queueInsert(app: App, file: File) {
   const src = await readCadSource(app, file);
   app.emit('busy', `Reading ${file.name}…`);
   await tick();
-  const r = parseSource(src);
+  const r = await parseSource(src);
   app.emit('busy', null);
   const opts = await insertDialog(app, r, file.name);
   if (!opts) {

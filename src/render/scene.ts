@@ -49,12 +49,48 @@ export class Scene {
   }
 
   private onChange(ch: ChangeSet) {
-    if (ch.full || ch.layers || ch.blocks.size || ch.linetypes || ch.settings) {
+    if (ch.full || ch.linetypes) {
       this.rebuild();
       return;
     }
-    for (const id of ch.entities) this.refresh(id);
-    this.extents = null;
+    if (ch.settings && (ch.settingKeys.has('ltscale') || ch.settingKeys.has('symbolScale') || ch.settingKeys.has('arrowSize'))) {
+      this.rebuild();
+      return;
+    }
+    const dirty = new Set<string>(ch.entities);
+    if (ch.layerStyleChanged.size) {
+      for (const e of this.doc.entities.values()) {
+        if (ch.layerStyleChanged.has(e.layer) || e.type === 'insert') dirty.add(e.id);
+      }
+    }
+    if (ch.blocks.size) {
+      const affected = this.affectedBlocks(ch.blocks);
+      for (const e of this.doc.entities.values()) {
+        if (e.type === 'insert' && affected.has(e.block)) dirty.add(e.id);
+      }
+    }
+    for (const id of dirty) this.refresh(id);
+    if (dirty.size || ch.layers) this.extents = null;
+  }
+
+  /** Block names that directly or transitively reference any name in changed. */
+  private affectedBlocks(changed: Set<string>): Set<string> {
+    const affected = new Set<string>(changed);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const [name, def] of this.doc.blocks) {
+        if (affected.has(name)) continue;
+        for (const ent of def.entities) {
+          if (ent.type === 'insert' && affected.has(ent.block)) {
+            affected.add(name);
+            added = true;
+            break;
+          }
+        }
+      }
+    }
+    return affected;
   }
 
   rebuild() {
@@ -201,9 +237,14 @@ export class Scene {
     return res;
   }
 
-  /** Visible entities whose prims come within tol of p (for snapping). */
+  /** Visible entities whose prims come within tol of p (unsorted, for snapping). */
   near(p: Vec2, tol: number): Entity[] {
-    return this.queryEntities(bboxExpand({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol));
+    const ents: Entity[] = [];
+    for (const id of this.query(bboxExpand({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol))) {
+      const e = this.doc.entities.get(id);
+      if (e) ents.push(e);
+    }
+    return ents;
   }
 }
 
@@ -235,9 +276,11 @@ export function primsDistance(prims: Prim[], p: Vec2, tol: number): number | nul
         if (pr.fill && dc <= pr.r) consider(tol);
         break;
       }
-      case 'text':
-        if (pointInPolygon(p, textCorners(pr)) || polyNear(textCorners(pr), p, tol)) consider(tol * 0.5);
+      case 'text': {
+        const c = textCorners(pr);
+        if (pointInPolygon(p, c) || polyNear(c, p, tol)) consider(tol * 0.5);
         break;
+      }
       case 'image': {
         const c = imageCorners(pr);
         if (polyNear(c, p, tol)) consider(tol * 0.5);

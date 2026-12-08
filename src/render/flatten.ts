@@ -214,28 +214,53 @@ function pushPath(out: Prim[], pts: Vec2[], closed: boolean, st: Stroke, width?:
   }
 }
 
+const MAX_SINE_STEPS = 4000;
+const MAX_MARKS = 2000;
+
+function createPathWalker(path: Vec2[]) {
+  let seg = 0;
+  let acc = 0;
+  let segLen = path.length >= 2 ? dist(path[0], path[1]) : 0;
+  return (target: number): { p: Vec2; ang: number } => {
+    while (seg < path.length - 2 && acc + segLen < target) {
+      acc += segLen;
+      seg++;
+      segLen = dist(path[seg], path[seg + 1]);
+    }
+    const a = path[seg];
+    const b = path[Math.min(seg + 1, path.length - 1)];
+    const t = segLen > 1e-12 ? Math.max(0, Math.min(1, (target - acc) / segLen)) : 0;
+    return { p: lerp(a, b, t), ang: angleOf(a, b) };
+  };
+}
+
 function pushMarks(out: Prim[], path: Vec2[], shape: string, spacing: number, size: number, st: Stroke) {
   const total = polylineLength(path);
   if (spacing <= 0 || total <= 0) return;
   const solid = (pts: Vec2[], closed = false, fill = false) =>
     out.push({ k: 'poly', pts, closed, color: st.color, lw: st.lw, dash: null, fill });
+  const sampleAt = createPathWalker(path);
   if (shape === 'sine') {
     const amp = size / 2;
-    const step = spacing / 16;
+    const step = Math.max(spacing / 16, total / MAX_SINE_STEPS);
     const pts: Vec2[] = [];
     for (let s = 0; s <= total + 1e-9; s += step) {
-      const { p, ang } = pointAtLength(path, Math.min(s, total));
+      const { p, ang } = sampleAt(Math.min(s, total));
       const off = Math.sin((s / spacing) * TAU) * amp;
       pts.push(polar(p, ang + Math.PI / 2, off));
     }
     solid(pts);
     return;
   }
-  const n = Math.floor(total / spacing);
+  let n = Math.floor(total / spacing);
   if (n < 1) return;
+  if (n > MAX_MARKS) {
+    spacing = total / MAX_MARKS;
+    n = MAX_MARKS;
+  }
   const start = (total - (n - 1) * spacing) / 2;
   for (let i = 0; i < n; i++) {
-    const { p, ang } = pointAtLength(path, start + i * spacing);
+    const { p, ang } = sampleAt(start + i * spacing);
     const dir = { x: Math.cos(ang), y: Math.sin(ang) };
     const nrm = perp(dir);
     const local = (x: number, y: number): Vec2 => add(p, add(mul(dir, x), mul(nrm, y)));

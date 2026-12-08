@@ -136,6 +136,7 @@ export class SnapEngine {
     const box = bboxExpand({ minX: w.x, minY: w.y, maxX: w.x, maxY: w.y }, tol);
     const near = (p: Vec2) => p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY;
     let primBudget = 4000;
+    const segBudget = 600;
 
     for (const e of ents) {
       if (app.input.excludeFromSnap.has(e.id)) continue;
@@ -146,7 +147,7 @@ export class SnapEngine {
       if (modes.has('node') && e.type === 'dimension') cands.push({ p: e.p1, kind: 'node' }, { p: e.p2, kind: 'node' });
       for (const prov of this.providers) {
         try {
-          for (const c of prov(e)) if (modes.has(c.kind) || c.kind === 'port') cands.push(c);
+          for (const c of prov(e)) if (modes.has(c.kind)) cands.push(c);
         } catch {
           /* ignore provider errors */
         }
@@ -169,7 +170,7 @@ export class SnapEngine {
             // skip segments far from the cursor
             const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x), minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y);
             if (maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY) continue;
-            segs.push({ a, b });
+            if (segs.length < segBudget) segs.push({ a, b });
             if (!isCurve && modes.has('midpoint')) {
               const m = lerp(a, b, 0.5);
               if (near(m)) cands.push({ p: m, kind: 'midpoint' });
@@ -203,8 +204,21 @@ export class SnapEngine {
     // intersections
     if (modes.has('intersection')) {
       const S = segs.slice(0, 300);
+      const sMinX = new Float64Array(S.length);
+      const sMaxX = new Float64Array(S.length);
+      const sMinY = new Float64Array(S.length);
+      const sMaxY = new Float64Array(S.length);
       for (let i = 0; i < S.length; i++) {
+        const a = S[i].a, b = S[i].b;
+        sMinX[i] = a.x < b.x ? a.x : b.x;
+        sMaxX[i] = a.x > b.x ? a.x : b.x;
+        sMinY[i] = a.y < b.y ? a.y : b.y;
+        sMaxY[i] = a.y > b.y ? a.y : b.y;
+      }
+      for (let i = 0; i < S.length; i++) {
+        const ax0 = sMinX[i], ax1 = sMaxX[i], ay0 = sMinY[i], ay1 = sMaxY[i];
         for (let j = i + 1; j < S.length; j++) {
+          if (sMaxX[j] < ax0 || sMinX[j] > ax1 || sMaxY[j] < ay0 || sMinY[j] > ay1) continue;
           const p = segIntersect(S[i].a, S[i].b, S[j].a, S[j].b);
           if (p && near(p)) cands.push({ p, kind: 'intersection' });
         }
@@ -245,7 +259,7 @@ export class SnapEngine {
     let best: { p: Vec2; kind: SnapKind } | null = null;
     let bestScore = Infinity;
     for (const c of cands) {
-      if (!modes.has(c.kind) && c.kind !== 'port') continue;
+      if (!modes.has(c.kind)) continue;
       const d = dist(c.p, w);
       if (d > tol) continue;
       const score = PRIORITY[c.kind] * tol * 0.25 + d;

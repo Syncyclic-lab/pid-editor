@@ -120,7 +120,7 @@ export class App {
     this.input = new InputManager(this);
     this.input.attach(this.renderer.over);
     this.renderer.over.tabIndex = 0;
-    this.applySettings();
+    this.applySettings(true);
     this.doc.on('change', (ch) => {
       // drop deleted ids from the selection
       let changed = false;
@@ -185,13 +185,18 @@ export class App {
     this.message(`<${labels[k]} ${this.settings[k] ? 'on' : 'off'}>`);
   }
 
-  private applySettings() {
+  private applySettings(forceRender = false) {
     const r = this.renderer;
+    const visualChanged =
+      forceRender ||
+      r.showGrid !== this.settings.grid ||
+      r.lwDisplay !== this.settings.lwDisplay ||
+      r.theme !== this.settings.theme;
     r.showGrid = this.settings.grid;
     r.lwDisplay = this.settings.lwDisplay;
     r.theme = this.settings.theme;
     document.documentElement.dataset.theme = this.settings.theme;
-    r.requestRender();
+    if (visualChanged) r.requestRender();
   }
 
   // ------------------------------------------------------------ commands
@@ -302,6 +307,7 @@ export class App {
   selectionChanged() {
     if (this.selection.size) this.previousSelection = [...this.selection];
     this.renderer.selection = this.selection;
+    this.renderer.invalidateSelection();
     this.updateGrips();
     this.emit('selection', this.selection);
   }

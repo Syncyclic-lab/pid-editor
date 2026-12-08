@@ -49,15 +49,27 @@ export function drawPrims(ctx: CanvasRenderingContext2D, prims: Prim[], view: Vi
   worldTf();
 
   // Batch consecutive strokes with identical style into one path.
-  let batchKey = '';
+  let lastCol = '';
+  let lastW = -1;
+  let lastDash: number[] = [];
   let open = false;
   const flush = () => {
     if (open) {
       ctx.stroke();
       open = false;
     }
-    batchKey = '';
+    lastCol = '';
+    lastW = -1;
+    lastDash = [];
   };
+  const dashSame = (a: number[], b: number[]) => {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
+  const emptyDash: number[] = [];
+  const scaledOverrideDash = o.overrideDash ? o.overrideDash.map((d) => d / s) : null;
 
   for (const p of prims) {
     if (p.k === 'poly' || p.k === 'arc') {
@@ -76,24 +88,26 @@ export function drawPrims(ctx: CanvasRenderingContext2D, prims: Prim[], view: Vi
         }
         continue;
       }
-      let wpx = lwToPx(p.lw, o.lwDisplay) + (o.extraWidth ?? 0);
+      const wpx = lwToPx(p.lw, o.lwDisplay) + (o.extraWidth ?? 0);
       const worldW = p.k === 'poly' && p.width ? p.width : 0;
-      let lineWidthWorld = Math.max(wpx / s, worldW);
-      let dash: number[] = [];
-      if (o.overrideDash) dash = o.overrideDash.map((d) => d / s);
+      const lineWidthWorld = Math.max(wpx / s, worldW);
+      let dash: number[] = emptyDash;
+      if (scaledOverrideDash) dash = scaledOverrideDash;
       else if (p.dash) {
-        const total = p.dash.reduce((a, b) => a + b, 0) * s;
-        if (total >= 3) dash = p.dash;
+        let total = 0;
+        for (let i = 0; i < p.dash.length; i++) total += p.dash[i];
+        if (total * s >= 3) dash = p.dash;
       }
-      const key = col + '|' + lineWidthWorld + '|' + dash.join(',');
-      if (key !== batchKey) {
+      if (!open || col !== lastCol || lineWidthWorld !== lastW || !dashSame(dash, lastDash)) {
         flush();
         ctx.strokeStyle = col;
         ctx.lineWidth = lineWidthWorld;
         ctx.setLineDash(dash);
         ctx.beginPath();
         open = true;
-        batchKey = key;
+        lastCol = col;
+        lastW = lineWidthWorld;
+        lastDash = dash;
       }
       if (p.k === 'poly') {
         // a dashed pattern restarts at every subpath; keep each poly as one subpath
@@ -103,9 +117,6 @@ export function drawPrims(ctx: CanvasRenderingContext2D, prims: Prim[], view: Vi
         if (p.full) ctx.arc(p.c.x, p.c.y, p.r, p.a0, p.a0 + Math.PI * 2, false);
         else ctx.arc(p.c.x, p.c.y, p.r, p.a0, p.a1, false);
       }
-      void wpx;
-      wpx = 0;
-      lineWidthWorld = 0;
     } else if (p.k === 'text') {
       flush();
       drawText(ctx, p, view, o, color(p.color));

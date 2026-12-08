@@ -78,12 +78,14 @@ export function registerJumps(app: App) {
       let jumps = 0;
       let skipped = 0;
       let pipes = 0;
-      for (const id of ids) {
-        const res = jumpPipe(ctx.app, id, { style: state.style, r, scope: state.scope });
-        jumps += res.jumps;
-        skipped += res.skipped;
-        if (res.changed) pipes++;
-      }
+      ctx.doc.tx('Line jump', () => {
+        for (const id of ids) {
+          const res = jumpPipe(ctx.app, id, { style: state.style, r, scope: state.scope });
+          jumps += res.jumps;
+          skipped += res.skipped;
+          if (res.changed) pipes++;
+        }
+      });
       ctx.app.message(
         jumps
           ? `${jumps} line jump(s) added to ${pipes} pipe(s)${skipped ? `; ${skipped} crossing(s) too close to a bend were skipped` : ''}.`

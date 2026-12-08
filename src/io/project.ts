@@ -4,15 +4,39 @@ import type { App } from '../app/app';
 import type { DrawingJSON } from '../core/types';
 
 const DB = 'pid-editor';
+const DB_VERSION = 2;
 const STORE = 'kv';
+const ASSET_STORE = 'assets';
+
+let dbPromise: Promise<IDBDatabase> | null = null;
 
 function idb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  });
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const r = indexedDB.open(DB, DB_VERSION);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+        if (!db.objectStoreNames.contains(ASSET_STORE)) db.createObjectStore(ASSET_STORE);
+      };
+      r.onsuccess = () => {
+        const db = r.result;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+      r.onerror = () => {
+        dbPromise = null;
+        reject(r.error);
+      };
+    });
+  }
+  return dbPromise;
 }
 
 export async function kvSet(key: string, val: unknown) {
@@ -23,19 +47,16 @@ export async function kvSet(key: string, val: unknown) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
-  db.close();
 }
 
 export async function kvGet<T>(key: string): Promise<T | undefined> {
   const db = await idb();
-  const v = await new Promise<T | undefined>((resolve, reject) => {
+  return await new Promise<T | undefined>((resolve, reject) => {
     const tx = db.transaction(STORE, 'readonly');
     const r = tx.objectStore(STORE).get(key);
     r.onsuccess = () => resolve(r.result as T);
     r.onerror = () => reject(r.error);
   });
-  db.close();
-  return v;
 }
 
 export async function kvDel(key: string) {
@@ -46,7 +67,46 @@ export async function kvDel(key: string) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => resolve();
   });
-  db.close();
+}
+
+async function persistAssets(assets: Map<string, string>, savedIds: Set<string>): Promise<string[]> {
+  const keys: string[] = [];
+  const toWrite: [string, string][] = [];
+  for (const [k, v] of assets) {
+    keys.push(k);
+    if (!savedIds.has(k)) toWrite.push([k, v]);
+  }
+  if (toWrite.length) {
+    const db = await idb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(ASSET_STORE, 'readwrite');
+      const st = tx.objectStore(ASSET_STORE);
+      for (const [k, v] of toWrite) st.put(v, k);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    for (const [k] of toWrite) savedIds.add(k);
+  }
+  return keys;
+}
+
+async function loadAssets(keys: string[]): Promise<Record<string, string>> {
+  if (!keys.length) return {};
+  const db = await idb();
+  return await new Promise<Record<string, string>>((resolve, reject) => {
+    const tx = db.transaction(ASSET_STORE, 'readonly');
+    const st = tx.objectStore(ASSET_STORE);
+    const out: Record<string, string> = {};
+    let pending = keys.length;
+    for (const k of keys) {
+      const req = st.get(k);
+      req.onsuccess = () => {
+        if (typeof req.result === 'string') out[k] = req.result;
+        if (--pending === 0) resolve(out);
+      };
+      req.onerror = () => reject(req.error);
+    }
+  });
 }
 
 let fileHandle: any = null;
@@ -110,22 +170,74 @@ export function resetFileHandle() {
 const AUTOSAVE_KEY = 'autosave';
 let timer = 0;
 
+interface AutosaveRecord {
+  time: number;
+  name: string;
+  data: DrawingJSON;
+  assetKeys?: string[];
+}
+
 export function installAutosave(app: App) {
   let lastSaved = -1;
+  let saving = false;
+  let dirtyWhileSaving = false;
+  const savedAssetIds = new Set<string>();
+
+  const scheduleIdle = (fn: () => void) => {
+    const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => number) | undefined;
+    if (ric) ric(fn, { timeout: 2000 });
+    else fn();
+  };
+
   const doSave = async () => {
     timer = 0;
     if (!app.settings.autosave) return;
     if (app.doc.revision === lastSaved) return;
     if (!app.doc.entities.size) return;
+    if (saving) {
+      dirtyWhileSaving = true;
+      return;
+    }
+    saving = true;
+    dirtyWhileSaving = false;
     try {
-      await kvSet(AUTOSAVE_KEY, { time: Date.now(), name: app.doc.info.fileName || app.doc.info.title, data: app.doc.toJSON() });
-      lastSaved = app.doc.revision;
+      const rev = app.doc.revision;
+      const assetKeys = await persistAssets(app.doc.assets, savedAssetIds);
+      const data: DrawingJSON = {
+        format: 'pidx',
+        version: 1,
+        info: app.doc.info,
+        settings: app.doc.settings,
+        layers: [...app.doc.layers.values()],
+        linetypes: [...app.doc.linetypes.values()],
+        blocks: [...app.doc.blocks.values()],
+        entities: app.doc.sorted(),
+        assets: {},
+        nextId: (app.doc as any).nextId,
+      };
+      await kvSet(AUTOSAVE_KEY, {
+        time: Date.now(),
+        name: app.doc.info.fileName || app.doc.info.title,
+        data,
+        assetKeys,
+      } satisfies AutosaveRecord);
+      lastSaved = rev;
     } catch (e) {
       console.warn('autosave failed', e);
+    } finally {
+      saving = false;
+      if (dirtyWhileSaving) scheduleDebounced();
     }
   };
-  app.doc.on('change', () => {
-    if (!timer) timer = window.setTimeout(doSave, 4000);
+
+  const scheduleDebounced = () => {
+    if (timer) clearTimeout(timer);
+    timer = window.setTimeout(() => scheduleIdle(() => void doSave()), 5000);
+  };
+
+  app.doc.on('change', (ch) => {
+    if (ch.full) savedAssetIds.clear();
+    scheduleDebounced();
   });
   window.addEventListener('beforeunload', (e) => {
     if (app.doc.dirty && app.doc.entities.size) {
@@ -137,7 +249,13 @@ export function installAutosave(app: App) {
 
 export async function getAutosave(): Promise<{ time: number; name: string; data: DrawingJSON } | undefined> {
   try {
-    return await kvGet(AUTOSAVE_KEY);
+    const rec = await kvGet<AutosaveRecord>(AUTOSAVE_KEY);
+    if (!rec) return undefined;
+    if (rec.assetKeys?.length) {
+      const restored = await loadAssets(rec.assetKeys);
+      rec.data = { ...rec.data, assets: { ...restored, ...(rec.data.assets ?? {}) } };
+    }
+    return rec;
   } catch {
     return undefined;
   }

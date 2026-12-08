@@ -27,6 +27,7 @@ interface Pending {
   resolve: (v: any) => void;
   reject: (e: any) => void;
   picked: Set<string>;
+  removeMode?: boolean;
   firstPt?: Vec2;
 }
 
@@ -48,6 +49,7 @@ export class InputManager {
   private pan: { x: number; y: number } | null = null;
   private lastMiddleDown = 0;
   private el: HTMLElement | null = null;
+  private rect: DOMRect | null = null;
 
   constructor(private app: App) {}
 
@@ -80,7 +82,10 @@ export class InputManager {
     o.box = null;
     this.win = null;
     this.excludeFromSnap.clear();
-    for (const id of p.picked) o.highlight.delete(id);
+    if (p.picked.size) {
+      for (const id of p.picked) o.highlight.delete(id);
+      this.app.renderer.invalidateSelection();
+    }
     this.app.setPrompt(null);
     this.updateCursorMode();
     this.app.renderer.requestOverlay();
@@ -99,7 +104,10 @@ export class InputManager {
     o.tooltip = null;
     o.box = null;
     this.win = null;
-    for (const id of p.picked) o.highlight.delete(id);
+    if (p.picked.size) {
+      for (const id of p.picked) o.highlight.delete(id);
+      this.app.renderer.invalidateSelection();
+    }
     this.excludeFromSnap.clear();
     this.app.setPrompt(null);
     this.updateCursorMode();
@@ -148,9 +156,7 @@ export class InputManager {
     const o = this.app.renderer.overlay;
     const p = this.pending;
     if (!p) o.cursorMode = 'select';
-    else if (p.req.kind === 'point' || (p.req.kind === 'number' && (p.firstPt || p.req.opts.base))) o.cursorMode = 'point';
-    else if (p.req.kind === 'number') o.cursorMode = 'point';
-    else if (p.req.kind === 'string') o.cursorMode = 'point';
+    else if (p.req.kind === 'point' || p.req.kind === 'number' || p.req.kind === 'string') o.cursorMode = 'point';
     else o.cursorMode = 'pick';
     this.app.renderer.requestOverlay();
   }
@@ -222,6 +228,12 @@ export class InputManager {
           const last = app.doc.sorted().at(-1);
           if (last) p.picked.add(last.id);
           this.syncPickedHighlight();
+        } else if (kw === 'Remove') {
+          p.removeMode = true;
+          app.message('Remove objects mode (type Add to switch back).');
+        } else if (kw === 'Add') {
+          p.removeMode = false;
+          app.message('Add objects mode.');
         } else if (kw && r.opts.options?.includes(kw)) {
           this.settle([...p.picked]);
         } else app.message(`Unknown option "${text}"`, 'warn');
@@ -293,6 +305,12 @@ export class InputManager {
   // ------------------------------------------------------------ mouse
   attach(el: HTMLElement) {
     this.el = el;
+    const invalidateRect = () => {
+      this.rect = null;
+    };
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(invalidateRect).observe(el);
+    window.addEventListener('resize', invalidateRect, { passive: true });
+    window.addEventListener('scroll', invalidateRect, { passive: true, capture: true });
     el.addEventListener('pointermove', (e) => this.onMove(e));
     el.addEventListener('pointerdown', (e) => this.onDown(e));
     el.addEventListener('pointerup', (e) => this.onUp(e));
@@ -311,7 +329,7 @@ export class InputManager {
   }
 
   private screenPt(e: MouseEvent): Vec2 {
-    const r = this.el!.getBoundingClientRect();
+    const r = this.rect ?? (this.rect = this.el!.getBoundingClientRect());
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
@@ -334,6 +352,7 @@ export class InputManager {
   }
 
   private onDown(e: PointerEvent) {
+    this.rect = this.el!.getBoundingClientRect();
     const sp = this.screenPt(e);
     this.el!.focus?.();
     if (e.button === 1 || (e.button === 0 && this.app.panMode)) {
@@ -508,7 +527,8 @@ export class InputManager {
     const p = this.pending;
     const app = this.app;
     if (p && p.req.kind === 'select') {
-      if (remove) p.picked.delete(hit.id);
+      const rem = p.removeMode ? !remove : remove;
+      if (rem) p.picked.delete(hit.id);
       else p.picked.add(hit.id);
       this.syncPickedHighlight();
       if (p.req.opts.single && p.picked.size) this.settle([...p.picked]);
@@ -531,7 +551,8 @@ export class InputManager {
     const filter = p?.req.kind === 'select' ? p.req.opts.filter : undefined;
     const ids = this.app.scene.windowSelect(b, crossing, filter);
     if (p && p.req.kind === 'select') {
-      for (const id of ids) remove ? p.picked.delete(id) : p.picked.add(id);
+      const rem = p.removeMode ? !remove : remove;
+      for (const id of ids) rem ? p.picked.delete(id) : p.picked.add(id);
       this.syncPickedHighlight();
       if (p.req.opts.single && p.picked.size) this.settle([...p.picked].slice(0, 1));
     } else if (remove) this.app.deselect(ids);
@@ -546,7 +567,7 @@ export class InputManager {
     o.highlight.clear();
     for (const id of p.picked) o.highlight.add(id);
     this.updatePrompt();
-    this.app.renderer.requestOverlay();
+    this.app.renderer.invalidateSelection();
   }
 
   private async onDblClick(e: MouseEvent) {
@@ -572,18 +593,69 @@ function fmt(n: number) {
   return Number(n.toFixed(3)).toString();
 }
 
-/** Parse a number, allowing simple arithmetic like 10/2 or 3*4.5. */
+/** Parse a number, allowing simple arithmetic like 10/2 or 3*4.5 (CSP-safe). */
 export function evalNumber(t: string): number | null {
   const s = t.trim();
+  if (!s) return null;
   if (RE_NUM.test(s)) return parseFloat(s);
-  if (/^[-+*/().\d\s eE]+$/.test(s)) {
-    try {
-      // eslint-disable-next-line no-new-func
-      const v = Function(`"use strict";return (${s});`)();
-      return typeof v === 'number' && isFinite(v) ? v : null;
-    } catch {
-      return null;
+  let pos = 0;
+  const skip = () => {
+    while (pos < s.length && s[pos] <= ' ') pos++;
+  };
+  const parseExpr = (): number => {
+    let v = parseTerm();
+    for (;;) {
+      skip();
+      const ch = s[pos];
+      if (ch === '+' || ch === '-') {
+        pos++;
+        const r = parseTerm();
+        v = ch === '+' ? v + r : v - r;
+      } else break;
     }
-  }
-  return null;
+    return v;
+  };
+  const parseTerm = (): number => {
+    let v = parseUnary();
+    for (;;) {
+      skip();
+      const ch = s[pos];
+      if (ch === '*' || ch === '/') {
+        pos++;
+        const r = parseUnary();
+        v = ch === '*' ? v * r : v / r;
+      } else break;
+    }
+    return v;
+  };
+  const parseUnary = (): number => {
+    skip();
+    if (s[pos] === '+') {
+      pos++;
+      return parseUnary();
+    }
+    if (s[pos] === '-') {
+      pos++;
+      return -parseUnary();
+    }
+    return parsePrimary();
+  };
+  const parsePrimary = (): number => {
+    skip();
+    if (s[pos] === '(') {
+      pos++;
+      const v = parseExpr();
+      skip();
+      if (s[pos] !== ')') return NaN;
+      pos++;
+      return v;
+    }
+    const m = /^(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(s.slice(pos));
+    if (!m) return NaN;
+    pos += m[0].length;
+    return parseFloat(m[0]);
+  };
+  const v = parseExpr();
+  skip();
+  return pos === s.length && Number.isFinite(v) ? v : null;
 }

@@ -69,12 +69,20 @@ async function boot() {
     ['pdf-io', async () => (await import('./io/pdf')).registerPdfIO],
     ['pid', async () => (await import('./pid')).registerPid],
   ];
-  for (const [name, load] of modules) {
+  // Fetch all module chunks in parallel, then register in deterministic order.
+  const loaded = await Promise.allSettled(modules.map(async ([name, load]) => ({ name, reg: await load() })));
+  for (let i = 0; i < loaded.length; i++) {
+    const res = loaded[i];
+    const name = modules[i][0];
+    if (res.status === 'rejected') {
+      console.error(`Module ${name} failed to load`, res.reason);
+      toast(`Module "${name}" failed to load: ${(res.reason as Error)?.message ?? res.reason}`, 'error', 8000);
+      continue;
+    }
     try {
-      const reg = await load();
-      await reg(app, shell);
+      await res.value.reg(app, shell);
     } catch (e) {
-      console.error(`Module ${name} failed to load`, e);
+      console.error(`Module ${name} failed to register`, e);
       toast(`Module "${name}" failed to load: ${(e as Error).message}`, 'error', 8000);
     }
   }
@@ -210,5 +218,8 @@ async function boot() {
 
 boot().catch((e) => {
   console.error(e);
-  document.body.innerHTML = `<pre style="color:#f66;padding:20px">Failed to start: ${String(e?.stack ?? e)}</pre>`;
+  const pre = document.createElement('pre');
+  pre.style.cssText = 'color:#f66;padding:20px';
+  pre.textContent = `Failed to start: ${String(e?.stack ?? e)}`;
+  document.body.replaceChildren(pre);
 });

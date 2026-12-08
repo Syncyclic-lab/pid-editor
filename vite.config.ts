@@ -4,12 +4,12 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   server: {
-    // No hot reload: several modules are developed concurrently and tests load fresh pages.
-    hmr: false,
+    // Allow disabling HMR in CI/test runs via VITE_HMR=false.
+    hmr: process.env.VITE_HMR !== 'false',
   },
   build: {
     target: 'es2022',
-    chunkSizeWarningLimit: 4000,
+    chunkSizeWarningLimit: 1500,
   },
   optimizeDeps: {
     exclude: ['@mlightcad/libredwg-web'],
