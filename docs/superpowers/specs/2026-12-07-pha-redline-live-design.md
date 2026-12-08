@@ -13,7 +13,11 @@ including people who are not at the scribe's screen.
 
 ## Goals
 
-1. **Redline mode**: one switch gives a focused, fast markup toolset. Markups never change the original drawing.
+0. **Three selectable workspaces** matching how a PHA runs (decided by the user):
+   - **PHA Prep**: noding and highlighting before the sessions.
+   - **PHA Update**: live redlining during the sessions. Carries over the nodes from Prep, still allows noding, and offers the live view.
+   - **Edit**: the full drafting feature set (everything the app does today, plus all PHA tools).
+1. **Redline tools** (PHA Update): a focused, fast markup toolset. Markups never change the original drawing.
 2. Every markup is tagged as either a **Recommendation** (linked to an R-number with its text) or a
    **Clarification** (drawing fix, short note). Recommendations and their markups cross-reference both ways.
 3. A **PHA panel** lists recommendations and clarifications, filterable by node, and jumps to their markups on any sheet.
@@ -57,14 +61,48 @@ Redline mode itself has one sensible shape: ordinary entities on a redline layer
 
 ## Design
 
-### Redline mode
+### Workspaces
 
-- Command `REDLINE` (alias `RL`), a large button on the P&ID tab, and a status-bar toggle. On: the ribbon is
-  replaced by a slim redline toolbar; off restores it. *(builder's call: icons, exact styling)*
+A workspace switch sits at the left of the title bar, also as command `WORKSPACE` (`PHAPREP`, `PHAUPDATE`, `EDIT`):
+
+```
+[ Edit | PHA Prep | PHA Update ]
+```
+
+The choice is remembered per drawing set (or per drawing) and a newly opened set starts in the workspace used last.
+Switching never changes the drawing; it changes which tools are shown. Pan, zoom, sheets, layers and Find
+stay available everywhere.
+
+- **PHA Prep**: slim toolbar with the node tools only. No recommendation tagging, no live view.
 
   ```
-  [Redline ●]  ☁ Cloud  + Add  ✕ Delete  ✎ Note  ▮ Highlight  | Node: [N-3 ▾] | Next: R-12 ▸ | ⤴ Share live
+  Node: [N-3 Cooling water supply ▾]  + New node  ▮ Highlight line  ▧ Highlight area  ⚑ Boundary  ⌫ Erase  | Node list
   ```
+
+- **PHA Update**: the redline toolbar below, plus the node tools in a compact menu (nodes from Prep carry over
+  because they are stored with the set). Share live is here.
+
+  ```
+  Node: [N-3 ▾] ▮ ⚑ | ☁ Cloud  + Add  ✕ Delete  ✎ Note | Next: R-12 ▸ | ⤴ Share live
+  ```
+
+- **Edit**: today's full ribbon. The node and redline tools are also on the P&ID tab, so nothing is lost.
+
+### Noding (PHA Prep, also available in Update and Edit)
+
+- **Node record** *(my proposal)*: number (N-1, N-2, ... editable), name, design intent (free text), color
+  (auto-assigned from a distinct palette, editable). Created with *+ New node*; the dropdown sets the current node.
+- **Highlight line**: click points along a pipe → wide translucent polyline in the node color.
+- **Highlight area**: drag a rectangle or click a polygon → translucent fill in the node color (equipment, packages).
+- **Boundary**: a flag marker with the node number at the node's start/end points.
+- **Erase**: click a highlight or flag to remove it (only node graphics, never drawing geometry).
+- All node graphics go on layer `PHA-NODES`, drawn behind the drawing so linework stays readable, with
+  `data`: `pha.node`, `pha.kind` (line/area/boundary). Works on scans.
+- **Node list**: panel tab listing nodes with name, intent, color swatch and the sheets each appears on;
+  click → jump to its highlights; export **Node list (CSV)**. Printing/exporting the PDF package gives the
+  highlighted P&IDs for the PHA binder.
+
+### Redline tools (PHA Update; also on the P&ID tab in Edit)
 
 - All redline entities go on layer `REDLINE` (red, created on demand). Node highlights go on `PHA-NODES`.
   The original layers are never edited by these tools.
@@ -73,9 +111,8 @@ Redline mode itself has one sensible shape: ordinary entities on a redline layer
   - **Add**: red polyline; library symbols placed while redline mode is on go to `REDLINE` in red.
   - **Delete**: drag a window → red cloud with an X through it ("remove this").
   - **Note**: pick a point, then a text location → leader + text.
-  - **Highlight**: click along a line → wide translucent polyline in the current node's color.
 - Each markup can be several entities (cloud + tag bubble + leader). They share a markup id.
-  Entity `data`: `rl.id`, `rl.kind` (cloud/add/delete/note/highlight), `rl.type` (recommendation/clarification),
+  Entity `data`: `rl.id`, `rl.kind` (cloud/add/delete/note), `rl.type` (recommendation/clarification),
   `rl.ref` (`R-12` or `C-3`), `rl.node`, `rl.note`, `rl.at` (time).
 - **Tag card**, shown after each markup, near it:
   - Recommendation: pick an existing R-number or create one (number, text, node, priority H/M/L).
@@ -84,14 +121,13 @@ Redline mode itself has one sensible shape: ordinary entities on a redline layer
   - Enter accepts the last choice (several markups for one recommendation in a row); Esc leaves the markup untagged
     (it shows as "untagged" in the panel and can be tagged later).
   - A tag bubble with the ref (`R-12` / `C-3`) is placed at the markup's corner.
-- **Node**: a dropdown of PHA nodes (N-1, N-2, ... with name and color), created on the fly. New markups
-  and recommendations take the current node.
+- New markups and recommendations take the current node (see Noding).
 - Undo/redo: markup entities are normal drawing edits. The recommendation register is separate and not
   part of drawing undo; deleting a markup never deletes its recommendation.
 
 ### Recommendation register and storage
 
-- `PhaRegister { nodes: {id, name, color}[], items: {ref, type, text, node, priority?, created}[] }`.
+- `PhaRegister { workspace, nodes: {id, name, intent, color}[], items: {ref, type, text, node, priority?, created}[] }`.
 - With a drawing set open, the register belongs to the set (stored with the set metadata in IndexedDB and
   written into exported packages as an attachment `pha.json`, restored on reopen). Without a set it is
   stored in the drawing (`doc.info.props['pha']`) and saved in `.pidx`.
@@ -104,7 +140,7 @@ Redline mode itself has one sensible shape: ordinary entities on a redline layer
 
 ### Live group view
 
-- **Share live** (redline toolbar and Output tab) creates a session: random room id and key, URL
+- **Share live** (PHA Update toolbar; also Output tab in Edit) creates a session: random room id and key, URL
   `<app>/#live=<room>.<key>`. A dialog shows the link with a copy button and the viewer count; *Stop sharing* ends it.
   The key lives only in the URL fragment, which browsers never send to any server.
 - Transport: Trystero (WebRTC, Nostr strategy) with the key as its password, so signaling is encrypted too.
@@ -123,7 +159,7 @@ Redline mode itself has one sensible shape: ordinary entities on a redline layer
 
 ### Testing
 
-- Unit: register store, markup tagging/data, CSV, protocol encode/apply (entity upserts reproduce the host drawing).
+- Unit: workspace switching (tool sets per workspace), node register and node CSV, register store, markup tagging/data, CSV, protocol encode/apply (entity upserts reproduce the host drawing).
 - Browser: redline each tool on a vector sheet and a scan, tag, switch sheets, export package and reopen
   (register and markups restored); two browser pages host + viewer exchanging hello, edits, sheet switch, view follow, stop.
 
