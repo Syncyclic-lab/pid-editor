@@ -4,6 +4,7 @@
 // imported PDF page. Environment-neutral (runs in node for tests).
 
 import { PDFDocument, type PDFFont, type PDFPage, StandardFonts } from 'pdf-lib';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { Drawing } from '../../core/document';
 import { type BBox, type Mat, type Vec2, TAU, matMul } from '../../core/geom';
 import { textAnchorOffset } from '../../core/text-metrics';
@@ -35,6 +36,12 @@ export interface PdfExportInput {
   progress?: (t: string) => void;
   /** Attachment file name (default: title + .pidx). */
   pidxName?: string;
+  /** Original PDF bytes for overlay when the drawing keeps its source by reference (drawing sets). */
+  sourceBytes?: Uint8Array | null;
+  /** Pre-parsed original (pdf-lib), so a large package is parsed once for many sheets. */
+  sourceDoc?: PDFDocument | null;
+  /** Open pdf.js document of the original (white-out masks), so it is not re-opened per sheet. */
+  sourcePdf?: PDFDocumentProxy | null;
 }
 
 export interface PdfExportStats {
@@ -383,12 +390,7 @@ export function plotColor(o: Pick<PlotOptions, 'mono' | 'keepRevision'>): ColorF
 /** Build the PDF. */
 export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
   const { doc, opts } = inp;
-  const primsOf = inp.primsOf ?? defaultPrimsOf(doc);
   const progress = inp.progress ?? (() => undefined);
-  const warnings: string[] = [];
-  const tracking = opts.overlay ? readTracking(doc) : null;
-  if (opts.overlay && !tracking) warnings.push('Overlay requested but the drawing has no imported PDF source; plotting normally.');
-
   const pdf = await PDFDocument.create();
   const title = doc.info.title || 'Drawing';
   pdf.setTitle(title, { showInWindowTitleBar: true });
@@ -399,6 +401,35 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
   const now = new Date();
   pdf.setCreationDate(now);
   pdf.setModificationDate(now);
+  const r = await appendSheet(pdf, inp);
+  if (opts.embed) {
+    progress('Embedding editable drawing…');
+    await attachPidx(pdf, doc, inp.pidxName ?? `${(doc.info.fileName || title).replace(/\.[^.]+$/, '')}.pidx`, now);
+  }
+  progress('Saving PDF…');
+  const bytes = await pdf.save({ useObjectStreams: true });
+  return { bytes, layout: r.layout, stats: r.stats };
+}
+
+/** Embed a drawing as a .pidx attachment (editable PDF). */
+export async function attachPidx(pdf: PDFDocument, doc: Drawing, name: string, when = new Date()) {
+  const json = JSON.stringify(doc.toJSON());
+  await pdf.attach(new TextEncoder().encode(json), name, {
+    mimeType: 'application/json',
+    description: 'P&ID Studio drawing – open this PDF in P&ID Studio to edit it losslessly',
+    creationDate: when,
+    modificationDate: when,
+  });
+}
+
+/** Draw one drawing as a new page of pdf (shared by single-sheet export and drawing-set packages). */
+export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promise<{ layout: Layout; stats: PdfExportStats; page: PDFPage }> {
+  const { doc, opts } = inp;
+  const primsOf = inp.primsOf ?? defaultPrimsOf(doc);
+  const progress = inp.progress ?? (() => undefined);
+  const warnings: string[] = [];
+  const tracking = opts.overlay ? readTracking(doc) : null;
+  if (opts.overlay && !tracking) warnings.push('Overlay requested but the drawing has no imported PDF source; plotting normally.');
 
   let layout: Layout;
   let srcBytes: Uint8Array | null = null;
@@ -406,8 +437,10 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
   let embedMat: Mat | null = null;
   if (tracking) {
     try {
-      srcBytes = dataUrlToBytes(doc.assets.get(ASSET_PDF_SOURCE)!).bytes;
-      const src = await PDFDocument.load(srcBytes, { ignoreEncryption: true, updateMetadata: false });
+      const embeddedSrc = doc.assets.get(ASSET_PDF_SOURCE);
+      srcBytes = inp.sourceBytes ?? (embeddedSrc ? dataUrlToBytes(embeddedSrc).bytes : null);
+      const src = inp.sourceDoc ?? (srcBytes ? await PDFDocument.load(srcBytes, { ignoreEncryption: true, updateMetadata: false }) : null);
+      if (!src) throw new Error('the original PDF is not stored in this browser');
       if (src.isEncrypted) throw new Error('the original PDF is encrypted');
       const sp = src.getPage(tracking.page - 1);
       const cb = sp.getCropBox();
@@ -464,10 +497,10 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
     }
     toDraw = toDraw.filter((e) => !unchanged.has(e.id) && !(e.type === 'image' && tracking.underlay && e.asset === tracking.underlay));
     if (maskIdx.length) {
-      if (!inp.pdfjs || !srcBytes) warnings.push(`${maskIdx.length} deleted/modified original item(s) could not be masked (PDF engine unavailable).`);
+      if (!inp.pdfjs || (!srcBytes && !inp.sourcePdf)) warnings.push(`${maskIdx.length} deleted/modified original item(s) could not be masked (PDF engine unavailable).`);
       else {
         progress('Computing white-out masks…');
-        const src = await openPdfDocument(inp.pdfjs, srcBytes);
+        const src = inp.sourcePdf ?? (await openPdfDocument(inp.pdfjs, srcBytes!));
         try {
           const vec = await importPageVectors(inp.pdfjs, src, { ...tracking.opts, mode: 'vector' });
           let mismatch = 0;
@@ -484,7 +517,7 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
           }
           if (mismatch) warnings.push(`${mismatch} white-out mask(s) are approximate (the original page re-imported slightly differently).`);
         } finally {
-          await closePdfDocument(src);
+          if (src !== inp.sourcePdf) await closePdfDocument(src);
         }
       }
     }
@@ -526,21 +559,8 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
   const ref = pdf.context.register(pdf.context.flateStream(content));
   page.node.addContentStream(ref);
 
-  if (opts.embed) {
-    progress('Embedding editable drawing…');
-    const json = JSON.stringify(doc.toJSON());
-    const name = inp.pidxName ?? `${(doc.info.fileName || title).replace(/\.[^.]+$/, '')}.pidx`;
-    await pdf.attach(new TextEncoder().encode(json), name, {
-      mimeType: 'application/json',
-      description: 'P&ID Studio drawing – open this PDF in P&ID Studio to edit it losslessly',
-      creationDate: now,
-      modificationDate: now,
-    });
-  }
-  progress('Saving PDF…');
-  const bytes = await pdf.save({ useObjectStreams: true });
   return {
-    bytes,
+    page,
     layout,
     stats: { entities: toDraw.length, texts: w.texts, images: w.images, overlay, changed: overlay ? toDraw.length : 0, masked, warnings },
   };

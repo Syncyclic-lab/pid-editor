@@ -16,6 +16,8 @@ src/
   io/        project.ts (.pidx save/open/autosave), cad/ (DXF/DWG), pdf/ (PDF/SVG/PNG)
   features/  draw/, modify/
   pid/       layers.ts (standard P&ID layers), library/ (symbols + panel), smart/ (P&ID tools)
+  sheets/    drawing sets: store.ts (IndexedDB), manager.ts (SheetManager), navigator.ts, tabs.ts,
+             titleblock.ts (DN/title/rev/tag extraction), export.ts (package splicing)
 ```
 
 ## Coordinates & units
@@ -95,6 +97,16 @@ app.registerImporter({ id, label, exts: ['.dxf'], open?: (file, app) => Promise<
 app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | null /* null = cancelled */ });
 ```
 `OPEN`, `IMPORT`, `EXPORT`, `PLOT` (uses exporter id `'pdf'`), drag-and-drop all go through these.
+
+## Drawing sets (`sheets/`)
+* Opening a PDF (`OPEN`, drag-and-drop) goes to `SheetManager.openFile`. The source PDF is stored once as a Blob
+  (`set-src:<id>`), the set metadata as `set:<id>`, and each edited sheet as `set-sheet:<id>:<page>` (DrawingJSON
+  with `tracking.sourceRef` and no embedded PDF). The classic single-page import is importer id `'pdf-page'` / `PDFIMPORT`.
+* One `Drawing` is active at a time. Switching sheets persists the current one, parks its live state
+  (`doc.detachState()`, undo included, up to 4 parked) and attaches or builds the target (`attachState` / `load`).
+* Vectorizing runs in `io/pdf/vectorize.worker.ts` via `setVectorJobRunner`; when the worker is unavailable it runs inline.
+* `app.sheetScope` lets features (reports) iterate the edited sheets; `app.saveTransforms` lets modules adjust
+  JSON on `.pidx` save (sheets embeds just the sheet's own source page).
 
 ## UI
 * `shell.addButton(tab, group, { cmd: 'LINE', size: 'lg' | 'sm', label?, icon?, onClick?, el? })`.

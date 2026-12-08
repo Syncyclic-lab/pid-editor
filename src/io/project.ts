@@ -69,6 +69,30 @@ export async function kvDel(key: string) {
   });
 }
 
+const prefixRange = (prefix: string) => IDBKeyRange.bound(prefix, prefix + String.fromCharCode(0xffff));
+
+/** Keys of the kv store starting with prefix. */
+export async function kvKeys(prefix: string): Promise<string[]> {
+  const db = await idb();
+  return await new Promise<string[]>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readonly');
+    const r = tx.objectStore(STORE).getAllKeys(prefixRange(prefix));
+    r.onsuccess = () => resolve((r.result as IDBValidKey[]).map(String));
+    r.onerror = () => reject(r.error);
+  });
+}
+
+/** Delete every kv entry whose key starts with prefix. */
+export async function kvDelPrefix(prefix: string) {
+  const db = await idb();
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).delete(prefixRange(prefix));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}
+
 async function persistAssets(assets: Map<string, string>, savedIds: Set<string>): Promise<string[]> {
   const keys: string[] = [];
   const toWrite: [string, string][] = [];
@@ -111,8 +135,11 @@ async function loadAssets(keys: string[]): Promise<Record<string, string>> {
 
 let fileHandle: any = null;
 
-export function serialize(app: App): string {
-  return JSON.stringify(app.doc.toJSON());
+/** Project JSON for saving: runs the app's save transforms (e.g. a drawing-set sheet embeds its source page). */
+export async function serialize(app: App): Promise<string> {
+  let json = app.doc.toJSON();
+  for (const t of app.saveTransforms) json = await t(json);
+  return JSON.stringify(json);
 }
 
 export function parseProject(text: string): DrawingJSON {
@@ -131,7 +158,7 @@ export async function openProjectFile(file: File, app: App) {
 
 /** Save (to the same file handle when the File System Access API is available). */
 export async function saveProject(app: App, saveAs = false) {
-  const data = serialize(app);
+  const data = await serialize(app);
   let name = app.doc.info.fileName && /\.pidx$/i.test(app.doc.info.fileName) ? app.doc.info.fileName : app.baseName() + '.pidx';
   const w = window as any;
   if (w.showSaveFilePicker) {
@@ -194,6 +221,8 @@ export function installAutosave(app: App) {
     if (!app.settings.autosave) return;
     if (app.doc.revision === lastSaved) return;
     if (!app.doc.entities.size) return;
+    // sheets of a drawing set are persisted by the sheet set manager
+    if (app.doc.info.props?.['sheet.package']) return;
     if (saving) {
       dirtyWhileSaving = true;
       return;
@@ -280,6 +309,6 @@ export function registerProjectIO(app: App) {
     id: 'pidx',
     label: 'P&ID Studio project (.pidx)',
     ext: '.pidx',
-    export: async (a) => new Blob([serialize(a)], { type: 'application/json' }),
+    export: async (a) => new Blob([await serialize(a)], { type: 'application/json' }),
   });
 }

@@ -60,7 +60,7 @@ export function registerPdfIO(app: App, shell: Shell) {
       label: 'PDF Import',
       icon: ICON_PDF_IMPORT,
       repeatable: false,
-      description: 'Convert a PDF page into editable lines, arcs, circles, fills and text (or a raster underlay)',
+      description: 'Import one PDF page with all options (editable lines, arcs, circles, fills, text, or an underlay). Multi-page packages: Open them as a drawing set.',
     }),
   );
   app.register(

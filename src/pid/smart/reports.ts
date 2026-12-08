@@ -5,7 +5,7 @@ import type { App } from '../../app/app';
 import type { Drawing } from '../../core/document';
 import { type BBox, type Vec2, bboxExpand, bboxIsEmpty, dist } from '../../core/geom';
 import type { Entity, InsertEnt, PidKind } from '../../core/types';
-import { primsDistance } from '../../render/scene';
+import { Scene, primsDistance } from '../../render/scene';
 import {
   attribValue,
   blockOf,
@@ -232,23 +232,58 @@ export function reportCSV(r: Report): string {
 }
 
 let openReport: ReportId | null = null;
+/** Drawing sets: report over all edited sheets instead of the current one. */
+let scopeAll = false;
 
-function showReport(app: App, id: ReportId) {
-  const r = BUILDERS[id](app);
+/** The app as seen from another sheet's drawing (reports only read doc and scene). */
+function sheetApp(app: App, doc: Drawing): App {
+  return Object.create(app, { doc: { value: doc }, scene: { value: new Scene(doc) } }) as App;
+}
+
+/** Build a report for the current sheet, or merged over every edited sheet of a drawing set. */
+export async function buildReport(app: App, id: ReportId, allSheets: boolean): Promise<Report> {
+  const scope = app.sheetScope;
+  if (!allSheets || !scope?.active()) return BUILDERS[id](app);
+  const docs = await scope.docs();
+  const base = BUILDERS[id](app);
+  const merged: Report = { ...base, columns: ['Sheet', ...base.columns], rows: [], note: `${docs.length} edited sheet(s)` };
+  for (const d of docs) {
+    const r = d.current ? base : BUILDERS[id](sheetApp(app, d.doc));
+    // rows of other sheets cannot be zoomed to from here
+    for (const row of r.rows) merged.rows.push({ cells: [d.name, ...row.cells], id: d.current ? row.id : undefined, box: d.current ? row.box : undefined });
+  }
+  return merged;
+}
+
+async function showReport(app: App, id: ReportId) {
+  const all = scopeAll && !!app.sheetScope?.active();
+  const r = await buildReport(app, id, all);
   openReport = id;
-  const csvName = () => `${app.baseName()}-${r.file}.csv`;
+  const csvName = () => `${app.baseName()}-${r.file}${all ? '-all-sheets' : ''}.csv`;
   showPalette(app, {
     id: 'report',
-    title: r.title,
+    title: r.title + (all ? ' – all edited sheets' : ''),
     subtitle: `${r.rows.length} item(s)${r.note ? ' · ' + r.note : ''}`,
     width: id === 'lines' ? 640 : 560,
     sections: [{ columns: r.columns, rows: r.rows as PaletteRow[], empty: emptyText(id) }],
     actions: [
       { label: 'Download CSV', primary: true, onClick: () => downloadText(app, reportCSV(r), csvName()) },
-      { label: 'Refresh', onClick: () => showReport(app, id) },
+      { label: 'Refresh', onClick: () => void showReport(app, id) },
+      ...(app.sheetScope?.active()
+        ? [
+            {
+              label: all ? 'This sheet' : 'All edited sheets',
+              title: all ? 'Report the current sheet only' : 'Report every edited sheet of the drawing set',
+              onClick: () => {
+                scopeAll = !all;
+                void showReport(app, id);
+              },
+            },
+          ]
+        : []),
       ...(['equipment', 'instruments', 'valves', 'lines'] as ReportId[])
         .filter((x) => x !== id)
-        .map((x) => ({ label: SHORT[x], title: `Show the ${SHORT[x].toLowerCase()} instead`, onClick: () => showReport(app, x) })),
+        .map((x) => ({ label: SHORT[x], title: `Show the ${SHORT[x].toLowerCase()} instead`, onClick: () => void showReport(app, x) })),
     ],
     onClose: () => {
       openReport = null;
@@ -447,7 +482,7 @@ export function registerReports(app: App) {
     run: async (ctx) => {
       const kw = await ctx.getKeyword('Report', ['Equipment', 'Instruments', 'Valves', 'Lines'], 'Lines');
       const map: Record<string, ReportId> = { Equipment: 'equipment', Instruments: 'instruments', Valves: 'valves', Lines: 'lines' };
-      showReport(ctx.app, map[kw] ?? 'lines');
+      await showReport(ctx.app, map[kw] ?? 'lines');
     },
   });
 
@@ -466,10 +501,11 @@ export function registerReports(app: App) {
   // keep an open report up to date while editing
   let t = 0;
   app.doc.on('change', () => {
-    if (!openReport || !isPaletteOpen('report')) return;
+    // set-wide reports reload every sheet: refresh those on demand only
+    if (!openReport || !isPaletteOpen('report') || (scopeAll && app.sheetScope?.active())) return;
     clearTimeout(t);
     t = window.setTimeout(() => {
-      if (openReport && isPaletteOpen('report')) showReport(app, openReport);
+      if (openReport && isPaletteOpen('report')) void showReport(app, openReport);
     }, 500);
   });
 }

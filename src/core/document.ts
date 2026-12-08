@@ -40,7 +40,7 @@ export interface ChangeSet {
   full: boolean;
 }
 
-interface HistoryEntry {
+export interface HistoryEntry {
   label: string;
   ops: Op[];
 }
@@ -79,6 +79,23 @@ const emptyChanges = (): ChangeSet => ({
   assets: false,
   full: false,
 });
+
+/** Live content + history of a drawing, parked while another sheet is active. */
+export interface DrawingState {
+  entities: Map<string, Entity>;
+  layers: Map<string, Layer>;
+  linetypes: Map<string, Linetype>;
+  blocks: Map<string, BlockDef>;
+  assets: Map<string, string>;
+  settings: DocSettings;
+  info: DrawingInfo;
+  nextId: number;
+  zMax: number;
+  zMin: number;
+  undo: HistoryEntry[];
+  redo: HistoryEntry[];
+  dirty: boolean;
+}
 
 const clone = <T>(o: T): T => (o === null || o === undefined ? o : structuredClone(o));
 
@@ -121,6 +138,8 @@ export class Drawing {
   // ------------------------------------------------------------ events
   on(ev: 'change', fn: Listener<ChangeSet>): () => void;
   on(ev: 'history', fn: Listener<void>): () => void;
+  /** Fired synchronously before load() replaces the drawing (the old content is still in place). */
+  on(ev: 'beforeload', fn: Listener<void>): () => void;
   on(ev: string, fn: Listener<any>): () => void {
     let s = this.listeners.get(ev);
     if (!s) this.listeners.set(ev, (s = new Set()));
@@ -527,6 +546,7 @@ export class Drawing {
   /** Replace the whole drawing (not undoable; clears history). */
   load(json: DrawingJSON | Drawing) {
     const j = json instanceof Drawing ? json.toJSON() : json;
+    this.emit('beforeload');
     this.resetToDefault();
     this.info = clone(j.info ?? { title: 'Untitled' });
     this.settings = { ...clone(DEFAULT_SETTINGS), ...clone(j.settings ?? {}) };
@@ -564,6 +584,88 @@ export class Drawing {
     ch.full = true;
     ch.layers = ch.linetypes = ch.settings = ch.info = ch.assets = true;
     this.emit('change', ch);
+  }
+
+  /**
+   * Shallow JSON snapshot: shares the (immutable) entity / table objects instead of
+   * deep-cloning them. For persistence (IndexedDB structured-clones it anyway); never mutate it.
+   */
+  snapshotJSON(): DrawingJSON {
+    return {
+      format: 'pidx',
+      version: 1,
+      info: this.info,
+      settings: this.settings,
+      layers: [...this.layers.values()],
+      linetypes: [...this.linetypes.values()],
+      blocks: [...this.blocks.values()],
+      entities: this.sorted(),
+      assets: Object.fromEntries(this.assets),
+      nextId: this.nextId,
+    };
+  }
+
+  /**
+   * Hand over the complete live state (content, undo history, dirty flag) without copying.
+   * Used to park a sheet in memory while another one is edited; restore it with attachState().
+   * The drawing must be given new content (attachState / load) right after this call.
+   */
+  detachState(): DrawingState {
+    if (this.depth) throw new Error('Cannot switch drawings inside a transaction');
+    const s: DrawingState = {
+      entities: this.entities,
+      layers: this.layers,
+      linetypes: this.linetypes,
+      blocks: this.blocks,
+      assets: this.assets,
+      settings: this.settings,
+      info: this.info,
+      nextId: this.nextId,
+      zMax: this.zMax,
+      zMin: this.zMin,
+      undo: this.undoStack,
+      redo: this.redoStack,
+      dirty: this.dirty,
+    };
+    // the drawing no longer owns these containers: give it fresh (empty) ones
+    this.entities = new Map();
+    this.layers = new Map();
+    this.linetypes = new Map();
+    this.blocks = new Map();
+    this.assets = new Map();
+    this.undoStack = [];
+    this.redoStack = [];
+    this.sortedCache = null;
+    return s;
+  }
+
+  /** Make a previously detached state current again (keeps its undo history). */
+  attachState(s: DrawingState) {
+    this.emit('beforeload');
+    this.entities = s.entities;
+    this.layers = s.layers;
+    this.linetypes = s.linetypes;
+    this.blocks = s.blocks;
+    this.assets = s.assets;
+    this.settings = s.settings;
+    this.info = s.info;
+    this.nextId = s.nextId;
+    this.zMax = s.zMax;
+    this.zMin = s.zMin;
+    this.undoStack = s.undo;
+    this.redoStack = s.redo;
+    this.sortedCache = null;
+    this.txOps = new Map();
+    this.txChanges = emptyChanges();
+    this.group = null;
+    this.groupDepth = 0;
+    this.revision++;
+    this.savedRevision = s.dirty ? this.revision - 1 : this.revision;
+    const ch = emptyChanges();
+    ch.full = true;
+    ch.layers = ch.linetypes = ch.settings = ch.info = ch.assets = true;
+    this.emit('change', ch);
+    this.emit('history');
   }
 
   /** Reset to an empty new drawing. */

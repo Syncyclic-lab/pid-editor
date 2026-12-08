@@ -87,7 +87,14 @@ const openBytes = (bytes, name = 'pid.pdf') => async (page, onDialog) =>
     page,
     async ({ arr, name }) => {
       const f = new File([new Uint8Array(arr)], name, { type: 'application/pdf' });
-      await window.app.openFile(f, 'open');
+      // the classic one-page import with its options dialog (OPEN now makes a drawing set)
+      const imp = window.app.importers.find((i) => i.id === 'pdf-page') ?? window.app.findImporter(name);
+      window.app.emit('busy', 'Reading');
+      try {
+        await imp.open(f, window.app);
+      } finally {
+        window.app.emit('busy', null);
+      }
       return window.app.doc.entities.size;
     },
     { arr: Array.from(bytes), name },

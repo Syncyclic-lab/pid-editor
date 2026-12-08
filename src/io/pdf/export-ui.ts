@@ -9,7 +9,9 @@ import { closePdfDocument } from './import';
 import { getPdfJs } from './import-ui';
 import { DEFAULT_PLOT, PAPERS, scaleLabel } from './layout';
 import type { PdfExportOptions, PdfExportResult } from './pdf-export';
-import { readTracking } from './tracking';
+import { liveSource, readTracking } from './tracking';
+import { ASSET_PDF_SOURCE } from './options';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { DEFAULT_PNG, type PngExportOptions, buildPng } from './png-export';
 import { DEFAULT_SVG, type SvgExportOptions, buildSvg } from './svg-export';
 import { loadPrefs, savePrefs } from './util';
@@ -123,12 +125,35 @@ export async function pdfOptionsDialog(app: App, title = 'Plot to PDF'): Promise
   return o;
 }
 
+// Original PDF of a drawing-set sheet, read from the browser store (kept briefly for previews).
+let srcCache: { ref: string; bytes: Uint8Array; timer: number } | null = null;
+async function referencedSource(ref: string): Promise<Uint8Array | null> {
+  if (srcCache?.ref !== ref) {
+    const { sourceBytes } = await import('../../sheets/store');
+    const bytes = await sourceBytes(ref);
+    if (!bytes) return null;
+    if (srcCache) clearTimeout(srcCache.timer);
+    srcCache = { ref, bytes, timer: 0 };
+  }
+  const c = srcCache!;
+  clearTimeout(c.timer);
+  c.timer = window.setTimeout(() => {
+    if (srcCache === c) srcCache = null;
+  }, 60000);
+  return c.bytes;
+}
+
 /** Build the PDF for the current drawing. */
 export async function exportPdf(app: App, o: PdfExportOptions, showBusy = true): Promise<PdfExportResult> {
-  const needEngine = o.overlay && !!readTracking(app.doc);
+  const tracking = readTracking(app.doc);
+  const needEngine = o.overlay && !!tracking;
   const pdfjs = needEngine ? await getPdfJs().catch(() => null) : null;
+  const byRef = needEngine && tracking?.sourceRef && !app.doc.assets.has(ASSET_PDF_SOURCE) ? tracking.sourceRef : undefined;
+  const sourceBytes = byRef ? await referencedSource(byRef) : null;
   const { buildPdf } = await import('./pdf-export');
   return buildPdf({
+    sourceBytes,
+    sourcePdf: liveSource<PDFDocumentProxy>(byRef),
     doc: app.doc,
     opts: o,
     primsOf: (e: Entity) => app.scene.prims(e),

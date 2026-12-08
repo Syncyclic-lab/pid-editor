@@ -22,6 +22,15 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 - Modify: move, copy, rotate, scale, mirror, offset, trim, extend, break, join, explode, stretch, array, fillet, chamfer, lengthen, align, match properties, PEDIT, overkill.
 - Copy and paste between drawings and browser tabs, including paste-to-original-coordinates and paste-as-block.
 
+**Drawing sets (50–100+ sheet PDF packages)**
+- Opening a multi-page PDF opens it as a drawing set: the first sheet is editable in about 0.2 s, and the rest are indexed in the background (bookmarks, page labels, title-block drawing number / title / revision, equipment and line tags).
+- The source PDF is kept once in browser storage (IndexedDB). Sheets are vectorized on demand in a Web Worker; only recently used sheets stay in memory, with their undo history.
+- **Sheets** panel: search by drawing number, title or tag (`P-205A`, `p205a`, line numbers), list or thumbnail grid, groups from the PDF bookmarks or drawing-number series, and All / Edited / Flagged filters.
+- Sheet tabs under the canvas; Ctrl+PageUp / Ctrl+PageDown move between sheets. Double-click an off-page connector to jump to the sheet it references.
+- Scanned sheets are detected and placed as underlays automatically. Import options are under the panel's settings button; `PDFIMPORT` still imports a single page with the full options dialog.
+- Export the current sheet, only the edited sheets, or the full package. Untouched pages are copied from the original PDF unchanged, and edited sheets carry their editable data, so a re-opened package resumes where you left off.
+- Equipment, instrument, valve and line lists can cover the current sheet or all edited sheets.
+
 **P&ID tools**
 - Symbol library of valves, piping components, instruments, flow elements and equipment, plus border and title-block sheets. Includes search, drag-and-drop, favorites, and a personal library you can build from your client's own blocks.
 - Inline symbols snap onto pipes, align to them and break the pipe automatically; `HEAL` removes a symbol and rejoins the pipe.
@@ -39,6 +48,11 @@ Measured in headless Edge on a desktop PC with synthetic P&ID content (pipes wit
 | 5,000 | 4 ms | 4 ms | 6 ms | 41 ms / 53 ms | 84 ms |
 | 20,000 | 16 ms | < 1 ms | 22 ms | 119 ms / 155 ms | 261 ms |
 | 50,000 | 47 ms | < 1 ms | 52 ms | 358 ms / 552 ms | 645 ms |
+
+For a 100-sheet dense P&ID package (2.9 MB, about 3,000 entities per sheet):
+- First sheet editable in 0.19 s, and all sheets indexed in 0.6 s.
+- Opening another sheet takes about 50 ms; returning to a recent sheet takes about 3 ms.
+- Exporting the full package with edits spliced in takes 0.18 s.
 
 Large drawings pan and zoom against the last rendered frame and redraw fully once the view settles. The app downloads about 670 KB on first load; the DWG reader (7.7 MB WebAssembly), pdf.js and the PDF writer load only when first used.
 

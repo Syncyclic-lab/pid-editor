@@ -3,7 +3,7 @@
 import { Drawing } from '../core/document';
 import { entityGrips, moveGrip } from '../core/entity-utils';
 import { type Vec2, bboxIsEmpty, eq } from '../core/geom';
-import type { Entity } from '../core/types';
+import type { DrawingJSON, Entity } from '../core/types';
 import { type Grip, Renderer } from '../render/renderer';
 import { Scene } from '../render/scene';
 import { View } from '../render/view';
@@ -52,7 +52,7 @@ export interface Importer {
   /** Lower-case extensions including the dot, e.g. ['.dxf']. */
   exts: string[];
   /** Open the file as the current drawing (replacing it). */
-  open?: (file: File, app: App) => Promise<void>;
+  open?: (file: File, app: App) => Promise<void | boolean | 'quiet'>;
   /** Merge the file into the current drawing. */
   insert?: (file: File, app: App) => Promise<void>;
 }
@@ -63,6 +63,14 @@ export interface Exporter {
   ext: string;
   /** Produce the file (may show an options dialog). Return null when cancelled. */
   export: (app: App) => Promise<Blob | null>;
+}
+
+/** Several drawings open as one set (multi-sheet PDF): lets reports cover all edited sheets. */
+export interface SheetScope {
+  /** A set is open and the current drawing is one of its sheets. */
+  active(): boolean;
+  /** Drawings of every edited sheet (and the current one). */
+  docs(): Promise<{ page: number; name: string; doc: Drawing; current: boolean }[]>;
 }
 
 export type EntityEditor = (e: Entity, app: App) => boolean | Promise<boolean>;
@@ -104,6 +112,10 @@ export class App {
   panMode = false;
   editors: EntityEditor[] = [];
   importers: Importer[] = [];
+  /** Applied to the drawing JSON when it is saved as a project file. */
+  saveTransforms: ((json: DrawingJSON) => DrawingJSON | Promise<DrawingJSON>)[] = [];
+  /** Set by the drawing-set module. */
+  sheetScope: SheetScope | null = null;
   exporters: Exporter[] = [];
   contextMenuProviders: ((app: App) => ContextMenuItem[])[] = [];
   prompt: PromptState | null = null;
@@ -446,8 +458,8 @@ export class App {
     this.emit('busy', `Reading ${file.name}…`);
     try {
       if (this.active) this.cancel();
-      await fn(file, this);
-      this.message(`${mode === 'open' ? 'Opened' : 'Inserted'} ${file.name}`, 'success');
+      const r = (await fn(file, this)) as unknown;
+      if (r !== false) this.message(`${mode === 'open' ? 'Opened' : 'Inserted'} ${file.name}`, r === 'quiet' ? 'info' : 'success');
     } catch (e) {
       this.reportError(e);
     } finally {

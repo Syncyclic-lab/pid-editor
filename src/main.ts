@@ -68,6 +68,8 @@ async function boot() {
     ['cad-io', async () => (await import('./io/cad')).registerCadIO],
     ['pdf-io', async () => (await import('./io/pdf')).registerPdfIO],
     ['pid', async () => (await import('./pid')).registerPid],
+    // after pdf-io: drawing sets take over opening PDFs
+    ['sheets', async () => (await import('./sheets')).registerSheets],
   ];
   // Fetch all module chunks in parallel, then register in deterministic order.
   const loaded = await Promise.allSettled(modules.map(async ([name, load]) => ({ name, reg: await load() })));

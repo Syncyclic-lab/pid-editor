@@ -5,11 +5,11 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { Drawing } from '../../core/document';
 import { type BBox, type Mat, matMul } from '../../core/geom';
 import type { DrawingJSON, Entity, ImageEnt, Layer, NewEntity } from '../../core/types';
-import { type BuildStats, type OcgInfo, buildEntities } from './build';
+import type { BuildStats, OcgInfo } from './build';
 import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE, ASSET_UNDERLAY_PREFIX, PDF_LAYERS, type PdfImportOptions } from './options';
-import { itemsToFrags, mergeFrags } from './text';
 import { MM_PER_PT, bytesToDataUrl, hashString, textToDataUrl, yieldToUI } from './util';
-import { type OpsTable, type VectorizeStats, vectorizeOperatorList } from './vectorize';
+import { type VectorJob, type VectorJobRunner, runVectorJobInline } from './vector-job';
+import type { OpsTable, VectorizeStats } from './vectorize';
 
 /** Minimal surface of the pdf.js module used here. */
 export interface PdfJsLike {
@@ -20,9 +20,15 @@ export interface PdfJsLike {
 
 export type Progress = (text: string) => void;
 
-export async function openPdfDocument(pdfjs: PdfJsLike, bytes: Uint8Array, askPassword?: (retry: boolean) => Promise<string | null>): Promise<PDFDocumentProxy> {
+export async function openPdfDocument(
+  pdfjs: PdfJsLike,
+  bytes: Uint8Array,
+  askPassword?: (retry: boolean) => Promise<string | null>,
+  /** Hand the buffer to pdf.js instead of copying it (the caller must not use bytes afterwards). */
+  transfer = false,
+): Promise<PDFDocumentProxy> {
   const task = pdfjs.getDocument({
-    data: bytes.slice(), // pdf.js transfers (detaches) the buffer
+    data: transfer ? bytes : bytes.slice(), // pdf.js transfers (detaches) the buffer
     isEvalSupported: false,
     verbosity: 0,
     stopAtErrors: false,
@@ -174,6 +180,13 @@ export interface VectorImport {
   textItems: number;
 }
 
+let vectorRunner: VectorJobRunner = runVectorJobInline;
+
+/** Install the function that runs vectorization jobs (the browser uses a Web Worker). */
+export function setVectorJobRunner(r: VectorJobRunner | null) {
+  vectorRunner = r ?? runVectorJobInline;
+}
+
 /** Vectorize one page into entities (world coordinates, origin at the page's lower-left corner). */
 export async function importPageVectors(pdfjs: PdfJsLike, pdf: PDFDocumentProxy, opts: PdfImportOptions, progress?: Progress): Promise<VectorImport> {
   const page = await pdf.getPage(opts.page);
@@ -182,28 +195,27 @@ export async function importPageVectors(pdfjs: PdfJsLike, pdf: PDFDocumentProxy,
   progress?.('Reading page content…');
   const am = pdfjs.AnnotationMode ?? { DISABLE: 0, ENABLE: 1 };
   const ol = await page.getOperatorList({ annotationMode: opts.annotations ? am.ENABLE : am.DISABLE } as any);
-  progress?.(`Vectorizing ${ol.fnArray.length.toLocaleString()} operators…`);
-  const v = await vectorizeOperatorList(ol as any, {
-    W: geom.W,
-    mmPerUser: geom.mmPerUser,
-    ops: pdfjs.OPS as unknown as OpsTable,
-    progress: (f) => progress?.(`Vectorizing… ${Math.round(f * 100)}%`),
-  });
-  let frags: ReturnType<typeof itemsToFrags> = [];
-  let textItems = 0;
+  let text: VectorJob['text'] = null;
   if (opts.text) {
     progress?.('Reading text…');
     const tc: any = await page.getTextContent();
-    textItems = tc.items.length;
-    frags = itemsToFrags(tc.items, geom.W, v.textOrigins, tc.styles);
-    if (opts.mergeText) frags = mergeFrags(frags);
+    text = { items: tc.items, styles: tc.styles };
   }
   const ocgs = await getOcgs(pdf);
-  progress?.(`Building ${v.paths.length.toLocaleString()} paths…`);
   await yieldToUI();
-  const b = buildEntities({ paths: v.paths, frags, opts, page: geom.page, ocgs });
+  const job: VectorJob = {
+    ol: { fnArray: ol.fnArray, argsArray: ol.argsArray },
+    ops: pdfjs.OPS as unknown as OpsTable,
+    W: geom.W,
+    mmPerUser: geom.mmPerUser,
+    text,
+    opts,
+    page: geom.page,
+    ocgs: [...ocgs],
+  };
+  const r = await vectorRunner(job, progress);
   page.cleanup();
-  return { entities: b.entities, layers: b.layers, stats: b.stats, vstats: v.stats, geom, ocgCount: ocgs.size, textItems };
+  return { entities: r.entities, layers: r.layers, stats: r.stats, vstats: r.vstats, geom, ocgCount: ocgs.size, textItems: r.textItems };
 }
 
 export interface UnderlayImage {
@@ -234,6 +246,8 @@ export interface ImportTracking {
   count: number;
   hashes: string[];
   underlay?: string;
+  /** Source PDF kept by reference (drawing-set source store key) instead of embedded bytes. */
+  sourceRef?: string;
 }
 
 /** Id of the i-th (0-based) imported vector entity. */
@@ -249,10 +263,17 @@ export interface BuiltDrawing {
 export async function buildDrawingFromPdf(
   pdfjs: PdfJsLike,
   pdf: PDFDocumentProxy,
-  bytes: Uint8Array,
+  bytes: Uint8Array | null,
   fileName: string,
   opts: PdfImportOptions,
-  deps: { renderUnderlay?: UnderlayRenderer; progress?: Progress; keepSource?: boolean } = {},
+  deps: {
+    renderUnderlay?: UnderlayRenderer;
+    progress?: Progress;
+    /** Embed the whole source PDF in the drawing (single-sheet files; default true). */
+    keepSource?: boolean;
+    /** Reference to the source PDF in the drawing-set store (replaces embedding). */
+    sourceRef?: string;
+  } = {},
 ): Promise<BuiltDrawing> {
   const base = new Drawing().toJSON();
   const page = await pdf.getPage(opts.page);
@@ -290,7 +311,7 @@ export async function buildDrawingFromPdf(
     entities.push(im);
   }
   entities.push(...vecEnts);
-  if (deps.keepSource !== false) assets[ASSET_PDF_SOURCE] = bytesToDataUrl(bytes, 'application/pdf');
+  if (!deps.sourceRef && bytes && deps.keepSource !== false) assets[ASSET_PDF_SOURCE] = bytesToDataUrl(bytes, 'application/pdf');
   const tracking: ImportTracking = {
     v: 1,
     fileName,
@@ -302,6 +323,7 @@ export async function buildDrawingFromPdf(
     count: nVec,
     hashes: vecEnts.map(entityHash),
     underlay: underlayKey,
+    sourceRef: deps.sourceRef,
   };
   assets[ASSET_PDF_IMPORT] = textToDataUrl(JSON.stringify(tracking));
   const title = fileName.replace(/\.[^.]+$/, '');

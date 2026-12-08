@@ -21,25 +21,34 @@ import {
 import { ASSET_UNDERLAY_PREFIX, DEFAULT_IMPORT_OPTIONS, PDF_LAYERS, type PdfImportOptions } from './options';
 import { loadPdfJs } from './pdfjs';
 import { MM_PER_PT, fnv1a, loadPrefs, readFileBytes, savePrefs, yieldToUI } from './util';
+import { workerVectorRunner } from './worker-runner';
+import { setVectorJobRunner } from './import';
 
-const PREFS_KEY = 'pid-editor.pdf-import.v1';
+setVectorJobRunner(workerVectorRunner);
+
+export const PREFS_KEY = 'pid-editor.pdf-import.v1';
 
 export async function getPdfJs(): Promise<PdfJsLike> {
   return (await loadPdfJs()) as unknown as PdfJsLike;
 }
 
 /** Open a PDF (asks for a password when needed). Returns null when the user cancels. */
-export async function openPdfInteractive(app: App, bytes: Uint8Array, name: string): Promise<{ pdfjs: PdfJsLike; pdf: PDFDocumentProxy } | null> {
+export async function openPdfInteractive(app: App, bytes: Uint8Array, name: string, transfer = false): Promise<{ pdfjs: PdfJsLike; pdf: PDFDocumentProxy } | null> {
   const pdfjs = await getPdfJs();
   let cancelled = false;
   try {
-    const pdf = await openPdfDocument(pdfjs, bytes, async (retry) => {
-      app.emit('busy', null);
-      const pw = await promptText(retry ? 'Incorrect password' : 'Password required', `Password for ${name}`);
-      if (pw === null) cancelled = true;
-      else app.emit('busy', `Opening ${name}…`);
-      return pw;
-    });
+    const pdf = await openPdfDocument(
+      pdfjs,
+      bytes,
+      async (retry) => {
+        app.emit('busy', null);
+        const pw = await promptText(retry ? 'Incorrect password' : 'Password required', `Password for ${name}`);
+        if (pw === null) cancelled = true;
+        else app.emit('busy', `Opening ${name}…`);
+        return pw;
+      },
+      transfer,
+    );
     return { pdfjs, pdf };
   } catch (e) {
     if (cancelled) return null;
@@ -85,20 +94,12 @@ function modeOptions() {
   ];
 }
 
-/** The import options dialog. Returns null when cancelled. */
-export async function importOptionsDialog(pdf: PDFDocumentProxy, fileName: string, opts: { insert?: boolean; scale?: number } = {}): Promise<PdfImportOptions | null> {
-  const prefs = loadPrefs<PdfImportOptions>(PREFS_KEY, DEFAULT_IMPORT_OPTIONS);
-  const n = pdf.numPages;
-  const info = await getPageInfo(pdf, 1);
-  const pageInfos: string[] = [`Page 1: ${info.paper} (${Math.round(info.widthMm)} × ${Math.round(info.heightMm)} mm)`];
-  if (n > 1) {
-    const last = await getPageInfo(pdf, n);
-    pageInfos.push(`page ${n}: ${last.paper}`);
-  }
-  const fields: FormField[] = [
-    { key: 'info', type: 'info', label: `<b>${escapeHtml(fileName)}</b> — ${n} page${n === 1 ? '' : 's'}. ${escapeHtml(pageInfos.join('; '))}.` },
-    { key: 'page', label: `Page (1–${n})`, type: 'number', value: 1, min: 1, max: n, step: 1 },
-    { key: 'mode', label: 'Import as', type: 'select', value: prefs.mode, options: modeOptions() },
+/** Form fields for the PDF import options (everything except the page). */
+export function importOptionFields(prefs: PdfImportOptions, scale: number, auto = false): FormField[] {
+  const modes = modeOptions();
+  if (auto) modes.unshift({ label: 'Auto – vector, or underlay for scanned sheets', value: 'auto' });
+  return [
+    { key: 'mode', label: 'Import as', type: 'select', value: prefs.mode, options: modes },
     { key: 'dpi', label: 'Underlay resolution (DPI)', type: 'number', value: prefs.dpi, min: 36, max: 600, step: 1 },
     {
       key: 'underlayStyle',
@@ -114,7 +115,7 @@ export async function importOptionsDialog(pdf: PDFDocumentProxy, fileName: strin
       key: 'scale',
       label: 'Scale (drawing units per paper mm)',
       type: 'number',
-      value: opts.scale ?? 1,
+      value: scale,
       min: 0,
       help: '1 = real paper size in mm (1 PDF point = 0.3528 mm). Use e.g. 50 for a 1:50 drawing in mm.',
     },
@@ -149,11 +150,12 @@ export async function importOptionsDialog(pdf: PDFDocumentProxy, fileName: strin
     },
     { key: 'annotations', label: 'Include PDF annotations / markups', type: 'checkbox', value: prefs.annotations },
   ];
-  const r = await formDialog(opts.insert ? 'Insert PDF' : 'Import PDF', fields, { okLabel: opts.insert ? 'Insert' : 'Import', width: 520 });
-  if (!r) return null;
-  const page = Math.round(Number(r.page));
-  const o: PdfImportOptions = {
-    page: Number.isFinite(page) ? Math.min(n, Math.max(1, page)) : 1,
+}
+
+/** Read importOptionFields() values (page = 1). */
+export function readImportOptions(r: Record<string, any>): PdfImportOptions {
+  return {
+    page: 1,
     mode: r.mode,
     dpi: Number.isFinite(r.dpi) && r.dpi > 0 ? r.dpi : 150,
     underlayStyle: r.underlayStyle,
@@ -169,6 +171,27 @@ export async function importOptionsDialog(pdf: PDFDocumentProxy, fileName: strin
     layering: r.layering,
     annotations: !!r.annotations,
   };
+}
+
+/** The import options dialog. Returns null when cancelled. */
+export async function importOptionsDialog(pdf: PDFDocumentProxy, fileName: string, opts: { insert?: boolean; scale?: number } = {}): Promise<PdfImportOptions | null> {
+  const prefs = loadPrefs<PdfImportOptions>(PREFS_KEY, DEFAULT_IMPORT_OPTIONS);
+  const n = pdf.numPages;
+  const info = await getPageInfo(pdf, 1);
+  const pageInfos: string[] = [`Page 1: ${info.paper} (${Math.round(info.widthMm)} × ${Math.round(info.heightMm)} mm)`];
+  if (n > 1) {
+    const last = await getPageInfo(pdf, n);
+    pageInfos.push(`page ${n}: ${last.paper}`);
+  }
+  const fields: FormField[] = [
+    { key: 'info', type: 'info', label: `<b>${escapeHtml(fileName)}</b> — ${n} page${n === 1 ? '' : 's'}. ${escapeHtml(pageInfos.join('; '))}.` },
+    { key: 'page', label: `Page (1–${n})`, type: 'number', value: 1, min: 1, max: n, step: 1 },
+    ...importOptionFields(prefs, opts.scale ?? 1),
+  ];
+  const r = await formDialog(opts.insert ? 'Insert PDF' : 'Import PDF', fields, { okLabel: opts.insert ? 'Insert' : 'Import', width: 520 });
+  if (!r) return null;
+  const page = Math.round(Number(r.page));
+  const o: PdfImportOptions = { ...readImportOptions(r), page: Number.isFinite(page) ? Math.min(n, Math.max(1, page)) : 1 };
   const { page: _p, scale: _s, ...keep } = o;
   void _p;
   void _s;
@@ -177,7 +200,7 @@ export async function importOptionsDialog(pdf: PDFDocumentProxy, fileName: strin
 }
 
 /** Offer to restore an embedded P&ID Studio drawing. Returns true when restored. */
-async function maybeRestorePidx(app: App, pdf: PDFDocumentProxy, file: File, insert: boolean): Promise<boolean> {
+export async function maybeRestorePidx(app: App, pdf: PDFDocumentProxy, file: File, insert: boolean): Promise<boolean> {
   const att = await readPidxAttachment(pdf);
   if (!att) return false;
   app.emit('busy', null);
