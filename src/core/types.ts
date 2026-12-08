@@ -27,6 +27,8 @@ export interface EntityBase {
   z?: number;
   /** Free-form engineering data (line number, service, spec, etc). */
   data?: Record<string, string>;
+  /** 0..1 translucency for strokes and fills (highlights); undefined = opaque. */
+  opacity?: number;
 }
 
 export interface LineEnt extends EntityBase {

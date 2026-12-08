@@ -69,11 +69,21 @@ export function drawPrims(ctx: CanvasRenderingContext2D, prims: Prim[], view: Vi
     return true;
   };
   const emptyDash: number[] = [];
+  const baseA = o.alpha ?? 1;
+  let curA = baseA;
+  const setA = (a: number) => {
+    if (a !== curA) {
+      flush();
+      ctx.globalAlpha = a;
+      curA = a;
+    }
+  };
   const scaledOverrideDash = o.overrideDash ? o.overrideDash.map((d) => d / s) : null;
 
   for (const p of prims) {
     if (p.k === 'poly' || p.k === 'arc') {
       const col = color(p.color);
+      setA(o.overrideColor ? baseA : baseA * (p.op ?? 1));
       if (p.fill) {
         flush();
         ctx.beginPath();
@@ -118,10 +128,12 @@ export function drawPrims(ctx: CanvasRenderingContext2D, prims: Prim[], view: Vi
         else ctx.arc(p.c.x, p.c.y, p.r, p.a0, p.a1, false);
       }
     } else if (p.k === 'text') {
+      setA(baseA);
       flush();
       drawText(ctx, p, view, o, color(p.color));
       worldTf();
     } else if (p.k === 'wipe') {
+      setA(baseA);
       flush();
       ctx.beginPath();
       tracePoly(ctx, p.pts, true);

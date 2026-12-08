@@ -5,7 +5,7 @@ import { join, normalize } from 'node:path';
 // pdf.js loads these at run time by URL: WebAssembly image decoders (CCITT fax / JBIG2 scans, JPEG 2000),
 // the standard 14 fonts, CJK CMaps and the CMYK ICC profile. They are served as-is under pdfjs/.
 const PDFJS_DIRS = ['wasm', 'standard_fonts', 'cmaps', 'iccs'];
-const PDFJS_ROOT = join(__dirname, 'node_modules', 'pdfjs-dist');
+const PDFJS_ROOT = join(import.meta.dirname, 'node_modules', 'pdfjs-dist');
 
 function pdfjsAssets(): Plugin {
   return {

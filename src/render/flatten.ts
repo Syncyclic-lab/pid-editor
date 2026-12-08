@@ -54,6 +54,8 @@ export interface PolyPrim {
   width?: number;
   /** Fill the (closed) shape with color instead of stroking. */
   fill?: boolean;
+  /** Opacity 0..1 (entity opacity); undefined = 1. */
+  op?: number;
 }
 
 export interface ArcPrim {
@@ -67,6 +69,7 @@ export interface ArcPrim {
   lw: number;
   dash: number[] | null;
   fill?: boolean;
+  op?: number;
 }
 
 export interface TextPrim {
@@ -751,5 +754,8 @@ export function primBBox(p: Prim, b: BBox = bboxEmpty()): BBox {
 }
 
 export function flattenRoot(doc: Drawing, e: Entity): Prim[] {
-  return flattenEntity({ doc, m: matIdentity(), depth: 0, bb: null }, e, []);
+  const out = flattenEntity({ doc, m: matIdentity(), depth: 0, bb: null }, e, []);
+  const op = e.opacity;
+  if (op !== undefined && op < 1) for (const p of out) if (p.k === 'poly' || p.k === 'arc') p.op = Math.max(0, op);
+  return out;
 }

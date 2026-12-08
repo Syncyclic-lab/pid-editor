@@ -145,6 +145,15 @@ class Writer {
     }
   }
 
+  private op = 1;
+  /** Set the constant opacity for following strokes/fills (ExtGState). */
+  private opacity(o: number) {
+    const v = Math.round(Math.min(1, Math.max(0, o)) * 100) / 100;
+    if (v === this.op) return;
+    this.parts.push(this.gs(v) + ' gs');
+    this.op = v;
+  }
+
   private fill(rgb: string) {
     if (rgb !== this.fc) {
       this.parts.push(rgb + ' rg');
@@ -183,6 +192,7 @@ class Writer {
   prims(prims: Prim[], color: (c: string) => string, mask = false) {
     const extra = mask ? 0.8 : 0;
     for (const p of prims) {
+      this.opacity(!mask && (p.k === 'poly' || p.k === 'arc') ? (p.op ?? 1) : 1);
       switch (p.k) {
         case 'poly': {
           if (p.pts.length < 2) break;
