@@ -90,15 +90,22 @@ stay available everywhere.
 
 ### Noding (PHA Prep, also available in Update and Edit)
 
-- **Node record** *(my proposal)*: number (N-1, N-2, ... editable), name, design intent (free text), color
-  (auto-assigned from a distinct palette, editable). Created with *+ New node*; the dropdown sets the current node.
-- **Highlight line**: click points along a pipe → wide translucent polyline in the node color.
-- **Highlight area**: drag a rectangle or click a polygon → translucent fill in the node color (equipment, packages).
+- **Node record** (decided by the user): **number and name only** (N-1, N-2, ...; number editable). Up to **60 nodes**.
+  Created with *+ New node*; the dropdown sets the current node.
+- **Node style** (decided by the user: distinct colors, line type separates repeats): 15 distinct colors × 4 line
+  types = 60 unique styles. Nodes 1–15 get the 15 colors with solid lines, 16–30 the same colors dashed, 31–45
+  dotted, 46–60 dash-dot. The order of the color palette is chosen so neighbouring node numbers contrast
+  strongly. *(builder's call: exact palette, readable on white paper and on the dark canvas)*
+  The style is fixed by the node number, so a node keeps its look on every sheet and in every export;
+  it can be overridden per node if two adjacent nodes look too alike.
+- **Highlight line**: click points along a pipe → wide translucent polyline in the node color and line type.
+- **Highlight area**: drag a rectangle or click a polygon → light translucent fill in the node color with an outline
+  in the node's line type (equipment, packages), so repeated colors still tell apart.
 - **Boundary**: a flag marker with the node number at the node's start/end points.
 - **Erase**: click a highlight or flag to remove it (only node graphics, never drawing geometry).
 - All node graphics go on layer `PHA-NODES`, drawn behind the drawing so linework stays readable, with
   `data`: `pha.node`, `pha.kind` (line/area/boundary). Works on scans.
-- **Node list**: panel tab listing nodes with name, intent, color swatch and the sheets each appears on;
+- **Node list**: panel tab listing nodes with number, name, a style swatch (color + line type) and the sheets each appears on;
   click → jump to its highlights; export **Node list (CSV)**. Printing/exporting the PDF package gives the
   highlighted P&IDs for the PHA binder.
 
@@ -127,7 +134,7 @@ stay available everywhere.
 
 ### Recommendation register and storage
 
-- `PhaRegister { workspace, nodes: {id, name, intent, color}[], items: {ref, type, text, node, priority?, created}[] }`.
+- `PhaRegister { workspace, nodes: {id, name, style?}[] (max 60), items: {ref, type, text, node, priority?, created}[] }`.
 - With a drawing set open, the register belongs to the set (stored with the set metadata in IndexedDB and
   written into exported packages as an attachment `pha.json`, restored on reopen). Without a set it is
   stored in the drawing (`doc.info.props['pha']`) and saved in `.pidx`.
