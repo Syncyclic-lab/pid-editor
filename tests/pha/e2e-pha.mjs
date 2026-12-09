@@ -206,6 +206,27 @@ try {
   check(JSON.stringify(rl.items) === JSON.stringify([['R-1', 'recommendation', 'H', 'Add high level alarm on V-2601'], ['C-1', 'clarification', '', 'Valve shown twice']]), 'register: ' + JSON.stringify(rl.items));
   check(rl.after < rl.before && rl.afterRedo === rl.before, `undo removes the last markup in one step (${rl.before} -> ${rl.after} -> ${rl.afterRedo})`);
 
+  console.log('node list button');
+  const nl = await page.evaluate(async () => {
+    const tabOn = () => document.querySelector('.pha-tab.on')?.textContent ?? '';
+    const right = document.querySelector('.pha-panel')?.closest('.dock');
+    window.app.run('PHAPANEL');
+    await __t.tick(100);
+    const first = tabOn();
+    right?.classList.add('collapsed');
+    await window.app.run('PHANODES');
+    await __t.tick(100);
+    const second = tabOn();
+    const open = !right?.classList.contains('collapsed');
+    // already on the PHA panel: Node list still switches tabs
+    window.app.run('PHAPANEL');
+    await __t.tick(100);
+    await window.app.run('PHANODES');
+    await __t.tick(100);
+    return { first, second, third: tabOn(), open };
+  });
+  check(nl.first.startsWith('Recommendations') && nl.second.startsWith('Nodes') && nl.third.startsWith('Nodes') && nl.open, 'Node list opens the Nodes tab ' + JSON.stringify(nl));
+
   console.log('panel + CSV');
   const panel = await page.evaluate(async () => {
     window.app.run('PHAPANEL');

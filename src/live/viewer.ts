@@ -12,7 +12,7 @@ import './live.css';
 /** Commands a viewer may run: looking, measuring and exporting the PHA register. */
 const VIEW_COMMANDS = new Set([
   'ZOOM', 'ZOOMEXTENTS', 'ZOOMWINDOW', 'ZOOMPREVIOUS', 'ZOOMIN', 'ZOOMOUT', 'PAN', 'REGEN', 'GRID', 'LWDISPLAY', 'THEME',
-  'HELP', 'DIST', 'ID', 'LIST', 'SELECT', 'SELECTALL', 'PHAPANEL', 'PHACSV', 'PHANODECSV', 'LIVEFOLLOW',
+  'HELP', 'DIST', 'ID', 'LIST', 'SELECT', 'SELECTALL', 'PHAPANEL', 'PHANODES', 'PHACSV', 'PHANODECSV', 'LIVEFOLLOW',
 ]);
 /** Commands that move the view: running one stops following the host. */
 const NAV_COMMANDS = new Set(['ZOOM', 'ZOOMEXTENTS', 'ZOOMWINDOW', 'ZOOMPREVIOUS', 'ZOOMIN', 'ZOOMOUT', 'PAN']);

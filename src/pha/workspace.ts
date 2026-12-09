@@ -88,7 +88,7 @@ export function installWorkspace(c: PhaCtx) {
         tool('NODEFLAG', 'Boundary', PHA_ICONS.flag),
         tool('NODEERASE', 'Erase', PHA_ICONS.erase),
         sep(),
-        tool('PHAPANEL', 'Node list', PHA_ICONS.panel, 'Show the node list'),
+        tool('PHANODES', 'Node list', PHA_ICONS.panel, 'Show the node list'),
       );
     } else {
       const compact = (cmd: string, icon: string) => h('button', { class: 'pha-tool icon', 'data-cmd': cmd, title: app.commands.get(cmd)?.label ?? cmd, onclick: () => app.run(cmd), html: svgIcon(icon, 18) });

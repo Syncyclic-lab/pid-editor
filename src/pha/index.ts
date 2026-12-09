@@ -21,7 +21,7 @@ export function registerPha(app: App, shell: Shell) {
   installPersistence(c);
   installWorkspace(c);
   shell.addGroup('pid', 'pha', 'PHA');
-  for (const [cmd, size] of [['PHAPREP', 'lg'], ['PHAUPDATE', 'lg'], ['PHANODE', 'sm'], ['NODELINE', 'sm'], ['NODEAREA', 'sm'], ['NODEFLAG', 'sm'], ['RLCLOUD', 'sm'], ['RLNOTE', 'sm'], ['RLTAG', 'sm'], ['PHAPANEL', 'sm']] as const) {
+  for (const [cmd, size] of [['PHAPREP', 'lg'], ['PHAUPDATE', 'lg'], ['PHANODE', 'sm'], ['NODELINE', 'sm'], ['NODEAREA', 'sm'], ['NODEFLAG', 'sm'], ['RLCLOUD', 'sm'], ['RLNOTE', 'sm'], ['RLTAG', 'sm'], ['PHAPANEL', 'sm'], ['PHANODES', 'sm']] as const) {
     shell.addButton('pid', 'pha', { cmd, size });
   }
   shell.addButton('output', 'export', { cmd: 'PHACSV', size: 'sm' });

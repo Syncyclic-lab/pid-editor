@@ -222,6 +222,13 @@ export function installPanel(c: PhaCtx) {
     if (store.reg.nodes.length >= 60) list.append(h('div', { class: 'pha-empty' }, 'Maximum of 60 nodes reached.'));
   };
 
+  /** Show the PHA panel on one tab (redrawn even when the panel is already showing). */
+  const openTab = (next: 'items' | 'nodes') => {
+    tab = next;
+    render();
+    shell.showPanel('pha');
+  };
+
   const render = () => {
     tabs.replaceChildren(
       h('button', { class: 'pha-tab' + (tab === 'items' ? ' on' : ''), onclick: () => ((tab = 'items'), render()) }, `Recommendations (${store.reg.items.length})`),
@@ -302,7 +309,8 @@ export function installPanel(c: PhaCtx) {
   };
   const base = () => (c.sheets()?.set?.name ?? app.doc.info.fileName ?? 'PHA').replace(/\.[^.]+$/, '');
   app.commands.registerAll([
-    { name: 'PHAPANEL', label: 'PHA list', icon: PHA_ICONS.panel, description: 'Show the PHA panel (recommendations, clarifications and nodes).', transparent: true, run: () => shell.showPanel('pha') },
+    { name: 'PHAPANEL', label: 'PHA list', icon: PHA_ICONS.panel, description: 'Show the PHA panel on its recommendations and clarifications.', transparent: true, run: () => openTab('items') },
+    { name: 'PHANODES', label: 'Node list', icon: PHA_ICONS.panel, description: 'Show the PHA panel on its node list.', transparent: true, run: () => openTab('nodes') },
     {
       name: 'PHACSV',
       label: 'PHA recommendations (CSV)',

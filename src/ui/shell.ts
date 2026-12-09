@@ -239,7 +239,11 @@ export class Shell {
     const side = p.def.side;
     this.activePanel[side] = id;
     const dock = side === 'left' ? this.left : this.right;
-    dock.classList.remove('collapsed');
+    if (dock.classList.contains('collapsed')) {
+      dock.classList.remove('collapsed');
+      // the canvas shrinks to make room for the reopened dock
+      this.app?.renderer?.resize();
+    }
     for (const q of this.panels.values()) {
       if (q.def.side !== side) continue;
       q.tab.classList.toggle('active', q.def.id === id);
