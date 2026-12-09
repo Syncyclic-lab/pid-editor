@@ -198,15 +198,28 @@ describe('auto-block objects', () => {
     expect(h.loops[0][0].y + ins.p.y).toBeCloseTo(198);
   });
 
-  it('numbers many objects of one kind uniquely', () => {
+  it('shares one definition between identical objects, each with its own values', () => {
     const d = new Drawing();
     for (let i = 0; i < 40; i++) {
       d.add({ type: 'circle', layer: '0', c: { x: i * 30, y: 0 }, r: 4 } as any);
+      d.add({ type: 'text', layer: '0', p: { x: i * 30, y: 0 }, text: 'TI ' + (100 + i), height: 2, rot: 0, align: 'center', valign: 'middle' } as any);
+    }
+    autoBlockDoc(d, { unit: 1 });
+    const ins = [...d.entities.values()].filter((e) => e.type === 'insert') as InsertEnt[];
+    expect(ins).toHaveLength(40);
+    expect(new Set(ins.map((i) => i.block)).size).toBe(1);
+    expect(ins.map((i) => i.attribs[0].value)).toEqual(Array.from({ length: 40 }, (_, i) => 'TI ' + (100 + i)));
+  });
+
+  it('numbers objects of one kind uniquely when their shapes differ', () => {
+    const d = new Drawing();
+    for (let i = 0; i < 20; i++) {
+      d.add({ type: 'circle', layer: '0', c: { x: i * 30, y: 0 }, r: 3 + i * 0.1 } as any);
       d.add({ type: 'text', layer: '0', p: { x: i * 30, y: 0 }, text: 'TI', height: 2, rot: 0, align: 'center', valign: 'middle' } as any);
     }
     autoBlockDoc(d, { unit: 1 });
     const names = [...d.entities.values()].filter((e) => e.type === 'insert').map((e) => (e as InsertEnt).block);
-    expect(names).toHaveLength(40);
-    expect(new Set(names.map((n) => n.toUpperCase())).size).toBe(40);
+    expect(names).toHaveLength(20);
+    expect(new Set(names.map((n) => n.toUpperCase())).size).toBe(20);
   });
 });

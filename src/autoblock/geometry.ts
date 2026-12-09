@@ -254,3 +254,42 @@ export function polylineArcs(pts: Vec2[], bulges: number[] | undefined, closed: 
   }
   return out;
 }
+
+/** Uniform grid over item boxes for neighbour queries. */
+export class Grid {
+  private cells = new Map<string, number[]>();
+  constructor(
+    private cell: number,
+    private maxCells = 400,
+  ) {}
+  private keys(b: BBox, pad: number): string[] {
+    const c = this.cell;
+    const x0 = Math.floor((b.minX - pad) / c);
+    const x1 = Math.floor((b.maxX + pad) / c);
+    const y0 = Math.floor((b.minY - pad) / c);
+    const y1 = Math.floor((b.maxY + pad) / c);
+    const out: string[] = [];
+    // very large boxes are not gridded cell by cell
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > this.maxCells) return ['big'];
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push(x + ',' + y);
+    return out;
+  }
+  private all: number[] = [];
+  add(i: number, b: BBox) {
+    this.all.push(i);
+    for (const k of this.keys(b, 0)) {
+      let a = this.cells.get(k);
+      if (!a) this.cells.set(k, (a = []));
+      a.push(i);
+    }
+  }
+  query(b: BBox, pad: number): Set<number> {
+    const ks = this.keys(b, pad);
+    // a query box too large to walk cell by cell sees everything
+    if (ks.length === 1 && ks[0] === 'big') return new Set(this.all);
+    const out = new Set<number>();
+    for (const k of ks) for (const i of this.cells.get(k) ?? []) out.add(i);
+    for (const i of this.cells.get('big') ?? []) out.add(i);
+    return out;
+  }
+}

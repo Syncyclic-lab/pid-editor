@@ -3,13 +3,15 @@
 
 import type { Entity, PidKind } from '../core/types';
 import { kvDel, kvGet, kvKeys, kvSet } from '../io/project';
-import { ALL_CATEGORIES, type Categories } from './detect';
+import { type Categories, DEFAULT_CATEGORIES } from './detect';
 import type { FrameTemplate } from './frame';
 import { type Matcher, type MatchTarget, buildMatcher, targetsFromDefs } from './match';
 
+/** On PDF / DWG / DXF uploads: leave them, offer auto-block (one undoable step), or run it at once. */
+export type UploadMode = 'off' | 'ask' | 'auto';
+
 export interface AutoBlockSettings {
-  /** Run automatically on PDF / DWG / DXF uploads. */
-  enabled: boolean;
+  onUpload: UploadMode;
   categories: Categories;
   /** Name objects by matching the legend and the built-in library. */
   match: boolean;
@@ -35,7 +37,7 @@ export interface Profile {
 
 const KEY = 'pid-editor.autoblock.v1';
 const PREFIX = 'autoblock.profile:';
-const DEFAULTS: AutoBlockSettings = { enabled: true, categories: { ...ALL_CATEGORIES }, match: true, profile: '' };
+const DEFAULTS: AutoBlockSettings = { onUpload: 'ask', categories: { ...DEFAULT_CATEGORIES }, match: true, profile: '' };
 
 let settings: AutoBlockSettings | null = null;
 
@@ -44,15 +46,20 @@ export function getSettings(): AutoBlockSettings {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null;
     const s = raw ? JSON.parse(raw) : {};
-    settings = { ...DEFAULTS, ...s, categories: { ...ALL_CATEGORIES, ...(s.categories ?? {}) } };
+    // settings saved before upload modes: off stays off, on becomes "ask first"
+    const onUpload: UploadMode = s.onUpload === 'off' || s.onUpload === 'ask' || s.onUpload === 'auto' ? s.onUpload : s.enabled === false ? 'off' : 'ask';
+    delete s.enabled;
+    settings = { ...DEFAULTS, ...s, onUpload, categories: { ...DEFAULT_CATEGORIES, ...(s.categories ?? {}) } };
   } catch {
     settings = structuredClone(DEFAULTS);
   }
   return settings!;
 }
 
-export function setSettings(patch: Partial<AutoBlockSettings>) {
-  settings = { ...getSettings(), ...patch };
+/** `enabled` (older callers) maps to auto / off. */
+export function setSettings(patch: Partial<AutoBlockSettings> & { enabled?: boolean }) {
+  const { enabled, ...rest } = patch;
+  settings = { ...getSettings(), ...(enabled !== undefined ? { onUpload: enabled ? 'auto' : 'off' } : {}), ...rest };
   try {
     localStorage.setItem(KEY, JSON.stringify(settings));
   } catch {

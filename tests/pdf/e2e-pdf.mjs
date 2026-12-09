@@ -413,7 +413,7 @@ try {
     return { n: ins.length, kinds: ins.map((e) => e.data['ab.kind']).sort(), names: ins.map((e) => e.block) };
   });
   console.log('    ' + ab.names.join(', '));
-  check(ab.n >= 4 && ab.kinds.includes('instrument') && ab.kinds.includes('frame') && new Set(ab.names).size === ab.n, `vector PDF import is auto-blocked, one block per object (${ab.kinds.join(', ')})`);
+  check(ab.n >= 4 && ab.kinds.includes('instrument') && ab.kinds.includes('frame'), `vector PDF import is auto-blocked, one insert per object (identical ones share a block) (${ab.kinds.join(', ')})`);
   const tbig = Date.now();
   await openBytes(big, 'big.pdf')(page);
   const dbig = Date.now() - tbig;

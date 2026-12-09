@@ -12,13 +12,14 @@ import { explodeInsert } from '../pid/library/logic';
 import { confirmDialog, formDialog, openDialog, toast } from '../ui/dialog';
 import { h } from '../ui/dom';
 import type { Shell } from '../ui/shell';
-import { AB_KIND, AB_SRC, autoBlockDoc, autoBlockJson, estimateUnit } from './apply';
+import { AB_KIND, AB_SRC, type Counts, autoBlockDoc, autoBlockJson, estimateUnit, summaryText } from './apply';
 import { registerBlockEditor } from './bedit';
 import { type Categories, detect } from './detect';
 import type { FrameTemplate } from './frame';
 import {
   type LegendSymbol,
   type Profile,
+  type UploadMode,
   deleteProfile,
   getProfile,
   getSettings,
@@ -36,7 +37,8 @@ const CAT_LABELS: [keyof Categories, string][] = [
   ['instruments', 'Instruments'],
   ['valves', 'Valves'],
   ['equipment', 'Equipment'],
-  ['symbols', 'Other symbols'],
+  ['symbols', 'Other library and legend symbols'],
+  ['unknown', 'Unrecognised shapes (no library or legend match)'],
 ];
 
 const KINDS: PidKind[] = ['valve', 'instrument', 'equipment', 'fitting', 'pump', 'other'];
@@ -103,8 +105,8 @@ function curvesSvg(curves: Curve[], size = 56): SVGSVGElement {
 async function settingsDialog(app: App) {
   const s = getSettings();
   let profiles = await listProfiles();
-  const enabled = h('input', { type: 'checkbox' });
-  enabled.checked = s.enabled;
+  const upload = h('select', null, h('option', { value: 'ask' }, 'Offer to auto-block (one click, undoable)'), h('option', { value: 'auto' }, 'Auto-block automatically'), h('option', { value: 'off' }, 'Leave as drawn')) as HTMLSelectElement;
+  upload.value = s.onUpload;
   const match = h('input', { type: 'checkbox' });
   match.checked = s.match;
   const cats = new Map<keyof Categories, HTMLInputElement>();
@@ -133,8 +135,8 @@ async function settingsDialog(app: App) {
   const content = h(
     'div',
     { class: 'ab-settings' },
-    h('label', { class: 'ab-check' }, enabled, h('b', null, 'Auto-block PDF, DWG and DXF uploads')),
-    h('div', { class: 'ab-note' }, 'Scanned (image) pages are never changed. Every object becomes its own block, editable with BEDIT.'),
+    h('label', { class: 'ab-row' }, h('b', null, 'PDF, DWG and DXF uploads'), upload),
+    h('div', { class: 'ab-note' }, 'Scanned (image) pages are never changed. Identical objects share one block, editable with BEDIT; EXPLODE splits one object.'),
     h('fieldset', null, h('legend', null, 'Objects'), ...catRows),
     h('label', { class: 'ab-check' }, match, 'Name objects from the legend and the symbol library'),
     h('fieldset', null, h('legend', null, 'Client profile'), h('div', { class: 'ab-row' }, sel,
@@ -169,8 +171,9 @@ async function settingsDialog(app: App) {
   if (r !== 'ok') return;
   const categories = { ...s.categories };
   for (const [k, c] of cats) categories[k] = c.checked;
-  setSettings({ enabled: enabled.checked, match: match.checked, categories, profile: sel.value });
-  app.message(`Auto-block ${enabled.checked ? 'on' : 'off'} for uploads${sel.value ? `, profile ${profiles.find((p) => p.id === sel.value)?.name}` : ''}.`);
+  setSettings({ onUpload: upload.value as UploadMode, match: match.checked, categories, profile: sel.value });
+  const mode = { ask: 'offered', auto: 'automatic', off: 'off' }[upload.value as UploadMode];
+  app.message(`Auto-block ${mode} for uploads${sel.value ? `, profile ${profiles.find((p) => p.id === sel.value)?.name}` : ''}.`);
 }
 
 /** Active profile, or a new one when there is none (asks for a name). */
@@ -207,7 +210,7 @@ function workingEntities(app: App, only?: (e: InsertEnt) => boolean): Entity[] {
 async function learnTemplate(app: App, ctx: CommandContext) {
   const unit = docUnit(app);
   const ents = workingEntities(app, (e) => e.data?.[AB_KIND] === 'frame');
-  const res = detect(ents, { unit, categories: { frame: true, clouds: false, instruments: false, valves: false, equipment: false, symbols: false } });
+  const res = detect(ents, { unit, categories: { frame: true, clouds: false, instruments: false, valves: false, equipment: false, symbols: false, unknown: false } });
   const t = res.frame?.learned;
   if (!t) return ctx.print('No sheet border with a title block was found on this sheet.');
   const rows = t.fields.map((f) => {
@@ -244,7 +247,7 @@ async function learnTemplate(app: App, ctx: CommandContext) {
         for (const x of parts) app.doc.add({ ...(x as any), z: f.z });
       }
     });
-    const sum = autoBlockDoc(app.doc, { unit, categories: { frame: true, clouds: false, instruments: false, valves: false, equipment: false, symbols: false }, template: tpl });
+    const sum = autoBlockDoc(app.doc, { unit, categories: { frame: true, clouds: false, instruments: false, valves: false, equipment: false, symbols: false, unknown: false }, template: tpl });
     ctx.print(`Title block: ${sum.text}.`);
   }
 }
@@ -274,7 +277,7 @@ function legendCandidates(app: App): LegendCand[] {
   }
   // loose geometry not blocked yet
   const loose: Entity[] = [...d.entities.values()].filter((e) => e.type !== 'insert');
-  const res = detect(loose, { unit, categories: { frame: true, clouds: false, instruments: true, valves: true, equipment: true, symbols: true } });
+  const res = detect(loose, { unit, categories: { frame: true, clouds: false, instruments: true, valves: true, equipment: true, symbols: true, unknown: true } });
   const byId = new Map(loose.map((e) => [e.id, e]));
   const used = new Set<string>();
   for (const det of res.detections) {
@@ -364,14 +367,41 @@ async function learnLegend(app: App, ctx: CommandContext) {
 export function registerAutoBlock(app: App, shell: Shell) {
   registerBlockEditor(app, shell);
 
+  // "ask" mode: after an upload, offer auto-block as one undoable step instead of changing the drawing
+  const offerText = h('span');
+  const accept = async () => {
+    offer.hidden = true;
+    app.clearSelection();
+    await app.run('AUTOBLOCK');
+  };
+  const offer = h(
+    'div',
+    { class: 'ab-banner ab-offer', hidden: true },
+    offerText,
+    h('span', { class: 'ab-sp' }),
+    h('button', { class: 'btn', onclick: () => (offer.hidden = true) }, 'Not now'),
+    h('button', { class: 'btn', title: 'Auto-block every PDF, DWG and DXF upload from now on', onclick: () => (setSettings({ onUpload: 'auto' }), void accept()) }, 'Always'),
+    h('button', { class: 'btn primary', onclick: () => void accept() }, 'Auto-block'),
+  );
+  shell.canvasHost.append(offer);
+  app.doc.on('beforeload', () => (offer.hidden = true));
+
   app.importTransforms.push(async (json, ctx) => {
     const s = getSettings();
-    if (!s.enabled) return json;
+    if (s.onUpload === 'off') return json;
     const ents = json.entities ?? [];
     // scanned pages (an image and little else) stay as they are
     if (!ents.some((e) => e.type !== 'image')) return json;
     const t0 = performance.now();
     const unit = estimateUnit(json);
+    if (s.onUpload === 'ask') {
+      const counts: Counts = {};
+      for (const d of detect(ents, { ...(await runOpts(unit)), layers: json.layers ?? [] }).detections) counts[d.kind] = (counts[d.kind] ?? 0) + 1;
+      const n = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
+      // shown once the drawing is open (its load hides any earlier offer)
+      if (n) setTimeout(() => ((offerText.textContent = `Auto-block found ${summaryText(counts)}.`), (offer.hidden = false)), 0);
+      return json;
+    }
     const { json: out, summary } = autoBlockJson(json, await runOpts(unit));
     const ms = Math.round(performance.now() - t0);
     if (summary.total) app.message(`Auto-block (${ctx.source.toUpperCase()}): ${summary.text}. EXPLODE splits an object; ABSETTINGS turns this off.${ms > 1500 ? ` (${ms} ms)` : ''}`, 'success');

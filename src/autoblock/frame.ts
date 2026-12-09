@@ -5,7 +5,7 @@
 import type { BBox, Vec2 } from '../core/geom';
 import { looksLikeDrawingNo } from '../sheets/titleblock';
 import type { EmptyAttr } from './detect';
-import { type Item, boxCenter, boxInside, itemsTouch } from './geometry';
+import { Grid, type Item, boxCenter, boxInside, distPointCurve, itemsTouch } from './geometry';
 
 export interface TemplateField {
   tag: string;
@@ -90,6 +90,49 @@ function edgesOf(it: Item, tolAng = 0.01): Edge[] {
   return out;
 }
 
+/** A border side drawn in pieces (PDF exports split long lines): collinear edges joined across small gaps. */
+interface Run {
+  h: boolean;
+  c: number;
+  lo: number;
+  hi: number;
+  its: Item[];
+}
+
+function runsOf(edges: Edge[], tol: number, gap: number): Run[] {
+  const out: Run[] = [];
+  for (const h of [true, false]) {
+    const es = edges.filter((e) => e.h === h).sort((a, b) => a.c - b.c);
+    for (let i = 0; i < es.length; ) {
+      // edges on one line (within tol of the first)
+      let j = i;
+      while (j < es.length && es[j].c - es[i].c <= tol) j++;
+      const line = es.slice(i, j).sort((a, b) => a.lo - b.lo);
+      let cur: Run | null = null;
+      for (const e of line) {
+        if (cur && e.lo <= cur.hi + gap) {
+          cur.hi = Math.max(cur.hi, e.hi);
+          cur.its.push(e.it);
+        } else {
+          if (cur) out.push(cur);
+          cur = { h, c: e.c, lo: e.lo, hi: e.hi, its: [e.it] };
+        }
+      }
+      if (cur) out.push(cur);
+      i = j;
+    }
+  }
+  return out;
+}
+
+/** End points of a straight-line item (none for a closed one). */
+function endsOf(it: Item): Vec2[] {
+  const e = it.e;
+  if (e.type === 'line') return [e.p1, e.p2];
+  if (e.type === 'polyline' && !e.closed && e.pts.length >= 2) return [e.pts[0], e.pts[e.pts.length - 1]];
+  return [];
+}
+
 /** The table cell around a point: nearest edges on each side (falls back to the given bounds). */
 function cellAt(p: Vec2, edges: Edge[], bounds: BBox, tol: number): BBox {
   let { minX, minY, maxX, maxY } = bounds;
@@ -118,8 +161,9 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
   const all = geo.flatMap((it) => edgesOf(it));
 
   // ---------------------------------------------------- border
-  const longH = all.filter((e) => e.h && e.hi - e.lo >= 0.6 * W);
-  const longV = all.filter((e) => !e.h && e.hi - e.lo >= 0.6 * H);
+  const runs = runsOf(all, tol, 1 * unit);
+  const longH = runs.filter((e) => e.h && e.hi - e.lo >= 0.6 * W);
+  const longV = runs.filter((e) => !e.h && e.hi - e.lo >= 0.6 * H);
   const bottom = longH.filter((e) => e.c <= ext.minY + 0.12 * H);
   const top = longH.filter((e) => e.c >= ext.maxY - 0.12 * H);
   const left = longV.filter((e) => e.c <= ext.minX + 0.12 * W);
@@ -132,7 +176,7 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
     maxY: Math.min(...top.map((e) => e.c)),
   };
   if (inner.maxX - inner.minX < 0.6 * W || inner.maxY - inner.minY < 0.6 * H) return null;
-  const border = new Set<Item>([...bottom, ...top, ...left, ...right].map((e) => e.it));
+  const border = new Set<Item>([...bottom, ...top, ...left, ...right].flatMap((e) => e.its));
   const outside = (b: BBox) => b.maxX <= inner.minX + tol || b.minX >= inner.maxX - tol || b.maxY <= inner.minY + tol || b.minY >= inner.maxY - tol;
   const members = new Set<Item>(border);
   for (const it of items) if (!members.has(it) && outside(it.box)) members.add(it);
@@ -158,6 +202,8 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       e.h ? Math.abs(e.lo - inner.minX) <= tol || Math.abs(e.hi - inner.maxX) <= tol : Math.abs(e.lo - inner.minY) <= tol || Math.abs(e.hi - inner.maxY) <= tol;
     const anchored = new Set(tabItems.filter((it) => edgesOf(it).some(onBorder)));
     // connected tables of axis-aligned lines that reach the border
+    const tgrid = new Grid(10 * unit);
+    tabItems.forEach((it, k) => tgrid.add(k, it.box));
     const comp = new Map<Item, number>();
     let n = 0;
     for (const a of anchored) {
@@ -167,14 +213,40 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       comp.set(a, id);
       while (stack.length) {
         const x = stack.pop()!;
-        for (const y of tabItems) if (!comp.has(y) && itemsTouch(x, y, tol)) (comp.set(y, id), stack.push(y));
+        for (const k of tgrid.query(x.box, tol)) {
+          const y = tabItems[k];
+          if (!comp.has(y) && itemsTouch(x, y, tol)) (comp.set(y, id), stack.push(y));
+        }
       }
     }
     const groups = new Map<number, Item[]>();
     for (const [it, id] of comp) (groups.get(id) ?? groups.set(id, []).get(id)!).push(it);
+    // table lines end on other table lines or the border; a process line that runs into the table
+    // hangs free at its other end: prune those until none is left
+    const onInner = (p: Vec2) =>
+      (p.x >= inner.minX - tol && p.x <= inner.maxX + tol && (Math.abs(p.y - inner.minY) <= tol || Math.abs(p.y - inner.maxY) <= tol)) ||
+      (p.y >= inner.minY - tol && p.y <= inner.maxY + tol && (Math.abs(p.x - inner.minX) <= tol || Math.abs(p.x - inner.maxX) <= tol));
+    for (const [id, g] of groups) {
+      const alive = new Set(g);
+      const ggrid = new Grid(10 * unit);
+      g.forEach((it, k) => ggrid.add(k, it.box));
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const it of alive) {
+          const held = (p: Vec2) =>
+            onInner(p) || [...ggrid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol)].some((k) => g[k] !== it && alive.has(g[k]) && g[k].curves.some((c) => distPointCurve(p, c) <= tol));
+          if (endsOf(it).every(held)) continue;
+          alive.delete(it);
+          changed = true;
+        }
+      }
+      groups.set(id, g.filter((it) => alive.has(it)));
+    }
     regions = [];
     const area = (b: BBox) => (b.maxX - b.minX) * (b.maxY - b.minY);
     for (const g of groups.values()) {
+      if (!g.length) continue;
       const es = g.flatMap((it) => edgesOf(it));
       if (es.filter((e) => e.h).length < 2 || !es.some((e) => !e.h)) continue;
       const b = boxOf(g);

@@ -66,8 +66,29 @@ await page.evaluate((sheet) => {
 }, SHEET);
 
 try {
+  // 0. default upload mode: the drawing stays as drawn and auto-block is offered (one undoable step)
+  const r0 = await page.evaluate(async () => {
+    const mode = autoBlock.getSettings().onUpload;
+    app.doc.load(await app.transformImport(__t.json(__t.sheet), { source: 'dxf' }));
+    await __t.tick(50);
+    const bar = document.querySelector('.ab-offer');
+    const shown = !!bar && !bar.hidden;
+    const text = bar?.textContent ?? '';
+    const loose = __t.inserts().length;
+    const before = app.doc.entities.size;
+    [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Auto-block').click();
+    for (let i = 0; i < 100 && !__t.inserts().length; i++) await __t.tick(20);
+    const blocked = __t.inserts().length;
+    const hidden = bar.hidden;
+    app.doc.undo();
+    return { mode, shown, text, loose, blocked, hidden, restored: app.doc.entities.size === before };
+  });
+  check(r0.mode === 'ask' && r0.shown && r0.loose === 0, `uploads are offered auto-block, not changed (${r0.text})`);
+  check(r0.blocked === 6 && r0.hidden && r0.restored, `the offer blocks in one undoable step (${r0.blocked} objects)`);
+
   // 1. import transform (as a DXF upload)
   const r1 = await page.evaluate(async () => {
+    autoBlock.setSettings({ onUpload: 'auto' });
     app.doc.load(await app.transformImport(__t.json(__t.sheet), { source: 'dxf' }));
     const ins = __t.inserts();
     const frame = ins.find((e) => e.data?.['ab.kind'] === 'frame');
@@ -85,7 +106,7 @@ try {
       msg: document.querySelector('.cmd-history')?.textContent ?? '',
     };
   });
-  check(r1.n === 6 && r1.unique === 6, `upload auto-blocks one block per object (${r1.n} inserts, ${r1.unique} blocks): ${r1.names.join(', ')}`);
+  check(r1.n === 6 && r1.unique === 6, `automatic mode auto-blocks the upload, one block per object (${r1.n} inserts, ${r1.unique} blocks): ${r1.names.join(', ')}`);
   check(r1.names.some((n) => /^GATE VALVE-\d+$/.test(n)) && r1.names.some((n) => /^GLOBE VALVE-\d+$/.test(n)), 'valves named from the library');
   check(r1.dwg === 'PID-100-001' && r1.title === 'COOLING WATER', `title block attributes: DWG_NO=${r1.dwg}, TITLE1=${r1.title}`);
   check(r1.clouds === 1, 'revision cloud becomes a cloud polyline');

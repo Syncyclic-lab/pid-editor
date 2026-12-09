@@ -1,9 +1,9 @@
 // Shape matching of detected clusters against known symbols (the client's legend first, then the
-// built-in library). Invariant to translation, uniform scale, 90° rotations and mirroring.
+// built-in library). Invariant to translation, uniform scale, rotation and mirroring.
 
 import type { Curve } from '../core/entity-utils';
 import { toCurves } from '../core/entity-utils';
-import type { BBox, Vec2 } from '../core/geom';
+import { type BBox, type Vec2, TAU } from '../core/geom';
 import type { BlockDef, PidKind } from '../core/types';
 import { samplePoints } from './geometry';
 
@@ -37,6 +37,8 @@ export interface Matcher {
 
 const N = 48;
 const ACCEPT = 0.085;
+/** Share of a cluster's points that may lie off the symbol (a handwheel, flanges, a fail arrow). */
+const EXTRA = 0.12;
 
 interface Sig {
   /** Normalised points per orientation (8: 4 rotations x mirror). */
@@ -59,8 +61,38 @@ const TRANSFORMS: ((p: Vec2) => Vec2)[] = [
 ];
 const SWAPS = [false, true, false, true, false, true, false, true];
 
-function curvesBox(curves: Curve[]): BBox {
-  const pts = samplePoints(curves, 200);
+const rotate = (pts: Vec2[], a: number): Vec2[] => {
+  if (!a) return pts;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return pts.map((p) => ({ x: p.x * c - p.y * s, y: p.x * s + p.y * c }));
+};
+
+/**
+ * Circles in a set of curves: full circles, and circles drawn as several arcs sharing one centre
+ * and radius (PDF Bezier circles import as 4-8 arcs).
+ */
+export function countCircles(curves: Curve[]): number {
+  let n = 0;
+  const parts: { c: Vec2; r: number; sweep: number }[] = [];
+  for (const cv of curves) {
+    if (cv.k !== 'arc') continue;
+    if (cv.full) {
+      n++;
+      continue;
+    }
+    const sw = (((cv.a1 - cv.a0) % TAU) + TAU) % TAU || TAU;
+    const tol = Math.max(cv.r * 0.03, 1e-9);
+    const g = parts.find((q) => Math.hypot(q.c.x - cv.c.x, q.c.y - cv.c.y) <= tol && Math.abs(q.r - cv.r) <= tol);
+    if (g) g.sweep += sw;
+    else parts.push({ c: cv.c, r: cv.r, sweep: sw });
+  }
+  for (const g of parts) if (g.sweep >= TAU * 0.97 && g.sweep <= TAU * 1.5) n++;
+  return n;
+}
+
+function curvesBox(curves: Curve[], rot = 0): BBox {
+  const pts = rotate(samplePoints(curves, 200), rot);
   const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
   for (const p of pts) {
     b.minX = Math.min(b.minX, p.x);
@@ -71,8 +103,8 @@ function curvesBox(curves: Curve[]): BBox {
   return b;
 }
 
-function signature(curves: Curve[], scale = 1): Sig | null {
-  const b = curvesBox(curves);
+function signature(curves: Curve[], scale = 1, rot = 0): Sig | null {
+  const b = curvesBox(curves, rot);
   const w = (b.maxX - b.minX) / scale;
   const h = (b.maxY - b.minY) / scale;
   const size = Math.max(w, h);
@@ -80,7 +112,7 @@ function signature(curves: Curve[], scale = 1): Sig | null {
   const cx = (b.minX + b.maxX) / 2;
   const cy = (b.minY + b.maxY) / 2;
   const half = (size * scale) / 2;
-  const raw = samplePoints(curves, N).map((p) => ({ x: (p.x - cx) / half, y: (p.y - cy) / half }));
+  const raw = rotate(samplePoints(curves, N), rot).map((p) => ({ x: (p.x - cx) / half, y: (p.y - cy) / half }));
   if (raw.length < 8) return null;
   const radial = new Array(6).fill(0);
   for (const p of raw) radial[Math.min(5, Math.floor(Math.hypot(p.x, p.y) * 4.2))]++;
@@ -89,25 +121,59 @@ function signature(curves: Curve[], scale = 1): Sig | null {
     pts: TRANSFORMS.map((t) => raw.map(t)),
     aspect: Math.max(w, 1e-6) / Math.max(h, 1e-6),
     size,
-    circles: curves.filter((c) => c.k === 'arc' && c.full).length,
+    circles: countCircles(curves),
     radial,
   };
 }
 
+/**
+ * Symmetric chamfer distance between a cluster (a) and a symbol (b). Every part of the symbol must be
+ * in the cluster; a few cluster points may lie off the symbol (drafting extras a standard adds).
+ */
 function chamfer(a: Vec2[], b: Vec2[]): number {
-  const one = (p: Vec2[], q: Vec2[]) => {
-    let s = 0;
-    for (const x of p) {
+  const dists = (p: Vec2[], q: Vec2[]) =>
+    p.map((x) => {
       let m = Infinity;
       for (const y of q) {
         const d = (x.x - y.x) ** 2 + (x.y - y.y) ** 2;
         if (d < m) m = d;
       }
-      s += Math.sqrt(m);
-    }
-    return s / p.length;
-  };
-  return (one(a, b) + one(b, a)) / 2;
+      return Math.sqrt(m);
+    });
+  const mean = (d: number[]) => d.reduce((s, x) => s + x, 0) / d.length;
+  const da = dists(a, b).sort((x, y) => x - y);
+  const keep = da.slice(0, Math.max(1, Math.ceil(da.length * (1 - EXTRA))));
+  return (mean(keep) + mean(dists(b, a))) / 2;
+}
+
+/**
+ * Direction of a cluster's long axis when it runs off the sheet axes (a symbol on a sloped line),
+ * else null: elongated shapes only, so round or square symbols are never turned.
+ */
+function slope(curves: Curve[]): number | null {
+  const pts = samplePoints(curves, 96);
+  if (pts.length < 8) return null;
+  let mx = 0;
+  let my = 0;
+  for (const p of pts) ((mx += p.x), (my += p.y));
+  mx /= pts.length;
+  my /= pts.length;
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of pts) {
+    sxx += (p.x - mx) ** 2;
+    syy += (p.y - my) ** 2;
+    sxy += (p.x - mx) * (p.y - my);
+  }
+  const tr = sxx + syy;
+  const disc = Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy);
+  const l1 = tr / 2 + disc;
+  const l2 = tr / 2 - disc;
+  if (!(l2 > 0) || l1 / l2 < 1.8) return null;
+  const th = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const off = Math.abs(((th % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2));
+  return Math.min(off, Math.PI / 2 - off) > (8 * Math.PI) / 180 ? th : null;
 }
 
 export function buildMatcher(targets: MatchTarget[]): Matcher {
@@ -116,24 +182,33 @@ export function buildMatcher(targets: MatchTarget[]): Matcher {
     count: sigs.length,
     match(curves, box, unit, accept) {
       void box; // sampled boxes keep cluster and target sizes comparable
-      const s = signature(curves, unit);
-      if (!s) return null;
-      let best: { t: MatchTarget; d: number } | null = null;
-      for (const { t, s: ts } of sigs) {
-        if (accept && !accept(t)) continue;
-        const ratio = s.size / ts.size;
-        if (ratio < 0.45 || ratio > 2.2) continue;
-        const cc = Math.min(s.circles, 3);
-        if (cc !== Math.min(ts.circles, 3)) continue;
-        let rd = 0;
-        for (let i = 0; i < 6; i++) rd += Math.abs(s.radial[i] - ts.radial[i]);
-        if (rd > 0.7) continue;
-        for (let k = 0; k < 8; k++) {
-          const ta = SWAPS[k] ? 1 / ts.aspect : ts.aspect;
-          if (Math.abs(Math.log(s.aspect / ta)) > 0.4) continue;
-          const d = chamfer(s.pts[0], ts.pts[k]) * (t.legend ? 0.85 : 1);
-          if (!best || d < best.d) best = { t, d };
+      const s0 = signature(curves, unit);
+      if (!s0) return null;
+      let best = null as { t: MatchTarget; d: number } | null;
+      const scan = (s: Sig) => {
+        for (const { t, s: ts } of sigs) {
+          if (accept && !accept(t)) continue;
+          const ratio = s.size / ts.size;
+          if (ratio < 0.45 || ratio > 2.2) continue;
+          const cc = Math.min(s.circles, 3);
+          if (cc !== Math.min(ts.circles, 3)) continue;
+          let rd = 0;
+          for (let i = 0; i < 6; i++) rd += Math.abs(s.radial[i] - ts.radial[i]);
+          if (rd > 0.7) continue;
+          for (let k = 0; k < 8; k++) {
+            const ta = SWAPS[k] ? 1 / ts.aspect : ts.aspect;
+            if (Math.abs(Math.log(s.aspect / ta)) > 0.4) continue;
+            const d = chamfer(s.pts[0], ts.pts[k]) * (t.legend ? 0.85 : 1);
+            if (!best || d < best.d) best = { t, d };
+          }
         }
+      };
+      scan(s0);
+      // a symbol on a sloped line: compare it turned back onto the axes
+      const th = !best || best.d > ACCEPT ? slope(curves) : null;
+      if (th !== null) {
+        const st = signature(curves, unit, -th);
+        if (st) scan(st);
       }
       if (!best || best.d > ACCEPT) return null;
       const t = best.t;
