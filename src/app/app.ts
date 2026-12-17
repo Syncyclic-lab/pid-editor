@@ -82,6 +82,20 @@ export interface ImportContext {
 
 export type ImportTransform = (json: DrawingJSON, ctx: ImportContext) => DrawingJSON | Promise<DrawingJSON>;
 
+/** What can be picked and run in the current workspace. */
+export interface PickScope {
+  /** Only these objects react to the cursor: hover, click, window, select, double-click. */
+  picks(e: Entity): boolean;
+  /** Objects with the same key are picked together. */
+  group(e: Entity): string | undefined;
+  /** Every object that changes when a grip of e is dragged to p (undefined: only e). */
+  moveGrip(e: Entity, index: number, p: Vec2): Entity[] | undefined;
+  /** A click that hits nothing does nothing: selection windows have to be dragged. */
+  dragOnly(): boolean;
+  /** Why a command cannot run here (undefined: it can). */
+  refuses(def: CommandDef): string | undefined;
+}
+
 export type EntityEditor = (e: Entity, app: App) => boolean | Promise<boolean>;
 
 export interface ContextMenuItem {
@@ -132,6 +146,7 @@ export class App {
   exporters: Exporter[] = [];
   contextMenuProviders: ((app: App) => ContextMenuItem[])[] = [];
   prompt: PromptState | null = null;
+  private scope: PickScope | null = null;
   private handlers = new Map<string, Set<Handler>>();
   private queue: Promise<void> = Promise.resolve();
 
@@ -236,11 +251,26 @@ export class App {
       this.message(`Unknown command "${name.toUpperCase()}". Press F1 or type HELP for a list of commands.`, 'warn');
       return Promise.resolve();
     }
+    const why = this.scope?.refuses(def);
+    if (why) {
+      this.message(why, 'warn');
+      return Promise.resolve();
+    }
     if (def.transparent) {
       return this.execTransparent(def);
     }
-    if (this.active) this.cancel();
-    const job = this.queue.then(() => this.exec(def));
+    if (this.active) {
+      // undo while drawing only drops what is being drawn, not the step before it as well
+      const only = def.name === 'UNDO' && this.active.answered && !this.doc.changing;
+      this.cancel();
+      if (only) return Promise.resolve();
+    }
+    const job = this.queue.then(() => {
+      // asked again: commands queued before this one may have changed the answer
+      const late = this.scope?.refuses(def);
+      if (late) this.message(late, 'warn');
+      else return this.exec(def);
+    });
     this.queue = job.catch(() => undefined);
     return job;
   }
@@ -287,7 +317,13 @@ export class App {
     this.message(`Error: ${(e as Error)?.message ?? e}`, 'error');
   }
 
-  /** Cancel the running command (Esc). */
+  /** Esc: cancel, after telling listeners that it was the user who asked. */
+  escape() {
+    this.emit('escape');
+    return this.cancel();
+  }
+
+  /** Cancel the running command, the window being drawn, or the selection. */
   cancel() {
     if (this.active) {
       this.active.cancel();
@@ -307,14 +343,39 @@ export class App {
   }
 
   // ------------------------------------------------------------ selection
+  setScope(scope: PickScope) {
+    this.scope = scope;
+    this.scene.pickable = (e) => scope.picks(e);
+  }
+
+  /** Those of the ids that can be picked, each with the objects it is grouped with. */
+  pickable(ids: Iterable<string>): string[] {
+    const s = this.scope;
+    const out = new Set<string>();
+    const groups = new Set<string>();
+    for (const id of ids) {
+      const e = this.doc.entities.get(id);
+      if (!e || (s && !s.picks(e))) continue;
+      out.add(id);
+      const g = s?.group(e);
+      if (g) groups.add(g);
+    }
+    if (groups.size)
+      for (const e of this.doc.entities.values()) {
+        const g = s!.group(e);
+        if (g && groups.has(g)) out.add(e.id);
+      }
+    return [...out];
+  }
+
   select(ids: Iterable<string>, add = true) {
     if (!add) this.selection.clear();
-    for (const id of ids) if (this.doc.entities.has(id)) this.selection.add(id);
+    for (const id of this.pickable(ids)) this.selection.add(id);
     this.selectionChanged();
   }
 
   deselect(ids: Iterable<string>) {
-    for (const id of ids) this.selection.delete(id);
+    for (const id of this.pickable(ids)) this.selection.delete(id);
     this.selectionChanged();
   }
 
@@ -351,40 +412,42 @@ export class App {
   }
 
   /** Grip stretch (click on a blue grip). Coincident grips of other selected entities move too. */
+  get dragOnly(): boolean {
+    return !!this.scope?.dragOnly();
+  }
+
   startGripEdit(g: Grip) {
+    if (this.active) return;
+    // collected now: grips are hidden while a command runs
+    const targets = this.renderer.grips.filter((og) => eq(og.p, g.p, 1e-9));
+    const edited = (p: Vec2): Entity[] => {
+      const out = new Map<string, Entity>();
+      for (const t of targets) {
+        const e = this.doc.entities.get(t.id);
+        if (!e) continue;
+        const group = this.scope?.moveGrip(e, t.index, p);
+        // (a group has coincident grips of its own: the first one moves them all)
+        if (!group) out.set(e.id, moveGrip(out.get(e.id) ?? e, t.index, p));
+        else if (!out.has(e.id)) for (const x of group) out.set(x.id, x);
+      }
+      return [...out.values()];
+    };
     const def: CommandDef = {
       name: 'GRIPEDIT',
       label: 'Grip edit',
       repeatable: false,
       run: async (ctx) => {
         const keep = [...this.selection];
-        const targets: { id: string; index: number }[] = [];
-        for (const og of this.renderer.grips) if (eq(og.p, g.p, 1e-9)) targets.push({ id: og.id, index: og.index });
-        const base = g.p;
         const r = await ctx.getPoint({
           prompt: '** STRETCH ** Specify stretch point',
-          base,
-          excludeSnap: targets.map((t) => t.id),
-          preview: (p) =>
-            targets
-              .map((t) => {
-                const e = this.doc.entities.get(t.id);
-                return e ? moveGrip(e, t.index, p) : null;
-              })
-              .filter(Boolean) as Entity[],
+          base: g.p,
+          excludeSnap: edited(g.p).map((e) => e.id),
+          preview: edited,
         });
-        if (r.kind === 'point') {
-          this.doc.tx('Grip edit', () => {
-            for (const t of targets) {
-              const e = this.doc.entities.get(t.id);
-              if (e) this.doc.update(moveGrip(e, t.index, r.p));
-            }
-          });
-        }
+        if (r.kind === 'point') this.doc.tx('Grip edit', () => edited(r.p).forEach((e) => this.doc.update(e)));
         this.select(keep, false);
       },
     };
-    if (this.active) return;
     const job = this.queue.then(() => this.exec(def));
     this.queue = job.catch(() => undefined);
   }
@@ -430,7 +493,9 @@ export class App {
       if (extra.length) items.push({ separator: true, label: '' }, ...extra);
     }
     items.push({ separator: true, label: '' }, { label: 'Zoom Extents', cmd: 'ZOOMEXTENTS' }, { label: 'Quick Select…', cmd: 'QSELECT' });
-    this.emit('contextmenu', { x, y, items });
+    // only what this workspace can run, without empty sections
+    const usable = items.filter((i) => !i.cmd || !this.scope?.refuses(this.commands.get(i.cmd)!));
+    this.emit('contextmenu', { x, y, items: usable.filter((i, n) => !i.separator || (n > 0 && n < usable.length - 1 && !usable[n + 1].separator)) });
   }
 
   // ------------------------------------------------------------ view
@@ -464,6 +529,11 @@ export class App {
     const imp = this.findImporter(file.name);
     if (!imp) {
       this.message(`No importer for "${file.name}".`, 'error');
+      return;
+    }
+    const why = mode === 'insert' && this.scope?.refuses(this.commands.get('IMPORT')!);
+    if (why) {
+      this.message(why, 'error');
       return;
     }
     const fn = mode === 'open' ? imp.open ?? imp.insert : imp.insert ?? imp.open;

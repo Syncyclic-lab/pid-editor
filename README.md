@@ -41,7 +41,9 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 
 **PHA workspaces**
 - A switch at the top picks the workspace: **Edit** (the full ribbon), **PHA Prep** (noding) or **PHA Update** (live redlining during the review). The choice is kept with the drawing set.
-- **Nodes** hold a number and a name, up to 60 per study. Each node has its own color; after 15 nodes the colors repeat with a different line type (dashed, dotted, dash-dot), so all 60 are distinct. Highlight lines (`NODELINE`), areas (`NODEAREA`) and add node flags (`NODEFLAG`); `NODEERASE` removes a highlight.
+- **Nodes** hold a number and a name, up to 60 per study. Each node has its own color; after 15 nodes the colors repeat with a different line type (dashed, dotted, dash-dot), so all 60 are distinct. Highlight lines (`NODELINE`), areas (`NODEAREA`) and mark node boundaries with a flag (`NODEFLAG`) or, on crowded sheets, with just the numbered box (`NODELABEL`); `NODEERASE` removes one.
+- A tool in **PHA Prep** stays on until you pick another one, click **Select** or press Esc (while drawing, Esc only drops the current highlight). It also stays on through undo, node changes and sheet switches.
+- The drawing is locked in PHA Prep: only highlights and boundaries can be clicked, selected, moved, reshaped or erased. In Edit and PHA Update it is the other way round, so drafting and redlining never pick up a highlight.
 - **Redlines** in PHA Update go on a `REDLINE` layer: cloud, add, delete (X) and note with leader. After each markup a card ties it to a **recommendation** (`R-n`) or a **clarification** (`C-n`), or leaves it untagged; Enter re-uses the last reference. A bubble with the reference is drawn on the sheet.
 - The **PHA** panel lists recommendations, clarifications and untagged markups (filter by node) and the nodes with the sheets they appear on; click an entry to jump to its markup. Both lists export as CSV.
 - The register is saved with the drawing set (and in exported packages as `pha.json`) or inside a single drawing.

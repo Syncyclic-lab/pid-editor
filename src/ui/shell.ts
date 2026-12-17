@@ -69,6 +69,9 @@ export class Shell {
   private activeTab = '';
   private panels = new Map<string, { def: PanelDef; tab: HTMLButtonElement }>();
   private activePanel: Record<'left' | 'right', string> = { left: '', right: '' };
+  /** Panels available in this workspace (null = all), and what was showing before the limit. */
+  private only: Set<string> | null = null;
+  private unlimited = this.activePanel;
   private toggles: { t: StatusToggle; el: HTMLElement }[] = [];
   private activeButtons: { el: HTMLElement; active: () => boolean }[] = [];
   app!: App;
@@ -235,20 +238,40 @@ export class Shell {
 
   showPanel(id: string) {
     const p = this.panels.get(id);
-    if (!p) return;
+    if (!p || (this.only && !this.only.has(id))) return;
     const side = p.def.side;
-    this.activePanel[side] = id;
     const dock = side === 'left' ? this.left : this.right;
     if (dock.classList.contains('collapsed')) {
       dock.classList.remove('collapsed');
       // the canvas shrinks to make room for the reopened dock
       this.app?.renderer?.resize();
     }
+    this.activatePanel(side, id);
+  }
+
+  private activatePanel(side: 'left' | 'right', id: string) {
+    this.activePanel[side] = id;
     for (const q of this.panels.values()) {
       if (q.def.side !== side) continue;
       q.tab.classList.toggle('active', q.def.id === id);
       q.def.el.style.display = q.def.id === id ? '' : 'none';
     }
+  }
+
+  /** Offer only these panels (a workspace with fewer tools); null brings the others back. */
+  limitPanels(ids: string[] | null) {
+    if (!ids && !this.only) return;
+    if (!this.only) this.unlimited = { ...this.activePanel };
+    this.only = ids && new Set(ids);
+    for (const side of ['left', 'right'] as const) {
+      const all = [...this.panels.values()].filter((p) => p.def.side === side);
+      const shown = all.filter((p) => !this.only || this.only.has(p.def.id)).map((p) => p.def.id);
+      for (const p of all) p.tab.style.display = shown.includes(p.def.id) ? '' : 'none';
+      const want = (ids ? this.activePanel : this.unlimited)[side];
+      this.activatePanel(side, shown.includes(want) ? want : shown[0] ?? '');
+      (side === 'left' ? this.left : this.right).classList.toggle('empty', !shown.length);
+    }
+    this.app.renderer.resize();
   }
 
   toggleDock(side: 'left' | 'right') {

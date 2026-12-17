@@ -137,6 +137,8 @@ export class Drawing {
   private groupDepth = 0;
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
+  /** Set while `silently` runs: 'clean' keeps the drawing free of unsaved changes. */
+  private housekeeping: 'clean' | 'dirty' | null = null;
   private listeners = new Map<string, Set<Listener<any>>>();
   private sortedCache: Entity[] | null = null;
   /** Incremented on every committed change; useful for dirty checks. */
@@ -232,11 +234,12 @@ export class Drawing {
       if (changes.info || changes.settings) this.emit('change', changes);
       return;
     }
-    if (ops.length) {
+    if (ops.length && !this.housekeeping) {
       if (this.group) this.group.ops.push(...ops);
       else this.pushHistory({ label, ops });
     }
     this.revision++;
+    if (this.housekeeping === 'clean') this.savedRevision = this.revision;
     this.sortedCache = null;
     this.emit('change', changes);
   }
@@ -376,6 +379,23 @@ export class Drawing {
   }
   redoLabel() {
     return this.redoStack[this.redoStack.length - 1]?.label;
+  }
+
+  /** The step UNDO would take back. */
+  peekUndo(): HistoryEntry | undefined {
+    return this.undoStack[this.undoStack.length - 1];
+  }
+  /** The step REDO would apply again. */
+  peekRedo(): HistoryEntry | undefined {
+    return this.redoStack[this.redoStack.length - 1];
+  }
+  /** The running command has changed something already. */
+  get changing(): boolean {
+    return !!this.group?.ops.length;
+  }
+  /** Nothing to undo, and the running command has not changed anything yet. */
+  get untouched(): boolean {
+    return !this.undoStack.length && !this.group?.ops.length;
   }
 
   undo(): string | null {
@@ -571,6 +591,21 @@ export class Drawing {
       return;
     }
     this.emit('change', { ...emptyChanges(), settings: true, settingKeys: new Set(keys) });
+  }
+
+  /**
+   * A change the app makes on its own (a layer a workspace needs, the automatic baseline): announced
+   * like any other, but without an undo step. A drawing without unsaved changes stays that way, unless
+   * the change has to be saved.
+   */
+  silently(fn: () => void, save = false) {
+    if (this.readOnly) return;
+    this.housekeeping = save || this.dirty ? 'dirty' : 'clean';
+    try {
+      this.tx('', fn);
+    } finally {
+      this.housekeeping = null;
+    }
   }
 
   /** Layer of an entity (falls back to '0'). */

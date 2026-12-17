@@ -190,7 +190,11 @@ export class Scene {
     return b;
   }
 
+  /** Limits picking to some entities (App.setScope). */
+  pickable: ((e: Entity) => boolean) | null = null;
+
   isSelectable(e: Entity): boolean {
+    if (this.pickable && !this.pickable(e)) return false;
     const l = this.doc.layers.get(e.layer);
     if (!l) return true;
     return l.on && !l.frozen && !l.locked;

@@ -45,6 +45,8 @@ export class InputManager {
   lastPoint: Vec2 | null = null;
   excludeFromSnap = new Set<string>();
 
+  /** Where the mouse went down for the last point, until it is released. */
+  private cornerDown: Vec2 | null = null;
   private win: { start: Vec2; startScreen: Vec2; clickMode: boolean; shift: boolean; moved: boolean } | null = null;
   private pan: { x: number; y: number } | null = null;
   private lastMiddleDown = 0;
@@ -73,6 +75,7 @@ export class InputManager {
     const p = this.pending;
     if (!p) return;
     this.pending = null;
+    if (this.app.active) this.app.active.answered = true;
     const o = this.app.renderer.overlay;
     o.preview = [];
     o.rubber = null;
@@ -222,11 +225,11 @@ export class InputManager {
           for (const e of app.doc.entities.values()) if (app.scene.isSelectable(e) && (!r.opts.filter || r.opts.filter(e))) p.picked.add(e.id);
           this.syncPickedHighlight();
         } else if (kw === 'Previous') {
-          for (const id of app.previousSelection) if (app.doc.entities.has(id)) p.picked.add(id);
+          for (const id of app.pickable(app.previousSelection)) p.picked.add(id);
           this.syncPickedHighlight();
         } else if (kw === 'Last') {
-          const last = app.doc.sorted().at(-1);
-          if (last) p.picked.add(last.id);
+          const last = app.doc.sorted().filter((e) => app.scene.isSelectable(e)).at(-1);
+          if (last) for (const id of app.pickable([last.id])) p.picked.add(id);
           this.syncPickedHighlight();
         } else if (kw === 'Remove') {
           p.removeMode = true;
@@ -373,6 +376,7 @@ export class InputManager {
       const snap = this.app.snap.snap(sp, this.currentBase(), { noSnap: p.req.kind === 'point' && p.req.opts.noSnap });
       if (p.req.kind === 'point') {
         this.lastPoint = snap.p;
+        this.cornerDown = sp;
         this.settle({ kind: 'point', p: snap.p });
       } else {
         const base = p.firstPt ?? p.req.opts.base;
@@ -427,9 +431,18 @@ export class InputManager {
       this.el!.style.cursor = '';
       return;
     }
-    if (e.button !== 0 || !this.win) return;
+    if (e.button !== 0) return;
     const sp = this.screenPt(e);
+    const req = this.pending?.req;
+    if (this.cornerDown && req?.kind === 'point' && req.opts.drag && dist(sp, this.cornerDown) > 4) {
+      const snap = this.app.snap.snap(sp, this.currentBase(), { noSnap: req.opts.noSnap });
+      this.lastPoint = snap.p;
+      this.settle({ kind: 'point', p: snap.p });
+    }
+    this.cornerDown = null;
+    if (!this.win) return;
     if (dist(sp, this.win.startScreen) > 4) this.finishWindow(this.app.view.toWorld(sp), e.shiftKey || this.win.shift);
+    else if (this.app.dragOnly) this.cancelWindow();
     else this.win.clickMode = true;
   }
 
@@ -528,8 +541,7 @@ export class InputManager {
     const app = this.app;
     if (p && p.req.kind === 'select') {
       const rem = p.removeMode ? !remove : remove;
-      if (rem) p.picked.delete(hit.id);
-      else p.picked.add(hit.id);
+      for (const id of app.pickable([hit.id])) rem ? p.picked.delete(id) : p.picked.add(id);
       this.syncPickedHighlight();
       if (p.req.opts.single && p.picked.size) this.settle([...p.picked]);
       return;
@@ -549,7 +561,7 @@ export class InputManager {
     const b = bboxFrom2(win.start, w);
     const p = this.pending;
     const filter = p?.req.kind === 'select' ? p.req.opts.filter : undefined;
-    const ids = this.app.scene.windowSelect(b, crossing, filter);
+    const ids = this.app.pickable(this.app.scene.windowSelect(b, crossing, filter));
     if (p && p.req.kind === 'select') {
       const rem = p.removeMode ? !remove : remove;
       for (const id of ids) rem ? p.picked.delete(id) : p.picked.add(id);
@@ -571,6 +583,11 @@ export class InputManager {
   }
 
   private async onDblClick(e: MouseEvent) {
+    // the second press may have landed on a grip of the object the first one selected
+    if (this.app.active?.def.name === 'GRIPEDIT' && !this.app.active.answered) {
+      this.app.cancel();
+      await this.app.idle();
+    }
     if (this.pending) return;
     const w = this.app.view.toWorld(this.screenPt(e));
     const hit = this.app.scene.hitTest(w, this.tolWorld());

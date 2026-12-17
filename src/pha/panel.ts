@@ -4,6 +4,7 @@
 import { Drawing } from '../core/document';
 import { type BBox, bboxIsEmpty } from '../core/geom';
 import { shortName } from '../sheets/manager';
+import { flashBox } from '../pid/smart/palette';
 import { confirmDialog, contextMenu, promptText, toast } from '../ui/dialog';
 import { h } from '../ui/dom';
 import { type PhaCtx, groupEntities } from './context';
@@ -95,7 +96,9 @@ export function installPanel(c: PhaCtx) {
       const pad = Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.6 + 20 * (doc.settings.symbolScale || 1);
       app.view.fit({ minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad }, 0.02);
     }
-    app.select(ents.map((e) => e.id), false);
+    // selected when that can be done here (highlights in PHA Prep, redlines elsewhere), else shown
+    if (!app.active && ents.every((e) => app.scene.isSelectable(e))) app.select(ents.map((e) => e.id), false);
+    if (!app.selection.size || store.reg.workspace === 'prep') flashBox(app, b);
   };
 
   // ---------------------------------------------------------------- UI
@@ -291,7 +294,14 @@ export function installPanel(c: PhaCtx) {
     }, 250);
   };
   app.doc.on('change', (ch: any) => schedule(ch.full ? CURRENT : activePage()));
-  store.on(() => render());
+  let ws = store.reg.workspace;
+  store.on(() => {
+    if (ws !== store.reg.workspace) {
+      ws = store.reg.workspace;
+      if (ws !== 'edit') tab = ws === 'prep' ? 'nodes' : 'items';
+    }
+    render();
+  });
   const mgr = c.sheets();
   mgr?.on('set', () => void refreshAll());
   mgr?.on('active', () => schedule(CURRENT));

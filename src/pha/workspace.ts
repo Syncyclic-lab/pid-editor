@@ -4,6 +4,7 @@
 import { h, svgIcon } from '../ui/dom';
 import { NODE_LAYER, type PhaCtx, REDLINE_LAYER, ensureLayer } from './context';
 import { PHA_ICONS } from './icons';
+import { SELECT_TOOL, installPrep } from './prep';
 import { type Workspace, styleOf } from './register';
 import { styleSwatch } from './styles';
 
@@ -57,6 +58,7 @@ export function installWorkspace(c: PhaCtx) {
         sel.value = store.reg.current.node ?? '';
         void app.run('PHANODE');
       } else if (!store.readOnly) store.setCurrentNode(sel.value || undefined);
+      sel.blur(); // Enter, Esc and Ctrl+Z go to the running tool again
     });
     fill();
     return { el: h('label', { class: 'pha-node' }, h('span', null, 'Node'), swatch, sel), fill };
@@ -83,21 +85,18 @@ export function installWorkspace(c: PhaCtx) {
         ns.el,
         tool('PHANODE', 'New node', PHA_ICONS.node),
         sep(),
+        tool(SELECT_TOOL, 'Select', PHA_ICONS.select),
         tool('NODELINE', 'Highlight line', PHA_ICONS.hline),
         tool('NODEAREA', 'Highlight area', PHA_ICONS.harea),
         tool('NODEFLAG', 'Boundary', PHA_ICONS.flag),
+        tool('NODELABEL', 'Boundary, no line', PHA_ICONS.label),
         tool('NODEERASE', 'Erase', PHA_ICONS.erase),
         sep(),
         tool('PHANODES', 'Node list', PHA_ICONS.panel, 'Show the node list'),
       );
     } else {
-      const compact = (cmd: string, icon: string) => h('button', { class: 'pha-tool icon', 'data-cmd': cmd, title: app.commands.get(cmd)?.label ?? cmd, onclick: () => app.run(cmd), html: svgIcon(icon, 18) });
       bar.append(
         ns.el,
-        compact('PHANODE', PHA_ICONS.node),
-        compact('NODELINE', PHA_ICONS.hline),
-        compact('NODEAREA', PHA_ICONS.harea),
-        compact('NODEFLAG', PHA_ICONS.flag),
         sep(),
         tool('RLCLOUD', 'Cloud', PHA_ICONS.cloud),
         tool('RLADD', 'Add', PHA_ICONS.add),
@@ -112,21 +111,30 @@ export function installWorkspace(c: PhaCtx) {
       if (app.commands.get('LIVESHARE')) bar.append(tool('LIVESHARE', 'Share live', PHA_ICONS.share, 'Share a live view of this drawing with a link'));
     }
     refill();
+    paint();
   };
+
+  /** Show which tool is on. */
+  const paint = () => {
+    const on = store.reg.workspace === 'prep' ? prep.tool : app.active?.def.name;
+    for (const b of bar.querySelectorAll<HTMLElement>('.pha-tool')) b.classList.toggle('running', b.dataset.cmd === on);
+  };
+  const prep = installPrep(c, paint);
+  app.on('command-start', paint);
+  app.on('command-end', paint);
 
   // ---------------------------------------------------------------- applying a workspace
   let prevLayer: string | null = null;
-  /** In PHA Update every drawing tool (and library symbol) draws on REDLINE; restored when leaving. */
+  /**
+   * In PHA Update every drawing tool (and library symbol) draws on REDLINE; restored when leaving.
+   * In PHA Prep the highlights must be visible and editable.
+   */
   const syncLayer = () => {
     const doc = app.doc;
     if (doc.readOnly) return; // live view: the host's layers and settings arrive as they are
     const w = store.reg.workspace;
     if (w === 'update') {
-      if (!doc.layers.has(REDLINE_LAYER)) {
-        const clean = !doc.dirty;
-        doc.tx('Redline layer', () => ensureLayer(doc, REDLINE_LAYER));
-        if (clean) doc.savedRevision = doc.revision; // creating the layer alone is not an edit
-      }
+      if (!doc.layers.has(REDLINE_LAYER)) doc.silently(() => ensureLayer(doc, REDLINE_LAYER));
       if (doc.settings.currentLayer !== REDLINE_LAYER) {
         prevLayer = doc.settings.currentLayer;
         doc.setSettingsSilent({ currentLayer: REDLINE_LAYER });
@@ -135,6 +143,8 @@ export function installWorkspace(c: PhaCtx) {
       doc.setSettingsSilent({ currentLayer: prevLayer && doc.layers.has(prevLayer) ? prevLayer : '0' });
       prevLayer = null;
     }
+    const nodes = doc.layers.get(NODE_LAYER);
+    if (w === 'prep' && nodes && (!nodes.on || nodes.frozen || nodes.locked)) doc.silently(() => doc.setLayer({ ...nodes, on: true, frozen: false, locked: false }), true);
   };
 
   let shown: Workspace | null = null;
@@ -143,9 +153,12 @@ export function installWorkspace(c: PhaCtx) {
     document.body.dataset.workspace = w;
     for (const [k, b] of btns) b.classList.toggle('on', k === w);
     if (shown !== w) {
-      if (app.active) app.cancel();
+      // (a node tool typed in another workspace brings PHA Prep up and goes on there)
+      if (app.active && !(w === 'prep' && app.active.def.name === prep.tool)) app.cancel();
+      app.clearSelection();
       build(w);
       shown = w;
+      shell.limitPanels(w === 'prep' && !store.readOnly ? ['sheets', 'pha'] : null);
       app.renderer?.requestOverlay?.();
       window.dispatchEvent(new Event('resize'));
     } else refill?.();

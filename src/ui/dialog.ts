@@ -215,9 +215,12 @@ export interface MenuItem {
 
 let menuEl: HTMLElement | null = null;
 
-export function closeMenu() {
+/** Close the open context menu; false when there is none. */
+export function closeMenu(): boolean {
+  const open = !!menuEl;
   menuEl?.remove();
   menuEl = null;
+  return open;
 }
 
 export function contextMenu(x: number, y: number, items: MenuItem[]) {

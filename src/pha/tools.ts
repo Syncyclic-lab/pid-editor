@@ -2,7 +2,7 @@
 // Every tool works by points/windows, so it works on scanned sheets too, and none of them
 // touches entities outside the PHA layers.
 
-import type { CommandContext, CommandDef } from '../app/commands';
+import { CancelError, type CommandContext, type CommandDef } from '../app/commands';
 import type { Drawing } from '../core/document';
 import { type Vec2, dist } from '../core/geom';
 import type { Entity, NewEntity } from '../core/types';
@@ -24,6 +24,7 @@ import {
 import { type PhaNode, styleOf } from './register';
 import { type TagChoice, tagCard } from './tag-card';
 import { PHA_ICONS } from './icons';
+import { SELECT_TOOL } from './prep';
 
 let previewSeq = 0;
 const preview = (e: NewEntity): Entity => ({ ...(e as any), id: '_pha_prev_' + ++previewSeq }) as Entity;
@@ -90,7 +91,7 @@ async function pickArea(ctx: CommandContext, make: (pts: Vec2[]) => NewEntity[],
   if (r0.kind === 'enter') return null;
   if (r0.kind === 'keyword') return pickPolyline(ctx, 'First point of the area', 3, true, (p) => make(p));
   const a = r0.p;
-  const r1 = await ctx.getPoint({ prompt: 'Opposite corner', preview: (p) => (Math.abs(p.x - a.x) > 1e-9 && Math.abs(p.y - a.y) > 1e-9 ? make(rectPts(a, p)).map(preview) : []), rubber: false });
+  const r1 = await ctx.getPoint({ prompt: 'Opposite corner', preview: (p) => (Math.abs(p.x - a.x) > 1e-9 && Math.abs(p.y - a.y) > 1e-9 ? make(rectPts(a, p)).map(preview) : []), rubber: false, drag: true });
   if (r1.kind !== 'point' || Math.abs(r1.p.x - a.x) < 1e-9 || Math.abs(r1.p.y - a.y) < 1e-9) return null;
   return rectPts(a, r1.p);
 }
@@ -106,19 +107,43 @@ function areaHighlight(doc: Drawing, node: PhaNode, pts: Vec2[], gid: string): N
   ];
 }
 
+const boundaryProps = (doc: Drawing, node: PhaNode, gid: string) => ({ ...nodeProps(doc, node, 'boundary', gid), linetype: 'CONTINUOUS' });
+
+/** Boundary box with the node number, centred on c. */
+function boundaryBox(doc: Drawing, node: PhaNode, c: Vec2, gid: string): NewEntity[] {
+  const k = paper(doc, 1);
+  const w = boxWidth(node) * k;
+  const props = boundaryProps(doc, node, gid);
+  const box = rectPts({ x: c.x - w / 2, y: c.y + 3 * k }, { x: c.x + w / 2, y: c.y - 3 * k });
+  return [
+    { type: 'polyline', ...props, pts: box, closed: true, width: 0.5 * k } as NewEntity,
+    { type: 'hatch', ...props, loops: [box], pattern: 'SOLID', opacity: 0.25 } as NewEntity,
+    { type: 'text', ...props, p: c, text: node.id, height: 3 * k, rot: 0, align: 'center', valign: 'middle' } as NewEntity,
+  ];
+}
+const boxWidth = (node: PhaNode) => node.id.length * 0.72 * 3 + 3;
+
+/** Boundary without its line: only the box. It sits on the pipe, so the pipe is masked under the number. */
+function boundaryLabel(doc: Drawing, node: PhaNode, c: Vec2, gid: string): NewEntity[] {
+  const box = boundaryBox(doc, node, c, gid);
+  return [{ type: 'wipeout', ...boundaryProps(doc, node, gid), pts: (box[0] as { pts: Vec2[] }).pts } as NewEntity, ...box];
+}
+
+/** Boundary flag: a line up from the point p on the pipe, with the box at its top. */
 function boundaryFlag(doc: Drawing, node: PhaNode, p: Vec2, gid: string): NewEntity[] {
   const k = paper(doc, 1);
-  const th = 3 * k;
-  const w = (node.id.length * 0.72 * 3 + 3) * k;
-  const top = { x: p.x, y: p.y + 14 * k };
-  const props = { ...nodeProps(doc, node, 'boundary', gid), linetype: 'CONTINUOUS' };
+  const props = boundaryProps(doc, node, gid);
   return [
-    { type: 'polyline', ...props, pts: [p, top], closed: false, width: 0.6 * k } as NewEntity,
-    { type: 'polyline', ...props, pts: [top, { x: top.x + w, y: top.y }, { x: top.x + w, y: top.y - 6 * k }, { x: top.x, y: top.y - 6 * k }], closed: true, width: 0.5 * k } as NewEntity,
-    { type: 'hatch', ...props, loops: [[top, { x: top.x + w, y: top.y }, { x: top.x + w, y: top.y - 6 * k }, { x: top.x, y: top.y - 6 * k }]], pattern: 'SOLID', opacity: 0.25 } as NewEntity,
-    { type: 'text', ...props, p: { x: top.x + w / 2, y: top.y - 3 * k }, text: node.id, height: th, rot: 0, align: 'center', valign: 'middle' } as NewEntity,
+    { type: 'polyline', ...props, pts: [p, { x: p.x, y: p.y + 14 * k }], closed: false, width: 0.6 * k } as NewEntity,
+    ...boundaryBox(doc, node, { x: p.x + (boxWidth(node) * k) / 2, y: p.y + 11 * k }, gid),
     { type: 'circle', ...props, c: p, r: 0.9 * k } as NewEntity,
   ];
+}
+
+/** The node already has a boundary box here (a double-click must not leave two on top of each other). */
+function hasBoundaryAt(doc: Drawing, node: PhaNode, p: Vec2): boolean {
+  for (const e of doc.entities.values()) if (e.type === 'text' && isNodeGraphic(e) && e.data!['pha.node'] === node.id && Math.abs(e.p.x - p.x) < paper(doc, boxWidth(node)) && Math.abs(e.p.y - p.y) < paper(doc, 6)) return true;
+  return false;
 }
 
 function addAll(doc: Drawing, label: string, layer: string, ents: NewEntity[]) {
@@ -212,18 +237,37 @@ function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice, extent
 // ------------------------------------------------------------------ commands
 
 export function phaCommands(c: PhaCtx): CommandDef[] {
-  const nodeCmd = (name: string, label: string, icon: string, description: string, run: (ctx: CommandContext, node: PhaNode) => Promise<void>): CommandDef => ({
+  // One highlight per run; PHA Prep starts the next one (prep.ts). The node is read when it is
+  // needed: it can be changed in the toolbar while a tool is on.
+  const nodeCmd = (name: string, label: string, icon: string, description: string, run: (ctx: CommandContext, node: () => PhaNode) => Promise<void>): CommandDef => ({
     name,
     label,
     icon,
     description,
+    repeatable: false, // they stay on by themselves; Enter in Edit must not bring one back
     run: async (ctx) => {
-      const node = await requireNode(c);
-      if (!node) return;
-      ctx.print(`Node ${node.id} ${node.name}`);
-      await run(ctx, node);
+      const first = await requireNode(c);
+      if (!first) return c.app.run(SELECT_TOOL);
+      ctx.print(`Node ${first.id} ${first.name}`);
+      try {
+        await run(ctx, () => c.store.currentNode ?? first);
+      } catch (e) {
+        if (!(e instanceof CancelError)) void c.app.run(SELECT_TOOL);
+        throw e;
+      }
     },
   });
+  const boundaryCmd = (name: string, label: string, icon: string, description: string, prompt: string, make: typeof boundaryFlag) =>
+    nodeCmd(name, label, icon, description, async (ctx, node) => {
+      const gid = newGroupId('n');
+      // snaps to the pipe, not to other boundaries: a second click in the same place means the same point
+      const excludeSnap = [...ctx.doc.entities.values()].filter((e) => e.data?.['pha.kind'] === 'boundary').map((e) => e.id);
+      const r = await ctx.getPoint({ prompt, allowEnter: false, excludeSnap, preview: (p) => make(ctx.doc, node(), p, gid).map(preview) });
+      if (r.kind !== 'point') return;
+      const ents = make(ctx.doc, node(), r.p, gid);
+      const label = ents.find((e) => e.type === 'text');
+      if (label?.type === 'text' && !hasBoundaryAt(ctx.doc, node(), label.p)) addAll(ctx.doc, 'Node boundary', NODE_LAYER, ents);
+    });
   return [
     {
       name: 'PHANODE',
@@ -238,33 +282,25 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
     },
     nodeCmd('NODELINE', 'Highlight line', PHA_ICONS.hline, 'Highlight a pipe run in the current node style: click points along it, Enter to finish.', async (ctx, node) => {
       const gid = newGroupId('n');
-      const pts = await pickPolyline(ctx, 'First point of the line to highlight', 2, false, (p) => lineHighlight(ctx.doc, node, p, gid));
-      if (pts) addAll(ctx.doc, 'Node highlight', NODE_LAYER, lineHighlight(ctx.doc, node, pts, gid));
+      const pts = await pickPolyline(ctx, 'First point of the line to highlight', 2, false, (p) => lineHighlight(ctx.doc, node(), p, gid));
+      if (pts) addAll(ctx.doc, 'Node highlight', NODE_LAYER, lineHighlight(ctx.doc, node(), pts, gid));
     }),
     nodeCmd('NODEAREA', 'Highlight area', PHA_ICONS.harea, 'Highlight equipment or a package: drag a rectangle, or Polygon to click its outline.', async (ctx, node) => {
       const gid = newGroupId('n');
-      const pts = await pickArea(ctx, (p) => areaHighlight(ctx.doc, node, p, gid));
-      if (pts) addAll(ctx.doc, 'Node area', NODE_LAYER, areaHighlight(ctx.doc, node, pts, gid));
+      const pts = await pickArea(ctx, (p) => areaHighlight(ctx.doc, node(), p, gid));
+      if (pts) addAll(ctx.doc, 'Node area', NODE_LAYER, areaHighlight(ctx.doc, node(), pts, gid));
     }),
-    nodeCmd('NODEFLAG', 'Boundary', PHA_ICONS.flag, 'Place a node boundary flag (start or end of the node).', async (ctx, node) => {
-      const gid = newGroupId('n');
-      const r = await ctx.getPoint({ prompt: 'Boundary point', preview: (p) => boundaryFlag(ctx.doc, node, p, gid).map(preview) });
-      if (r.kind === 'point') addAll(ctx.doc, 'Node boundary', NODE_LAYER, boundaryFlag(ctx.doc, node, r.p, gid));
-    }),
+    boundaryCmd('NODEFLAG', 'Boundary', PHA_ICONS.flag, 'Place a node boundary flag (start or end of the node).', 'Boundary point', boundaryFlag),
+    boundaryCmd('NODELABEL', 'Boundary, no line', PHA_ICONS.label, 'Place a node boundary without its line: only the box with the node number, centered where you click (for crowded P&IDs).', 'Boundary location', boundaryLabel),
     {
       name: 'NODEERASE',
       label: 'Erase highlight',
       icon: PHA_ICONS.erase,
       description: 'Remove node highlights and flags (only PHA node graphics, never the drawing).',
+      repeatable: false,
       run: async (ctx) => {
-        for (;;) {
-          const r = await ctx.getEntity({ prompt: 'Pick a node highlight or flag (Enter to finish)', filter: isNodeGraphic, allowEnter: true });
-          if (r.kind !== 'entity') return;
-          const gid = r.entity.data!['pha.id'];
-          ctx.doc.tx('Erase node highlight', () => {
-            for (const e of groupEntities(ctx.doc, 'pha.id', gid)) ctx.doc.remove(e.id);
-          });
-        }
+        const r = await ctx.getEntity({ prompt: 'Pick a highlight or boundary to erase', filter: isNodeGraphic });
+        if (r.kind === 'entity') ctx.doc.removeMany(c.app.pickable([r.entity.id]));
       },
     },
     {

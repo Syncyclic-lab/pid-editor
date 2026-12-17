@@ -269,7 +269,8 @@ textarea {
   min-width: 0;
   flex: none;
 }
-.dock.collapsed {
+.dock.collapsed,
+.dock.empty {
   display: none;
 }
 .dock.right {

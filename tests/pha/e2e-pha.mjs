@@ -89,20 +89,17 @@ try {
     await run;
     const line = __t.ents((e) => e.data?.['pha.kind'] === 'line')[0];
     await __t.start('NODEAREA', ['400,100', '500,180']);
-    await __t.idle();
     await __t.start('NODEFLAG', ['100,100']);
-    await __t.idle();
     const pha = window.pha;
     const n2 = pha.addNode('Tower basin');
     await __t.start('NODELINE', ['100,300', '400,300', '']);
-    await __t.idle();
     const lines = __t.ents((e) => e.data?.['pha.kind'] === 'line');
     const area = __t.ents((e) => e.data?.['pha.kind'] === 'area');
     const flag = __t.ents((e) => e.data?.['pha.kind'] === 'boundary');
     // erase the area
     const areaPoly = area.find((e) => e.type === 'polyline');
-    const eraseRun = __t.start('NODEERASE');
-    for (let i = 0; i < 200 && !window.app.input.pending; i++) await __t.tick(10);
+    __t.start('NODEERASE');
+    for (let i = 0; i < 200 && window.app.input.pending?.req.kind !== 'entity'; i++) await __t.tick(10);
     const s = window.app.view.toScreen({ x: 400, y: 140 });
     const r = window.app.renderer.over.getBoundingClientRect();
     return { node1: pha.reg.nodes[0], n2: n2.id, line: line && { layer: line.layer, color: line.color, linetype: line.linetype, opacity: line.opacity, pts: line.pts.length }, lines: lines.map((l) => [l.data['pha.node'], l.color, l.linetype]), area: area.map((e) => e.type), flag: flag.map((e) => e.type), areaClient: { x: r.left + s.x, y: r.top + s.y }, areaId: areaPoly?.id };
@@ -114,8 +111,8 @@ try {
   check(nodes.flag.includes('text') && nodes.flag.length >= 4, 'boundary flag with node number');
   await page.mouse.move(nodes.areaClient.x, nodes.areaClient.y);
   await page.mouse.click(nodes.areaClient.x, nodes.areaClient.y);
-  await page.keyboard.press('Enter');
   const erased = await page.evaluate(async () => {
+    window.app.run('NODESELECT');
     await __t.idle();
     return { area: __t.ents((e) => e.data?.['pha.kind'] === 'area').length, others: __t.ents((e) => e.data?.['pha.kind'] === 'line').length };
   });
@@ -194,7 +191,7 @@ try {
     const afterRedo = __t.ents((e) => e.data?.['rl.id']).length;
     return { tools, curLayer, ref1, pre, cref, g, items, before, after, afterRedo, layerColor: window.app.doc.layers.get('REDLINE')?.color };
   });
-  check(rl.tools.includes('RLCLOUD') && rl.tools.includes('RLNOTE') && rl.tools.includes('LIVESHARE') !== undefined, 'PHA Update toolbar has the redline tools');
+  check(rl.tools.includes('RLCLOUD') && rl.tools.includes('RLNOTE') && !rl.tools.some((t) => t.startsWith('NODE')), 'PHA Update toolbar has the redline tools and no node tools');
   check(rl.curLayer === 'REDLINE' && rl.layerColor === '#e0201b', 'Update draws on the red REDLINE layer');
   check(rl.ref1 === 'R-1' && rl.pre === 'R-1' && rl.cref === 'C-1', 'card suggests R-1, then re-offers the last ref, C-1 for clarifications');
   const clouds = rl.g.filter((x) => x.kind === 'cloud');
@@ -278,7 +275,10 @@ try {
     dlg.querySelector('.pha-text').value = 'Scan sheet recommendation';
     [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Tag').click();
     await run;
+    // a node tool typed in PHA Update goes on in PHA Prep
     await __t.start('NODELINE', ['100,100', '200,100', '']);
+    const wsTyped = window.pha.reg.workspace;
+    document.querySelector('.ws-btn[data-ws="update"]').click();
     await __t.idle();
     await mgr.openSheet(1);
     run = __t.start('RLCLOUD', ['100,100', '150,150']);
@@ -318,13 +318,14 @@ try {
     [...d.querySelectorAll('button')].find((b) => /export/i.test(b.textContent)).click();
     for (let i = 0; i < 400 && !saved; i++) await __t.tick(50);
     await exp;
-    return { persisted, cleanAfter, layerChanges, editLayer, updLayer, layerDirty, askText, busyShown, ws0, fresh, scanTypes, panelSheets, meta: meta && { items: meta.items.map((i) => i.ref), nodes: meta.nodes.map((n) => n.id), ws: meta.workspace }, pkg: saved?.bytes ?? null };
+    return { wsTyped, persisted, cleanAfter, layerChanges, editLayer, updLayer, layerDirty, askText, busyShown, ws0, fresh, scanTypes, panelSheets, meta: meta && { items: meta.items.map((i) => i.ref), nodes: meta.nodes.map((n) => n.id), ws: meta.workspace }, pkg: saved?.bytes ?? null };
   }, bytes);
   check(/Discard unsaved changes/.test(set.askText) && !set.busyShown, 'opening a set over unsaved work asks once, above the spinner');
   check(set.ws0 === 'update' && set.fresh, 'a new set starts empty in the last-used workspace');
   check(set.scanTypes.join() === 'image' || set.scanTypes.includes('image'), 'sheet 2 is a scan (underlay) ' + set.scanTypes);
   check(set.meta && set.meta.items.join() === 'R-1' && set.meta.nodes.join() === 'N-1' && set.meta.ws === 'update', 'register stored with the set ' + JSON.stringify(set.meta));
   check(/^PID-100-001, Page 2$|^Page 2, PID-100-001$/.test(set.panelSheets ?? ''), 'R-1 markups listed on both sheets: ' + set.panelSheets);
+  check(set.wsTyped === 'prep', 'a node tool typed in PHA Update switches to PHA Prep');
   check(!!set.pkg, 'package exported');
   check(set.persisted && set.cleanAfter, 'an edit is stored with the sheet as soon as it is read back');
   check(set.layerChanges === 2 && set.editLayer !== 'REDLINE' && set.updLayer === 'REDLINE' && !set.layerDirty, `workspace switches the current layer as a settings change (${set.editLayer} → ${set.updLayer}, ${set.layerChanges} changes, dirty=${set.layerDirty})`);

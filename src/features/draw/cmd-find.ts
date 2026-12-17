@@ -224,11 +224,17 @@ class FindPanel {
     this.app.renderer.requestRender();
   }
 
+  /** PHA highlights are found everywhere but changed and selected only in PHA Prep. */
+  private usable(e: Entity): boolean {
+    return this.app.scene.pickable?.(e) ?? true;
+  }
+
   private selectCurrent() {
     const hit = this.hits[this.cur];
     if (!hit || !this.app.doc.get(hit.id)) return;
     if (this.app.active) this.app.cancel();
     this.app.select([hit.id], false);
+    if (!this.app.selection.size) this.app.message('This object cannot be selected here.', 'warn');
   }
 
   private selectAll() {
@@ -236,7 +242,7 @@ class FindPanel {
     if (!ids.length) return;
     if (this.app.active) this.app.cancel();
     this.app.select(ids, false);
-    this.app.message(`${ids.length} object(s) selected.`);
+    this.app.message(`${this.app.selection.size} object(s) selected.`);
   }
 
   private replaceCurrent() {
@@ -246,6 +252,10 @@ class FindPanel {
     const doc = this.app.doc;
     const e = doc.get(hit.id);
     if (!e) return;
+    if (!this.usable(e)) {
+      this.app.message('PHA highlights are not changed by Replace.', 'warn');
+      return this.setCurrent((this.cur + 1) % this.hits.length, true);
+    }
     const r = replaceInField(e, hit.field, this.findIn.value, this.replIn.value, this.opts());
     if (!r) return;
     doc.tx('Replace text', () => doc.update(r.entity));
@@ -259,7 +269,7 @@ class FindPanel {
     if (!this.searched) this.search();
     const doc = this.app.doc;
     const ids = [...new Set(this.hits.map((x) => x.id))];
-    const ents = ids.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
+    const ents = ids.map((id) => doc.get(id)).filter((e): e is Entity => !!e && this.usable(e));
     const { changed, count } = replaceAllIn(ents, this.findIn.value, this.replIn.value, this.opts());
     if (!changed.length) {
       this.status.textContent = 'Nothing to replace.';

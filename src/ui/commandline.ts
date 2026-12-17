@@ -123,7 +123,7 @@ export class CommandLine {
         this.input.value = '';
         this.hideAc();
       } else {
-        this.app.cancel();
+        this.app.escape();
         this.input.blur();
       }
       return;
@@ -246,8 +246,7 @@ export class CommandLine {
       }
       if (inField || isCmd || e.altKey) return;
       if (e.key === 'Escape') {
-        closeMenu();
-        app.cancel();
+        if (!closeMenu()) app.escape();
         return;
       }
       if (e.key === 'Delete' && !app.input.pending && app.selection.size) {

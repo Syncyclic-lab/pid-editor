@@ -17,7 +17,7 @@ src/
   features/  draw/, modify/
   pid/       layers.ts (standard P&ID layers), library/ (symbols + panel), smart/ (P&ID tools)
   pha/       PHA workspaces: register.ts (PhaStore: nodes, R-/C- items), styles.ts (60 node styles),
-             tools.ts (node + redline commands), tag-card.ts, panel.ts, workspace.ts, persistence.ts
+             tools.ts (node + redline commands), prep.ts (PHA Prep mode), tag-card.ts, panel.ts, workspace.ts, persistence.ts
   live/      live view: protocol.ts (messages, ChangeTracker), transport.ts (Trystero / local),
              host.ts (LIVESHARE), viewer.ts (#live= boot path)
   sheets/    drawing sets: store.ts (IndexedDB), manager.ts (SheetManager), navigator.ts, tabs.ts,
@@ -118,6 +118,11 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
 * Node graphics carry `data['pha.node' | 'pha.kind' | 'pha.id']` on the `PHA-NODES` layer; redline markups carry
   `data['rl.id' | 'rl.kind' | 'rl.type' | 'rl.ref' | 'rl.node']` on `REDLINE`. The panel indexes these per sheet.
 * Workspaces set `body.dataset.workspace`; Prep / Update hide the ribbon and show `.pha-toolbar`.
+* `prep.ts` sets the app's `PickScope` (`App.setScope`): what can be picked (node graphics in Prep, everything else in the
+  other workspaces; applied in `Scene.isSelectable` and `App.pickable`), which objects are picked together, how a grip moves a
+  group, and which commands are refused. A new command that only looks or exports must be added to `PREP_COMMANDS`.
+* Prep tools draw one highlight per command run (one undo step); on `command-end` the active tool is started again once the
+  command queue and the sheet manager are idle.
 
 ## Live view (`live/`)
 * The host (`LIVESHARE`) joins a Trystero room (`appId 'pid-studio-live'`, room and password from the link

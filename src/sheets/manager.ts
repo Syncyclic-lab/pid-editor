@@ -132,6 +132,11 @@ export class SheetManager {
     return job;
   }
 
+  /** Resolves when the sheet switches and other set operations asked for so far are done. */
+  settled(): Promise<unknown> {
+    return this.queue;
+  }
+
   // ------------------------------------------------------------ open / close
   /** Open a (multi-page) PDF as a drawing set. Returns false when cancelled. */
   openFile(file: File): Promise<boolean> {

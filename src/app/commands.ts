@@ -50,6 +50,8 @@ export interface PointOpts {
   noSnap?: boolean;
   /** Entity ids excluded from snapping while this request is active. */
   excludeSnap?: Iterable<string>;
+  /** Pressing for the previous point, dragging and releasing answers this one too. */
+  drag?: boolean;
 }
 
 export interface SelectOpts {
@@ -93,6 +95,8 @@ export interface NumberOpts {
 
 export class CommandContext {
   cancelled = false;
+  /** The user has answered at least one prompt (picked a point, an object, an option). */
+  answered = false;
   private cleanups: (() => void)[] = [];
 
   constructor(

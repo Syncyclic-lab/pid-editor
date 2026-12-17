@@ -485,7 +485,8 @@ export function registerBuiltins(app: App) {
         }
         const accept = ctx.app.importers.flatMap((i) => i.exts).join(',');
         const [f] = await pickFile(accept);
-        if (f) await ctx.app.openFile(f, 'open');
+        // not awaited: opening a sheet waits for the running command, which must not be this one
+        if (f) void ctx.app.openFile(f, 'open');
       },
     },
     {

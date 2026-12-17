@@ -31,7 +31,10 @@ export function registerSheets(app: App, shell: Shell) {
   window.sheets = mgr;
 
   const openPdf = async () => {
-    if (app.doc.dirty && app.doc.entities.size && !mgr.attached && !(await confirmDialog('Open drawing set', 'Discard unsaved changes to the current drawing?', 'Discard', true))) return;
+    if (app.doc.dirty && app.doc.entities.size && !mgr.attached) {
+      if (!(await confirmDialog('Open drawing set', 'Discard unsaved changes to the current drawing?', 'Discard', true))) return;
+      app.discardConfirmed = app.doc.revision; // not asked again when the file opens
+    }
     const [f] = await pickFile('.pdf');
     if (f) await app.openFile(f, 'open');
   };
@@ -150,13 +153,15 @@ export function registerSheets(app: App, shell: Shell) {
   app.sheetScope = { active: () => !!mgr.set && mgr.attached, docs: () => mgr.sheetDocs() };
 
   // ------------------------------------------------------------ commands
+  // Opening a sheet first waits for the running command to end, so commands that open one do not
+  // wait for it (they would wait for each other for ever).
   app.register({ name: 'SHEETS', aliases: ['SHEETSET', 'SSM', 'BINDER'], label: 'Sheets', icon: ICON_SET, description: 'Show the drawing-set sheet navigator (search by drawing number, title or tag)', run: () => showNavigator() });
-  app.register({ name: 'SHEETOPEN', aliases: ['OPENSET', 'PDFSET'], label: 'Open PDF Set', icon: ICON_SET, repeatable: false, description: 'Open a multi-page P&ID PDF as a drawing set', run: () => openPdf() });
+  app.register({ name: 'SHEETOPEN', aliases: ['OPENSET', 'PDFSET'], label: 'Open PDF Set', icon: ICON_SET, repeatable: false, description: 'Open a multi-page P&ID PDF as a drawing set', run: () => void openPdf() });
   app.register({ name: 'SHEETEXPORT', aliases: ['SETEXPORT', 'EXPORTSET'], label: 'Export Set', icon: ICON_EXPORT_SET, repeatable: false, description: 'Export the current sheet, the modified sheets, or the full updated PDF package', run: () => exportSet() });
   app.register({ name: 'SHEETNEXT', aliases: ['NEXTSHEET'], label: 'Next Sheet', shortcut: 'Ctrl+PageDown (tabs)', description: 'Go to the next sheet of the set', run: () => mgr.step(1) });
   app.register({ name: 'SHEETPREV', aliases: ['PREVSHEET'], label: 'Previous Sheet', shortcut: 'Ctrl+PageUp (tabs)', description: 'Go to the previous sheet of the set', run: () => mgr.step(-1) });
-  app.register({ name: 'SHEETSETTINGS', aliases: ['SETIMPORT'], label: 'Set Import Settings', description: 'Import settings for sheets of the open drawing set', run: () => importSettings() });
-  app.register({ name: 'SHEETCLOSE', aliases: ['CLOSESET'], label: 'Close Set', description: 'Close the drawing set (edits stay stored in this browser)', run: () => mgr.close(false) });
+  app.register({ name: 'SHEETSETTINGS', aliases: ['SETIMPORT'], label: 'Set Import Settings', description: 'Import settings for sheets of the open drawing set', run: () => void importSettings() });
+  app.register({ name: 'SHEETCLOSE', aliases: ['CLOSESET'], label: 'Close Set', description: 'Close the drawing set (edits stay stored in this browser)', run: () => void mgr.close(false).catch((e) => app.reportError(e)) });
   app.register({
     name: 'SHEETGOTO',
     aliases: ['GOTOSHEET', 'GOSHEET'],
@@ -176,8 +181,8 @@ export function registerSheets(app: App, shell: Shell) {
         ctx.print(`No sheet matches "${q}".`);
         return;
       }
-      await mgr.openSheet(target.page);
-      ctx.print(`Opened ${sheetName(target)}.`);
+      const { page } = target;
+      void mgr.openSheet(page).then(() => mgr.active === page && app.message(`Opened ${sheetName(mgr.sheet(page)!)}.`), (e) => app.reportError(e));
     },
   });
 

@@ -79,9 +79,6 @@ body[data-workspace='prep'] .pha-toolbar {
   font: 11px var(--font);
   cursor: pointer;
 }
-.pha-tool.icon {
-  min-width: 34px;
-}
 .pha-tool:hover {
   background: var(--panel2);
   border-color: var(--border);
@@ -89,6 +86,17 @@ body[data-workspace='prep'] .pha-toolbar {
 .pha-tool.running {
   background: var(--panel3);
   border-color: var(--accent);
+}
+body[data-workspace='prep'] .pha-tool.running {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #fff;
+}
+/* the drawing is locked in PHA Prep: nothing that would change it */
+body[data-workspace='prep'] .ab-offer,
+body[data-workspace='prep'] .draw-find-row:has(.draw-find-repl),
+body[data-workspace='prep'] :is(.draw-find-replace, .draw-find-replace-all, .draw-find-select, .draw-find-select-all) {
+  display: none;
 }
 body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
   color: #ff6b61;

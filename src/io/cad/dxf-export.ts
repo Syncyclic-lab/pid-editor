@@ -772,6 +772,8 @@ class DxfWriter {
       })
       .filter((l) => l.length >= 3);
     if (!loops.length) return this.skip('hatch (no boundary)');
+    // DXF has no see-through fill here: it would cover the pipe and the node number (the outline stays)
+    if (e.data?.['pha.id'] && (e.opacity ?? 1) < 1) return this.skip('PHA highlight fill');
     const solid = e.pattern.toUpperCase() === 'SOLID';
     const s = this.doc.settings;
     const scale = (e.patternScale || 1) * (s.symbolScale || 1);

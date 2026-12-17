@@ -3,6 +3,8 @@ export const PHA_ICONS = {
   node: '<circle cx="12" cy="12" r="7"/><path d="M12 9v6M9 12h6"/>',
   hline: '<path d="M3 15c4-6 8 2 12-4l6-3" stroke-width="5" opacity=".45"/><path d="M3 15c4-6 8 2 12-4l6-3"/>',
   harea: '<rect x="4" y="5" width="16" height="14" rx="2" fill="currentColor" fill-opacity=".2" stroke-dasharray="3 2"/>',
+  select: '<path d="M5 3l14 8-6 2-2 6z"/>',
+  label: '<rect x="4" y="8" width="16" height="8" rx="1"/><path d="M8 12h8"/>',
   flag: '<path d="M6 21V4"/><path d="M6 4h11l-2 3.5 2 3.5H6"/>',
   erase: '<path d="M4 15l7-7 7 7-4 4H8z"/><path d="M10 19h10"/>',
   cloud: '<path d="M6 17a3 3 0 0 1 0-6 4 4 0 0 1 7-3 3.5 3.5 0 0 1 6 2 3 3 0 0 1-1 7z"/>',

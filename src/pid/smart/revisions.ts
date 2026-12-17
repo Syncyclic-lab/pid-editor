@@ -378,15 +378,13 @@ function installAutoBaseline(app: App) {
     if (doc.readOnly) return;
     const src = doc.info.source;
     if (src !== 'dwg' && src !== 'dxf' && src !== 'pdf') return;
-    if (readBaseline(doc) || !doc.entities.size || doc.canUndo()) return;
-    if (app.active) {
+    if (readBaseline(doc) || !doc.entities.size || !doc.untouched) return;
+    // (a command still waiting for input, such as a PHA Prep tool that stays on, is no obstacle)
+    if (app.active && !app.input.pending) {
       waiting = true; // retry when the running command ends
       return;
     }
-    const clean = !doc.dirty;
-    doc.tx('Capture baseline', () => captureBaseline(doc));
-    doc.clearHistory();
-    if (clean) doc.savedRevision = doc.revision;
+    doc.silently(() => captureBaseline(doc));
     app.message(`Change-tracking baseline captured (${doc.entities.size} objects). Use CHANGES to review edits, AUTOCLOUD to cloud them.`);
   };
   app.doc.on('change', (ch) => {
