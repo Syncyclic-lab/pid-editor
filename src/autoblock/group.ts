@@ -3,10 +3,10 @@
 // Parts that stay are left exactly as they are: only what comes in or goes out is transformed.
 
 import { transformEntity } from '../core/entity-utils';
-import { matApply, matApplyVec, matInvert, matScaleFactor } from '../core/geom';
-import type { AttDef, AttribVal, BlockDef, Entity, InsertEnt, MTextEnt, NewEntity, TextEnt } from '../core/types';
+import { type Vec2, matApply, matApplyVec, matInvert, matScaleFactor } from '../core/geom';
+import type { AttDef, AttribVal, BlockDef, Entity, InsertEnt, NewEntity } from '../core/types';
 import type { Drawing } from '../core/document';
-import { GROUPED, explodeInsert, insertMatrix } from '../pid/library/logic';
+import { GROUPED, explodeInsert, freeGroupName, insertMatrix } from '../pid/library/logic';
 import { layoutMText } from '../render/flatten';
 import { textAttr } from './apply';
 
@@ -17,34 +17,16 @@ const isPha = (e: Entity) => Object.keys(e.data ?? {}).some((k) => k.startsWith(
 export const isGroup = (e: Entity | undefined): e is InsertEnt => e?.type === 'insert' && !isPha(e);
 
 /** Can become part of a group. */
-export const canJoin = (e: Entity, group: InsertEnt) => e.id !== group.id && !isPha(e);
-
-/**
- * The definition this group may change: its own, or a copy under a new name when other groups look
- * like it, or when it is a symbol that will be placed again.
- */
-export function ownDefinition(doc: Pick<Drawing, 'blocks' | 'entities'>, ins: InsertEnt, def: BlockDef): BlockDef {
-  let uses = 0;
-  const count = (e: Entity) => e.type === 'insert' && e.block === def.name && uses++;
-  for (const e of doc.entities.values()) if (e.id !== ins.id) count(e);
-  for (const b of doc.blocks.values()) b.entities.forEach(count);
-  if (def.auto && !uses) return def;
-  const taken = new Set([...doc.blocks.keys()].map((n) => n.toUpperCase()));
-  const stem = def.name.replace(/-\d+$/, '');
-  let n = 1;
-  while (taken.has(`${stem}-${n}`.toUpperCase())) n++;
-  return { ...def, name: `${stem}-${n}`, auto: true };
-}
+export const canJoin = (e: Entity, group?: InsertEnt) => e.id !== group?.id && !isPha(e);
 
 /** A text that reads like a tag: P-101, HV 2034A. */
 const TAG_LIKE = /^[A-Z]{1,5}[\s-]?\d{2,5}[A-Z]?$/;
 
-/** Texts that fit an attribute, one per line. Wrapped text does not: it stays a text in the group. */
+/** A text as attributes, one per line as it is drawn: wrapped text is no exception. */
 function attributeLines(e: Entity) {
   if (e.type !== 'text' && e.type !== 'mtext') return null;
-  const n = e.text.split(/\r?\n/).length;
-  if (e.type === 'mtext' && layoutMText(e as MTextEnt).length !== n) return null;
-  return Array.from({ length: n }, (_, i) => textAttr(e as TextEnt | MTextEnt, i)).filter((a) => a.value.trim());
+  const lines = e.type === 'text' ? e.text.split(/\r?\n/).map((_, i) => textAttr(e, i)) : layoutMText(e).map((l) => ({ value: l.text, p: l.p, height: e.height, rot: e.rot, align: l.align, valign: 'baseline' as const, widthFactor: undefined }));
+  return lines.filter((a) => a.value.trim());
 }
 
 /** The group with more in it. `colorOf` gives the color something is drawn in. */
@@ -79,10 +61,24 @@ export function addToGroup(ins: InsertEnt, def: BlockDef, ents: Entity[], colorO
     while (ids.has(e.id));
     ids.add(e.id);
     delete e.z;
+    // (what is on layer 0 would take the color of the group)
+    if (src.layer === '0' && !src.color && colorOf(src) !== colorOf(ins)) e.color = colorOf(src);
     if (e.type === 'insert') e.data = { ...e.data, [GROUPED]: '1' };
     ((src.z ?? 0) < (ins.z ?? 0) ? under : over).push(e);
   }
   return { def: { ...def, entities: [...under, ...def.entities, ...over], attdefs }, ins: { ...ins, block: def.name, attribs } };
+}
+
+/** A new group made of these, with `at` as the point it is placed by. It looks exactly like they did. */
+export function makeGroup(doc: Pick<Drawing, 'blocks'>, ents: Entity[], at: Vec2, colorOf: (e: Entity) => string | undefined): { def: BlockDef; ins: InsertEnt } {
+  // on the layer most of it is on (things on layer 0 would take the look of any other)
+  const shapes = ents.filter((e) => e.type !== 'text' && e.type !== 'mtext');
+  const count = new Map<string, number>();
+  for (const e of shapes.length ? shapes : ents) count.set(e.layer, (count.get(e.layer) ?? 0) + 1);
+  const layer = count.has('0') ? '0' : [...count].sort((a, b) => b[1] - a[1])[0][0];
+  const name = freeGroupName(doc, 'GROUP');
+  const z = Math.min(...ents.map((e) => e.z ?? 0));
+  return addToGroup({ id: '', type: 'insert', layer, block: name, p: at, sx: 1, sy: 1, rot: 0, attribs: [], z }, { name, base: { x: 0, y: 0 }, entities: [], attdefs: [], auto: true }, ents, colorOf);
 }
 
 export interface Part {

@@ -185,6 +185,9 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
 * `autoblock/group.ts` + `group-tools.ts`: `GROUPADD` and `GROUPREMOVE` (Add / Remove beside a picked group). They change only
   that group: `ownDefinition` copies a definition that others use, or that is not `auto`. Added texts become attributes, added
   symbols stay nested inserts marked `data['grp.in']`, which `groupedSymbols` finds for tag lists, numbering and search.
+* `GROUP` (Ctrl+G, Group beside several picked things) makes a new group with `makeGroup`. All text that joins a group, when it
+  is made, with Add or in Edit Group, becomes an attribute; wrapped text gives one per drawn line. `innerAttribs` lists the tags
+  of symbols inside a group so they can be edited too. The dialog for a reusable library symbol, `BLOCK`, is "Create Symbol".
 * `GROUPREMOVE` swaps the group for its parts (`doc.silently`) while it is open; `closeOpenGroups` (an `openTransform`)
   puts the group back in a drawing that was saved in between.
 

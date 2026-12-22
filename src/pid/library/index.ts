@@ -1,5 +1,6 @@
 import type { App } from '../../app/app';
 import type { Shell } from '../../ui/shell';
+import { hasAttribs } from './logic';
 import { installAttDisp, registerBlockTools, setEditTarget } from './blocks';
 import { LIB_ICONS } from './icons';
 import './library.css';
@@ -43,7 +44,7 @@ export function registerPidLibrary(app: App, shell: Shell) {
 
   // Double-click a symbol with attributes: edit its attributes.
   app.editors.push((e) => {
-    if (e.type !== 'insert' || !e.attribs?.length) return false;
+    if (e.type !== 'insert' || !hasAttribs((n) => app.doc.blocks.get(n), e)) return false;
     setEditTarget(e.id);
     void app.run('ATTEDIT');
     return true;
@@ -82,7 +83,7 @@ export function registerPidLibrary(app: App, shell: Shell) {
     });
   }
   shell.addGroup('pid', 'blocks', 'Groups');
-  shell.addButton('pid', 'blocks', { cmd: 'BLOCK', size: 'lg', label: 'Create Group' });
+  shell.addButton('pid', 'blocks', { cmd: 'BLOCK', size: 'lg', label: 'Create Symbol' });
   shell.addButton('pid', 'blocks', { cmd: 'BREDEFINE', label: 'Redefine' });
   shell.addButton('pid', 'blocks', { cmd: 'ATTEDIT', label: 'Edit Attributes' });
   shell.addButton('pid', 'blocks', { cmd: 'PURGE' });
@@ -90,7 +91,7 @@ export function registerPidLibrary(app: App, shell: Shell) {
   shell.addButton('pid', 'sheet', { cmd: 'TITLEBLOCK', size: 'lg' });
 
   shell.addButton('insert', 'block', { cmd: 'INSERT', size: 'lg' });
-  shell.addButton('insert', 'block', { cmd: 'BLOCK', size: 'lg', label: 'Create Group' });
+  shell.addButton('insert', 'block', { cmd: 'BLOCK', size: 'sm', label: 'Create Symbol' });
   shell.addButton('insert', 'block', { cmd: 'ATTDEF', label: 'Define Attributes' });
   shell.addButton('insert', 'block', { cmd: 'EATTEDIT', label: 'Edit Attributes' });
   shell.addButton('insert', 'block', { cmd: 'ATTSYNC', label: 'Sync Attributes' });

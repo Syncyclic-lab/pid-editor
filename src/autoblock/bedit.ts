@@ -3,6 +3,7 @@
 // editable texts showing the reference's values. Saving rebuilds the definition (in block space),
 // restores the reference with the same id and refreshes the other references' attributes.
 
+import { addToGroup } from './group';
 import type { App } from '../app/app';
 import type { CommandContext } from '../app/commands';
 import type { Drawing } from '../core/document';
@@ -188,12 +189,15 @@ export function registerBlockEditor(app: App, shell: Shell) {
     }
     const geo = working.filter((e) => !e.data?.attdef);
     if (!geo.length && !(await confirmDialog('Empty group', `Group ${s.def.name} has no objects left. Save it anyway?`, 'Save'))) return;
-    const { def, values } = closeDefinition(s.def, s.ins, working);
+    // text written while the group was open can be edited like the rest of its texts
+    const written = working.filter((e) => !isTemp(e, s.id) && !e.data?.attdef && (e.type === 'text' || e.type === 'mtext'));
+    const closed = closeDefinition(s.def, s.ins, working.filter((e) => !written.includes(e)));
+    const { def, ins } = addToGroup({ ...s.ins, attribs: buildAttribs(closed.def, closed.values, s.ins) }, closed.def, written, (e) => e.color ?? doc.layerOf(e).color);
     let synced = 0;
     doc.tx(`Save group ${def.name}`, () => {
       doc.removeMany(working.map((e) => e.id));
       doc.setBlock(def);
-      doc.add({ ...s.ins, attribs: buildAttribs(def, values, s.ins) } as any);
+      doc.add(ins);
       for (const e of [...doc.entities.values()]) {
         if (e.type !== 'insert' || e.block !== def.name || e.id === s.ins.id) continue;
         doc.update({ ...e, attribs: syncAttribs(def, e) });
