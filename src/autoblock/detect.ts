@@ -49,6 +49,8 @@ export interface Detection {
   cloud?: CloudPath;
   /** Matched library / legend symbol name. */
   match?: string;
+  /** The match came from the drawing's own legend. */
+  legend?: boolean;
   /** Where loose pipes and signal lines end on the object (its connection points). */
   ports?: Vec2[];
 }
@@ -103,9 +105,11 @@ const TAG_RE = /^(?:\d{3,4}\s*-\s*|\d{1,4})?[A-Z]{1,5}\s*-?\s*\d{1,6}(?:-\d{1,6}
 const FUNC_RE = /^[A-Z]{1,5}$/i;
 const LOOP_RE = /^\d{1,6}[A-Z]?$/i;
 
-/** Words before a number that make a reference, not a tag; and one-letter codes (A2: a pipe class). */
-const NOT_TAG_RE = /^(?:(?:NOTE|UNIT|SHEET|SHT|DWG|REV|TYPE|LINE|AREA|ZONE|CLASS|CL|SCH|ITEM|PT|NO|PAGE)\s*-?\s*\d+[A-Z]?|[A-Z]\d)$/i;
+/** Words before a number that make a reference, not a tag; and one-letter codes (A2: a pipe class; P1 is a pump). */
+const NOT_TAG_RE = /^(?:(?:NOTE|UNIT|SHEET|SHT|DWG|REV|TYPE|LINE|AREA|ZONE|CLASS|CL|SCH|ITEM|NO|PAGE|HWY)\s*-?\s*\d+[A-Z]?|[A-OQ-Z]\d)$/i;
 const isTagText = (s: string) => TAG_RE.test(s) && !NOT_TAG_RE.test(s);
+/** An equipment tag on its own: 100V01, TK-12A. */
+const EQUIP_TAG_RE = /^\d{0,4}-?(?:TK|T|V|D|DR|C|E|HE|HX|EX|R|F|S|H|B|K)-?\d{1,5}[A-Z]?$/;
 /** A nominal size: 6", 3/4", 1 1/2'', 6"x4". */
 const SIZE_RE = /^\d+(?:[ -]\d+\/\d+|\/\d+)?\s*(?:"|''|\u201d)(?:\s*x\s*\d+(?:[ -]\d+\/\d+|\/\d+)?\s*(?:"|''|\u201d))?$/i;
 
@@ -183,6 +187,13 @@ function arcPieces(items: Item[], unit: number): Piece[] {
   return out;
 }
 
+/** Scallops of about one size: a cramped one in a corner (one in ten) does not count. */
+function evenRadii(segs: Piece['segs'], ratio = 4): boolean {
+  const rs = segs.map((s) => s.r).sort((a, b) => a - b);
+  const cut = Math.floor(rs.length * 0.1);
+  return rs[rs.length - 1 - cut] <= rs[cut] * ratio;
+}
+
 const reversePiece = (segs: Piece['segs']) => segs.map((s) => ({ a: s.b, b: s.a, bulge: -s.bulge, r: s.r })).reverse();
 
 function detectClouds(items: Item[], unit: number): { det: Detection; used: Item[] }[] {
@@ -216,8 +227,7 @@ function detectClouds(items: Item[], unit: number): { det: Detection; used: Item
   const out: { det: Detection; used: Item[] }[] = [];
   const accept = (segs: Piece['segs'], used: Item[]) => {
     if (segs.length < 5) return;
-    const rs = segs.map((s) => s.r);
-    if (Math.max(...rs) > Math.min(...rs) * 4) return;
+    if (!evenRadii(segs)) return;
     const pts = segs.map((s) => s.a);
     const box = boxOfItems(used);
     out.push({
@@ -255,6 +265,119 @@ function detectClouds(items: Item[], unit: number): { det: Detection; used: Item
       tail = segs[segs.length - 1].b;
     }
   });
+  const claimed = new Set(out.flatMap((c) => c.used));
+  out.push(...gappyClouds(pieces.filter((pc) => !claimed.has(pc.it) && !closedPiece(pc)), items.filter((it) => (it.e.type === 'line' && it.len <= 1.5 * unit) || (it.e.type === 'hatch' && it.curves.length > 4 && it.size <= 6 * unit)), unit));
+  return out;
+}
+
+/** Widest break in a cloud (paper mm): where a revision triangle or a line stands in front of it. */
+const CLOUD_GAP = 4;
+/** The same between two long runs of scallops. */
+const CLOUD_GAP_RUNS = 8;
+
+/**
+ * Clouds whose scallops do not all meet: each end is paired with the nearest free one across a short
+ * break. What is left must look like a cloud: many scallops of one size, all bulging to the same side,
+ * going round and coming back. `ticks` are what some clouds have in the breaks: short strokes, and scallops drawn as a filled shape.
+ */
+function gappyClouds(pieces: Piece[], ticks: Item[], unit: number): { det: Detection; used: Item[] }[] {
+  const out: { det: Detection; used: Item[] }[] = [];
+  if (pieces.length < 3) return out;
+  const reach = CLOUD_GAP * unit;
+  const ends = pieces.flatMap((pc) => [pc.segs[0].a, pc.segs[pc.segs.length - 1].b]);
+  const look = pieces.map((pc) => `${pc.it.e.layer}|${pc.it.e.color}`);
+  const grid = new Grid(reach);
+  ends.forEach((p, k) => grid.add(k, { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }));
+  const mate = new Map<number, { k: number; d: number }>();
+  const pair = (from: number[], reach: number) => {
+    const ok = new Set(from);
+    const pairs: { a: number; b: number; d: number }[] = [];
+    for (const a of from) {
+      const p = ends[a];
+      for (const b of grid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, reach)) {
+        if (b <= a || !ok.has(b) || a >> 1 === b >> 1 || look[a >> 1] !== look[b >> 1]) continue;
+        const d = Math.hypot(ends[b].x - p.x, ends[b].y - p.y);
+        if (d <= reach) pairs.push({ a, b, d });
+      }
+    }
+    for (const { a, b, d } of pairs.sort((p, q) => p.d - q.d)) {
+      if (mate.has(a) || mate.has(b)) continue;
+      mate.set(a, { k: b, d });
+      mate.set(b, { k: a, d });
+    }
+  };
+  pair(ends.map((_, k) => k), reach);
+  // runs of many scallops may be further apart
+  const runLength = (end: number) => {
+    let n = 0;
+    for (let at = end; n < pieces.length; at = mate.get(at ^ 1)!.k) {
+      n += pieces[at >> 1].segs.length;
+      if (!mate.has(at ^ 1)) break;
+    }
+    return n;
+  };
+  pair(ends.map((_, k) => k).filter((k) => !mate.has(k) && runLength(k) >= 8), CLOUD_GAP_RUNS * unit);
+  const tickGrid = new Grid(reach);
+  ticks.forEach((t, k) => tickGrid.add(k, t.box));
+  /** What is drawn in a break from a to b, in the cloud's own colour. */
+  const inBreak = (a: Vec2, b: Vec2, color: Entity['color']) => {
+    const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const r = Math.hypot(a.x - b.x, a.y - b.y) / 2 + 0.3 * unit;
+    return [...tickGrid.query({ minX: m.x, minY: m.y, maxX: m.x, maxY: m.y }, r)]
+      .map((k) => ticks[k])
+      .filter((t) => t.e.color === color && Math.hypot(boxCenter(t.box).x - m.x, boxCenter(t.box).y - m.y) <= r);
+  };
+  const done = new Set<number>();
+  for (let i = 0; i < pieces.length; i++) {
+    if (done.has(i)) continue;
+    // to the start of an open run (or once round a closed one), then along it
+    let at = 2 * i;
+    for (let n = 0; n < pieces.length; n++) {
+      const m = mate.get(at);
+      if (!m || m.k >> 1 === i) break;
+      at = m.k ^ 1;
+    }
+    const first = at;
+    const segs: Piece['segs'] = [];
+    const its: Item[] = [];
+    let gaps = 0;
+    let widest = 0;
+    const span = (a: Vec2, b: Vec2, d: number) => {
+      if (d <= TOL * unit) return d;
+      let left = d;
+      for (const t of inBreak(a, b, pieces[i].it.e.color)) {
+        if (!its.includes(t)) its.push(t);
+        left -= t.size;
+      }
+      return Math.max(0, left);
+    };
+    for (;;) {
+      const k = at >> 1;
+      if (done.has(k)) break;
+      done.add(k);
+      its.push(pieces[k].it);
+      segs.push(...(at & 1 ? reversePiece(pieces[k].segs) : pieces[k].segs));
+      const m = mate.get(at ^ 1);
+      if (!m) break;
+      gaps += span(ends[at ^ 1], ends[m.k], m.d);
+      widest = Math.max(widest, m.d);
+      at = m.k;
+    }
+    if (segs.length < 8 || !evenRadii(segs, 8)) continue;
+    const s0 = segs[0].a;
+    const s1 = segs[segs.length - 1].b;
+    const open = at === first ? 0 : Math.hypot(s1.x - s0.x, s1.y - s0.y);
+    const length = segs.reduce((n, s) => n + Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y), 0);
+    if (gaps + (open ? span(s1, s0, open) : 0) > 0.25 * length) continue;
+    const left = segs.filter((s) => s.bulge > 0).length;
+    if (Math.max(left, segs.length - left) < 0.85 * segs.length) continue;
+    const box = boxOfItems(its);
+    if (Math.min(box.maxX - box.minX, box.maxY - box.minY) < 3 * unit) continue;
+    const det: Detection = { kind: 'cloud', ids: its.map((u) => u.e.id), box, attrs: [], name: 'REVISION CLOUD' };
+    // closed up only over breaks too small to see; wider ones stay as drawn
+    if (Math.max(widest, open) <= 0.5 * unit) det.cloud = { pts: segs.map((s) => s.a), bulges: segs.map((s) => s.bulge) };
+    out.push({ det, used: its });
+  }
   return out;
 }
 
@@ -320,7 +443,9 @@ function markArcCircles(items: Item[], tol: number, unit: number) {
   for (const g of groups) {
     // a bubble may be broken where its lettering crosses the outline
     const broken = g.its.length >= 3 && g.sweep >= TAU * 0.72 && g.r >= INST_R[0] * unit && g.r <= INST_R[1] * unit;
-    if ((g.sweep < TAU * 0.97 && !broken) || g.sweep > TAU * 1.5) continue;
+    // or open where a line runs in to its centre (a pump casing)
+    const open = g.sweep >= TAU * 0.9 && g.r >= INST_R[0] * unit && g.r <= INST_R[1] * unit;
+    if ((g.sweep < TAU * 0.97 && !broken && !open) || g.sweep > TAU * 1.5) continue;
     for (const it of g.its) it.circle = { c: g.c, r: g.r };
     g.its[0].circleRep = true;
   }
@@ -510,20 +635,25 @@ function squareCells(items: Item[], tol: number, unit: number): Cell[] {
     for (const it of its) claimed.add(it);
     out.push({ kind, items: its });
   };
-  /** Are all four sides of the box drawn? */
-  const sides = (b: BBox) => {
+  /** Are all four sides of the box drawn? `part`: the share of each side that must be there. */
+  const sides = (b: BBox, part = 1) => {
     const segs = near(b).flatMap((it) => it.curves).filter((c) => c.k === 'seg') as Extract<Item['curves'][0], { k: 'seg' }>[];
     const covered = (at: number, lo: number, hi: number, u: 'x' | 'y', v: 'x' | 'y') => {
       const runs = segs.filter((s) => Math.abs(s.a[v] - at) <= tol && Math.abs(s.b[v] - at) <= tol).map((s) => [Math.min(s.a[u], s.b[u]), Math.max(s.a[u], s.b[u])]).sort((p, q) => p[0] - q[0]);
       let end = lo;
-      for (const [a, z] of runs) if (a <= end + tol) end = Math.max(end, z);
-      return end >= hi - tol;
+      let gaps = 0;
+      for (const [a, z] of [...runs, [hi, hi]]) {
+        if (Math.min(a, hi) > end + tol) gaps += Math.min(a, hi) - end;
+        end = Math.max(end, z);
+      }
+      return gaps <= (1 - part) * (hi - lo);
     };
     return covered(b.minY, b.minX, b.maxX, 'x', 'y') && covered(b.maxY, b.minX, b.maxX, 'x', 'y') && covered(b.minX, b.minY, b.maxY, 'y', 'x') && covered(b.maxX, b.minY, b.maxY, 'y', 'x');
   };
   for (const it of items) {
     const c = it.circle && !it.circleRep ? null : bubbleCircle(it, unit);
-    if (c && sides(circleBox(c))) claim('bubble', circleBox(c));
+    // (a stroke of a side can be missing: round a bubble the rest is proof enough)
+    if (c && sides(circleBox(c), 0.7)) claim('bubble', circleBox(c));
   }
   // any horizontal stroke may be the top or the bottom of a square
   const squares = items.flatMap((it) =>
@@ -601,7 +731,10 @@ function bubbleLink(a: Item, b: Item, tol: number, unit: number): boolean {
     const L = Math.hypot(cv.b.x - cv.a.x, cv.b.y - cv.a.y);
     if (L < 1e-9) return false;
     const off = Math.abs((cv.b.y - cv.a.y) * (c.c.x - cv.a.x) - (cv.b.x - cv.a.x) * (c.c.y - cv.a.y)) / L;
-    return off >= 0.85 * c.r && distPointSeg(c.c, cv.a, cv.b) <= c.r + 2 * tol;
+    if (off < 0.85 * c.r || distPointSeg(c.c, cv.a, cv.b) > c.r + 2 * tol) return false;
+    // touching the middle of a stroke as long as the bubble is wide: the side of a square beside it
+    const t = ((c.c.x - cv.a.x) * (cv.b.x - cv.a.x) + (c.c.y - cv.a.y) * (cv.b.y - cv.a.y)) / (L * L);
+    return Math.abs(L - 2 * c.r) > 2 * tol || Math.abs(t - 0.5) > 0.1;
   });
   return !tangent;
 }
@@ -649,9 +782,23 @@ function components(idx: number[], items: Item[], tol: number, unit: number): nu
   const dsu = new DSU(idx.length);
   const grid = new Grid(5 * unit);
   for (const i of idx) grid.add(i, items[i].box);
+  // what lies inside a bubble (its divider) belongs to the bubble alone, also where it reaches the
+  // outline and touches the neighbour there
+  const bubble = new Map<number, { c: Vec2; r: number }>();
+  for (const i of idx) {
+    const c = items[i].circle && !items[i].circleRep ? null : bubbleCircle(items[i], unit);
+    if (c) for (const j of grid.query(circleBox(c), tol)) if (!circleOf(items[j]) && items[j].curves.every((v) => v.k === 'seg' && [v.a, v.b].every((p) => Math.hypot(p.x - c.c.x, p.y - c.c.y) <= c.r + tol))) bubble.set(j, c);
+  }
+  const apart = (i: number, j: number) => {
+    const c = bubble.get(i);
+    if (!c) return false;
+    const d = bubble.get(j) ?? circleOf(items[j]);
+    return !d || Math.hypot(d.c.x - c.c.x, d.c.y - c.c.y) > tol;
+  };
   for (const i of idx) {
     for (const j of grid.query(items[i].box, tol)) {
       if (j <= i || !pos.has(j)) continue;
+      if (apart(i, j) || apart(j, i)) continue;
       if (itemsTouch(items[i], items[j], tol) && !bubbleLink(items[i], items[j], tol, unit) && !twinOutlines(items[i], items[j], tol, unit) && !beyond(i, j) && !beyond(j, i)) {
         dsu.union(pos.get(i)!, pos.get(j)!);
       }
@@ -737,6 +884,13 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     unit,
     isLong,
   );
+  // a vessel whose wall is interrupted where a nozzle or its lettering sits on it
+  const walls = brokenVessels(geo.filter((k) => items[k].kind === 'open' && !items[k].circle && !dashed(items[k].e)), items, tol, unit, isLong);
+  // (a head and its seam close on their own: they are part of the vessel)
+  for (const w of walls) {
+    for (const lp of loops.filter((l) => l.some((k) => w.includes(k)))) loops.splice(loops.indexOf(lp), 1);
+    loops.push(w);
+  }
   // skid limits, battery limits and area boxes hold piping: their border is not equipment
   const areas = areaOutlines(
     geo.filter((k) => items[k].kind === 'closed' && items[k].e.type === 'polyline' && items[k].size > SYMBOL_MAX * unit),
@@ -747,6 +901,8 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     unit,
     (it) => dashed(it.e),
   );
+  // instruments and valves drawn inside a vessel stay themselves
+  const hollow = new Set<number>(areas.hollow.map((lp) => lp[0]));
   for (const lp of areas.loops) loops.splice(loops.indexOf(lp), 1);
   if (areas.items.size) {
     for (const k of areas.items) geo.splice(geo.indexOf(k), 1);
@@ -807,6 +963,7 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     absorb(root(owner.get(c)!), csize(c), inside);
   }
   for (const lp of loops) {
+    if (hollow.has(lp[0])) continue;
     const cb = boxOfItems(lp.map((k) => items[k]));
     const inside = [...grid.query(cb, -tol)].filter((k) => !inLoop.has(k) && boxInside(items[k].box, cb, -tol));
     if (inside.length > 300) continue;
@@ -830,6 +987,17 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     if (size <= SYMBOL_MAX || hasOutline) {
       refined.push(g);
       continue;
+    }
+    // lines that only hang on it by one end (a signal to its switch, a tap) go first: that may be enough
+    const hangs = (k: number) =>
+      !!items[k].straight && items[k].len >= 3 * unit && (endsOf(items[k]) ?? []).some((p) => !g.some((j) => j !== k && items[j].curves.some((c) => distPointCurve(p, c) <= tol)));
+    const bare = g.filter((k) => !hangs(k));
+    if (bare.length >= 6 && bare.length < g.length) {
+      const bb = boxOfItems(bare.map((k) => items[k]));
+      if (Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) <= SYMBOL_MAX * unit && components(bare, items, tol, unit).length === 1) {
+        refined.push(bare);
+        continue;
+      }
     }
     const keep = g.filter((k) => !(items[k].straight === 'h' || items[k].straight === 'v') || items[k].len < 4 * unit);
     if (keep.length === g.length) refined.push(g);
@@ -861,7 +1029,10 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
         best = gi;
       }
     }
-    if (best >= 0) textsOf[best].push(t);
+    if (best < 0) continue;
+    // of the lettering inside a vessel that holds piping only the vessel's tag is its own
+    if (refined[best].some((k) => hollow.has(k)) && !(t.e.type === 'text' && EQUIP_TAG_RE.test(t.e.text.trim()))) continue;
+    textsOf[best].push(t);
   }
 
   // stroke text (PDF lettering drawn as lines): rows of small look-alike clusters are not symbols
@@ -879,7 +1050,7 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     const on =
       det.kind === 'instrument' ? cat.instruments : det.kind === 'valve' ? cat.valves : det.kind === 'equipment' ? cat.equipment : det.kind === 'delta' ? cat.clouds : det.match ? cat.symbols : cat.unknown;
     if (on) detections.push(det);
-    else if (det.kind === 'symbol' && !det.match && its.length >= 6 && Math.max(det.box.maxX - det.box.minX, det.box.maxY - det.box.minY) >= 10 * unit && its.some((it) => it.kind === 'closed' || it.curves.some((c) => c.k === 'arc')))
+    else if (det.kind === 'symbol' && !det.match && its.length >= 6 && Math.max(det.box.maxX - det.box.minX, det.box.maxY - det.box.minY) >= 10 * unit && its.some((it) => it.kind === 'closed' || it.curves.some((c) => c.k === 'arc')) && Math.min(det.gbox!.maxX - det.gbox!.minX, det.gbox!.maxY - det.gbox!.minY) >= 3 * unit)
       maybe.push({ ...det, kind: 'equipment', name: 'EQUIPMENT', pid: { kind: 'equipment' } });
   });
   // a bare circle whose long discharge line stayed loose is a pump, not a bubble
@@ -896,7 +1067,10 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   // unnamed larger shapes (pump sets, skids drawn in outline) count once an equipment tag stands by them
   const all = cat.equipment ? [...detections, ...maybe] : detections;
   bindTags(all, texts, unit);
-  for (const d of maybe) if (cat.equipment && d.attrs.some((a) => a.tag === 'TAG')) detections.push(d);
+  // (a drawing number, 100-M-201, is written like a tag: it proves nothing)
+  const sheetRef = (id: string) => texts.some((t) => t.e.id === id && t.e.type === 'text' && /^\d+-M-\d+$/.test(t.e.text.trim()));
+  for (const d of maybe) if (cat.equipment && d.attrs.some((a) => a.tag === 'TAG' && !sheetRef(a.id))) detections.push(d);
+  for (const d of detections) nameByTag(d, texts);
   bindSizes(detections, texts, unit);
   bindPorts(detections, items, tol, unit);
   return { detections, frame };
@@ -905,10 +1079,10 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
 /**
  * Outlines that surround piping instead of being an object: a dashed limit, or a box (closed, or drawn
  * with lines) holding a valve, a pump, several bubbles or several outlines of their own. Returns the
- * items of their borders, which stay loose.
+ * items of their borders, which stay loose, and the vessels that hold piping (`hollow`).
  */
-function areaOutlines(closed: number[], loops: number[][], short: number[], items: Item[], tol: number, unit: number, dashed: (it: Item) => boolean): { items: Set<number>; loops: number[][] } {
-  const out = { items: new Set<number>(), loops: [] as number[][] };
+function areaOutlines(closed: number[], loops: number[][], short: number[], items: Item[], tol: number, unit: number, dashed: (it: Item) => boolean): { items: Set<number>; loops: number[][]; hollow: number[][] } {
+  const out = { items: new Set<number>(), loops: [] as number[][], hollow: [] as number[][] };
   if (!closed.length && !loops.length) return out;
   const grid = new Grid(10 * unit);
   for (const k of short) grid.add(k, items[k].box);
@@ -934,6 +1108,11 @@ function areaOutlines(closed: number[], loops: number[][], short: number[], item
   for (const lp of loops) {
     const own = new Set(lp);
     if (!holdsPiping(own, boxOfItems(lp.map((k) => items[k])), () => true)) continue;
+    // a vessel by its curved heads: gauges and valves may be drawn inside it
+    if (headed(lp, items, tol)) {
+      out.hollow.push(lp);
+      continue;
+    }
     out.loops.push(lp);
     for (const k of lp) out.items.add(k);
   }
@@ -976,7 +1155,10 @@ function bindTags(dets: Detection[], texts: Item[], unit: number) {
   const taken = new Set(dets.flatMap((d) => d.ids));
   const str = (t: Item) => (t.e.type === 'text' || t.e.type === 'mtext' ? t.e.text.trim() : '');
   const rest = texts.filter((t) => !taken.has(t.e.id));
-  const free: { box: BBox; attrs: DetAttr[] }[] = rest.filter((t) => isTagText(str(t))).map((t) => ({ box: t.box, attrs: [{ id: t.e.id, tag: 'TAG' }] }));
+  // (a pump, tank or exchanger tag never names the valve or fitting that stands nearer)
+  const free: { box: BBox; attrs: DetAttr[]; equip?: boolean }[] = rest
+    .filter((t) => isTagText(str(t)))
+    .map((t) => ({ box: t.box, attrs: [{ id: t.e.id, tag: 'TAG' }], equip: /^\d*\s*-?\s*(?:P|PU|PP|TK|E|HX|EX)\s*-?\s*\d/i.test(str(t)) }));
   // tags on two lines: letters centred right above a number of the same height
   const loopsN = rest.filter((t) => LOOP_RE.test(str(t)));
   for (const f of rest) {
@@ -1002,10 +1184,13 @@ function bindTags(dets: Detection[], texts: Item[], unit: number) {
     const size = Math.max(d.box.maxX - d.box.minX, d.box.maxY - d.box.minY);
     const reach = d.kind === 'equipment' ? Math.min(Math.max(0.5 * size, 5 * unit), 25 * unit) : Math.min(Math.max(1.5 * size, 5 * unit), 15 * unit);
     const c = boxCenter(d.box);
-    for (const k of grid.query(d.box, reach)) {
+    // a tag written right under (or over) equipment may stand further off, below a note
+    const far = d.kind === 'equipment' ? Math.max(reach, 15 * unit) : reach;
+    for (const k of grid.query(d.box, far)) {
+      if (d.kind !== 'equipment' && free[k].equip) continue;
       const gap = gapOf(free[k].box, d.box);
-      if (gap > reach) continue;
       const tc = boxCenter(free[k].box);
+      if (gap > (Math.abs(tc.x - c.x) <= 5 * unit ? far : reach)) continue;
       pairs.push({ d, k, gap, dist: Math.hypot(tc.x - c.x, tc.y - c.y) });
     }
   }
@@ -1022,6 +1207,37 @@ function bindTags(dets: Detection[], texts: Item[], unit: number) {
     p.d.box = bboxUnion(p.d.box, t.box);
     if (p.d.kind === 'equipment') bindService(p.d, t.box, rest, unit);
   }
+}
+
+/** What the letters of an equipment tag stand for, and which library symbols (by tag prefix) can be that. */
+const EQUIP_TAGS: [RegExp, string][] = [
+  [/^(P|PU|PP|GP)$/, 'P'],
+  [/^(E|HE|HX|EX|EA|AC|CT)$/, 'E AC CT'],
+  [/^(H|F|B|BF)$/, 'H F B'],
+  [/^(V|D|DR|T|TK|C|R|S|SEP|KO|F|HP|TW)$/, 'V D TK T S F HP'],
+  [/^(C|K|B|BL|KT|CP|EF|FN)$/, 'C B KT'],
+  [/^(M|PM|KT|EM)$/, 'PM KT'],
+  [/^(A|AG|MX)$/, 'AG'],
+  [/^(EJ|J)$/, 'EJ'],
+  [/^(SL|SIL)$/, 'SL'],
+  [/^(CNV|CV|BC)$/, 'CNV'],
+];
+
+/**
+ * Equipment looks alike in outline: a library name that the object's own tag speaks against (a well
+ * drawn as a tall column, a pump as an exchanger) is dropped, and a P tag makes it a pump.
+ */
+function nameByTag(d: Detection, texts: Item[]) {
+  if (d.kind !== 'equipment') return;
+  const a = d.attrs.find((x) => x.tag === 'TAG');
+  const t = a && texts.find((x) => x.e.id === a.id);
+  const s = t ? (textLines(t)[a!.line ?? 0] ?? '').trim().toUpperCase() : '';
+  const letters = /^(?:\d+\s*-?\s*)?([A-Z]+)/.exec(s)?.[1];
+  if (!letters) return;
+  const may = EQUIP_TAGS.filter(([re]) => re.test(letters)).flatMap(([, p]) => p.split(' '));
+  const pump = may.includes('P');
+  if (d.match && !d.legend && !may.includes(d.pid?.tagPrefix ?? '')) Object.assign(d, { name: 'EQUIPMENT', match: undefined, description: undefined, category: undefined, pid: { kind: 'equipment' } });
+  if (pump && !d.match) Object.assign(d, { name: 'PUMP', pid: { kind: 'pump', tagPrefix: 'P' } });
 }
 
 /** The size written beside a valve moves with it: the nearest free one within about a valve's length. */
@@ -1225,6 +1441,59 @@ function pipeStubs(geo: number[], items: Item[], isLong: (it: Item) => boolean, 
   }
   for (const k of [...pipe]) if (!cand.has(k)) pipe.delete(k);
   return pipe;
+}
+
+/** Does an outline end in curved heads: two arcs (or arcs drawn as many short strokes), one at each end? */
+function headed(lp: number[], items: Item[], tol: number): boolean {
+  const curved = lp.filter((k) => {
+    const it = items[k];
+    const ends = endsOf(it);
+    if (!ends) return false;
+    const chord = Math.hypot(ends[0].x - ends[1].x, ends[0].y - ends[1].y);
+    return it.len > 1.03 * chord && chord > 10 * tol && (it.curves.some((c) => c.k === 'arc') || it.curves.length >= 6);
+  });
+  const box = boxOfItems(lp.map((k) => items[k]));
+  const at = (side: 'minX' | 'maxX' | 'minY' | 'maxY') => curved.some((k) => Math.abs(items[k].box[side] - box[side]) <= tol);
+  return curved.length >= 2 && ((at('minX') && at('maxX')) || (at('minY') && at('maxY')));
+}
+
+/**
+ * Vessels with curved heads whose straight wall is interrupted: two pieces in line, facing each other
+ * across a short gap where both end free, count as one wall. (Pipes are broken like that too where they
+ * cross, so only outlines with heads are taken.)
+ */
+function brokenVessels(idx: number[], items: Item[], tol: number, unit: number, isLong: (it: Item) => boolean): number[][] {
+  const grid = new Grid(5 * unit);
+  for (const k of idx) grid.add(k, items[k].box);
+  const free = (k: number, p: Vec2) => ![...grid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol)].some((j) => j !== k && items[j].curves.some((c) => distPointCurve(p, c) <= tol));
+  const lines = idx.filter((k) => (items[k].straight === 'h' || items[k].straight === 'v') && items[k].len >= 5 * unit);
+  const joined: Item[] = [...items];
+  const parts = new Map<number, number[]>();
+  const used = new Set<number>();
+  for (const a of lines) {
+    if (used.has(a)) continue;
+    const h = items[a].straight === 'h';
+    const A = items[a].box;
+    for (const b of lines) {
+      if (b === a || used.has(b) || items[b].straight !== items[a].straight || !(isLong(items[a]) || isLong(items[b]))) continue;
+      const B = items[b].box;
+      if (Math.abs(h ? A.minY - B.minY : A.minX - B.minX) > tol) continue;
+      const gap = h ? B.minX - A.maxX : B.minY - A.maxY;
+      if (gap <= tol || gap > 8 * unit) continue;
+      if (!free(a, { x: A.maxX, y: A.maxY }) || !free(b, { x: B.minX, y: B.minY })) continue;
+      const e = { ...items[a].e, type: 'line', p1: { x: A.minX, y: A.minY }, p2: h ? { x: B.maxX, y: A.minY } : { x: A.minX, y: B.maxY } } as Entity;
+      const it = makeItem(e, joined.length);
+      if (!it) continue;
+      parts.set(joined.push(it) - 1, [a, b]);
+      used.add(a).add(b);
+      break;
+    }
+  }
+  if (!parts.size) return [];
+  const all = [...idx.filter((k) => !used.has(k)), ...parts.keys()];
+  return closedLoops(all, joined, tol, unit, isLong)
+    .filter((lp) => lp.some((k) => parts.has(k)) && headed(lp, joined, tol))
+    .map((lp) => lp.flatMap((k) => parts.get(k) ?? [k]));
 }
 
 /** End points of an open item (null when it has none we can test). */
@@ -1486,6 +1755,34 @@ function connectorShape(it: Item | undefined): boolean {
   return sides === 2 && tips === segs.length - 4;
 }
 
+/**
+ * The letters written in a small square, on its own or with fittings at its sides (a steam trap's T, a
+ * meter's M): the square alone says nothing, the letters say what it is.
+ */
+function boxLetters(its: Item[], texts: Item[], unit: number): string | null {
+  const tol = TOL * unit;
+  const segs = its.flatMap((it) => it.curves).filter((c) => c.k === 'seg') as Extract<Item['curves'][0], { k: 'seg' }>[];
+  for (const t of texts) {
+    const s = t.e.type === 'text' ? t.e.text.trim() : '';
+    if (!/^[A-Z]{1,4}$/.test(s)) continue;
+    const c = boxCenter(t.box);
+    // the nearest stroke on each side that runs past the middle of the text
+    const side = (u: 'x' | 'y', v: 'x' | 'y', dir: 1 | -1) =>
+      Math.min(...segs.filter((g) => Math.abs(g.a[u] - g.b[u]) <= tol && Math.min(g.a[v], g.b[v]) <= c[v] && Math.max(g.a[v], g.b[v]) >= c[v]).map((g) => (g.a[u] - c[u]) * dir).filter((d) => d > 0));
+    const w = side('x', 'y', 1) + side('x', 'y', -1);
+    const h = side('y', 'x', 1) + side('y', 'x', -1);
+    if (Math.min(w, h) >= 2 * unit && Math.max(w, h) <= 8 * unit && Math.max(w, h) <= 1.3 * Math.min(w, h)) return s;
+  }
+  return null;
+}
+
+/** What a lettered square stands for; other letters keep it a plain shape. */
+const LETTERED: Record<string, Pick<Detection, 'kind' | 'name' | 'description' | 'category' | 'pid'>> = {
+  T: { kind: 'symbol', name: 'STEAM TRAP', description: 'Steam trap', category: 'Piping', pid: { kind: 'fitting', tagPrefix: 'ST' } },
+  M: { kind: 'instrument', name: 'METER', description: 'Meter', category: 'Instruments', pid: { kind: 'instrument' } },
+  S: { kind: 'symbol', name: 'SOLENOID', description: 'Solenoid actuator', category: 'Instruments', pid: { kind: 'instrument' } },
+};
+
 function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | null, loop = false, cell?: Cell['kind']): Detection | null {
   const box = boxOfItems([...its, ...texts]);
   const gbox = boxOfItems(its);
@@ -1517,6 +1814,9 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
       return { kind: 'symbol', ids, box, gbox, attrs: [], name: 'OFF-PAGE CONNECTOR', match: 'OFF-PAGE CONNECTOR', description: 'Off-page connector', category: 'Lines & Connectors', pid: { kind: 'line' } };
   }
 
+  // function letters in the circle (FI, PDIT) make it an instrument, whatever is drawn round it: a sight
+  // flow indicator has a cone on one side, whose lines leave the circle like a pump's discharge
+  const lettered = (b: { c: Vec2; r: number }) => texts.some((t) => Math.hypot(boxCenter(t.box).x - b.c.x, boxCenter(t.box).y - b.c.y) <= b.r && /^[A-Z]{2,4}$/.test(textLines(t)[0]?.trim() ?? ''));
   let kind: DetKind = 'symbol';
   const attrs: DetAttr[] = [];
   if (cell === 'diamond' || cell === 'tag') {
@@ -1528,7 +1828,7 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
     }
     kind = 'instrument';
   } else if (loop) kind = 'equipment';
-  else if (big && big.r / unit >= INST_R[0] && big.r / unit <= INST_R[1] && size <= ((big.r * 2) / unit) * 1.45 && !tangentLine(its, big)) {
+  else if (big && big.r / unit >= INST_R[0] && big.r / unit <= INST_R[1] && (lettered(big) ? size <= ((big.r * 2) / unit) * 1.7 : size <= ((big.r * 2) / unit) * 1.45 && !tangentLine(its, big))) {
     kind = 'instrument';
     const inner = sortTop(texts.filter((t) => Math.hypot(boxCenter(t.box).x - big.c.x, boxCenter(t.box).y - big.c.y) <= big.r));
     const lines = inner.length === 1 ? textLines(inner[0]) : [];
@@ -1584,14 +1884,20 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
   if (kind === 'equipment') det.pid = { kind: 'equipment' };
   if (kind === 'delta') det.category = 'Annotation';
 
+  const letters = kind === 'symbol' ? boxLetters(its, texts, unit) : null;
+  if (letters) return LETTERED[letters] ? { ...det, ...LETTERED[letters], match: LETTERED[letters].name } : det;
+
   if (matcher && kind !== 'delta') {
     // a bow-tie is a valve and a bubble an instrument: only legend symbols may say otherwise
     // and a circle with a tangent discharge line is a pump, not a bubble
     const want: PidKind | null = kind === 'valve' ? 'valve' : kind === 'instrument' ? 'instrument' : null;
-    const pumpLike = !want && tangentLine(its, big);
+    const pumpLike = !want && !!big && big.r >= INST_R[0] * unit && tangentLine(its, big);
     // a bare bow-tie is a gate valve; variants (pinch, plug, normally closed) add strokes of their own
     const bare = valve && tris.length === 2 && strokes.every((it) => it.curves.every((c) => c.k === 'seg')) && strokes.reduce((n, it) => n + it.curves.length, 0) <= 6;
-    const accept = want ? (t: MatchTarget) => !!t.legend || (t.kind === want && (!bare || t.name === 'GATE VALVE')) : pumpLike || kind === 'equipment' ? (t: MatchTarget) => !!t.legend || t.kind === 'equipment' || t.kind === 'pump' || (kind !== 'equipment' && t.kind !== 'instrument') : undefined;
+    // nothing smaller than a bubble is a pump or a vessel
+    const sized = (t: MatchTarget) => !!t.legend || size >= 2 * INST_R[0] || (t.kind !== 'equipment' && t.kind !== 'pump');
+    const fits = want ? (t: MatchTarget) => !!t.legend || (t.kind === want && (!bare || t.name === 'GATE VALVE')) : pumpLike || kind === 'equipment' ? (t: MatchTarget) => !!t.legend || t.kind === 'equipment' || t.kind === 'pump' || (kind !== 'equipment' && t.kind !== 'instrument') : () => true;
+    const accept = (t: MatchTarget) => sized(t) && fits(t);
     // a bubble is matched on its outline and divider line, never on its lettering; a large mass of
     // strokes (thick lines drawn as fills, hatching) is no library symbol
     const shape = kind === 'instrument' && big ? bubbleShape(strokes, big) : strokes;
@@ -1604,6 +1910,7 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
     if (m) {
       det.name = m.name;
       det.match = m.name;
+      if (m.legend) det.legend = true;
       det.description = m.description;
       if (m.category) det.category = m.category;
       if (m.kind) {
