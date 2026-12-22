@@ -124,6 +124,13 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   "AutoCAD SHX Text" annotations), strips of triangles become centre lines, linework drawn twice is dropped. It is
   switched by the `cadCleanup` import option, which drawings imported earlier do not have: their overlay export
   re-imports the page and matches entities by index, so an import option must never change what an old one yields.
+* Plots without any text: `io/pdf/stroke-text.ts` compares strokes and small fills with the letters of the Hershey
+  fonts and of a TrueType font as outlines (`stroke-fonts.ts`), and makes texts of the rows that read well. It runs in
+  the import worker, on this computer. `cadCleanup` with the `readLettering` option (missing in drawings imported
+  before it, which must come out as they did) also joins bubbles plotted in pieces and triangles plotted one by one.
+  Only the drawing gets texts: the PDF is not changed, and an overlay export draws just the texts that were edited.
+  The sheet index reads sheets without text the same way (`SheetManager.readLettering`), one after the other in a
+  worker of its own, and remembers that it did (`SheetMeta.lettering`).
 * Vectorizing runs in `io/pdf/vectorize.worker.ts` via `setVectorJobRunner`; when the worker is unavailable it runs inline.
 * `app.sheetScope` lets features (reports) iterate the edited sheets; `app.saveTransforms` lets modules adjust
   JSON on `.pidx` save (sheets embeds just the sheet's own source page).

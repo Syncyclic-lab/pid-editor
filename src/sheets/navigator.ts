@@ -200,7 +200,7 @@ export class SheetNavigator {
     if (s.status === 'edited') b.append(h('span', { class: 'sp-badge edited', title: 'Edited' }, 'Edited'));
     else if (s.status === 'opened') b.append(h('span', { class: 'sp-badge opened', title: 'Opened (no changes)' }, '•'));
     if (s.mode && s.mode !== 'vector') b.append(h('span', { class: 'sp-badge scan', title: 'Scanned sheet (underlay)' }, 'Scan'));
-    else if (s.indexed && s.textItems === 0 && !s.mode) b.append(h('span', { class: 'sp-badge scan', title: 'No text found: probably a scanned sheet' }, 'Scan?'));
+    else if (s.lettering && s.textItems === 0 && !s.mode) b.append(h('span', { class: 'sp-badge scan', title: 'No text found: probably a scanned sheet' }, 'Scan?'));
     return b;
   }
 

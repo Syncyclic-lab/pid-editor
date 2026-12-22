@@ -81,4 +81,23 @@ describe('symbols on plotted sheets', () => {
     const d = run([circle(0, 0, 2.9), circle(0, 0, 2.3), line([-1.4, 1.2], [1.8, 0]), line([1.8, 0], [-1.4, -1.2]), line([-1.4, -1.2], [-1.4, 1.2])]);
     expect(d).toMatchObject([{ name: 'OFF-PAGE CONNECTOR', kind: 'symbol' }]);
   });
+
+  it('a shell with a curved head on each end is one vessel, with a number still to be given out', () => {
+    const top = arc(20, 24.5, 12.5, 53.2, 126.8); // through (12.5, 34.5) and (27.5, 34.5)
+    const foot = arc(20, 20, 12.5, 233.2, 306.8);
+    const shell = pl([[12.5, 10], [27.5, 10], [27.5, 34.5], [12.5, 34.5]], true);
+    const d = run([shell, top, foot, text(20, 22, 'V-X12', 2)]);
+    expect(d).toMatchObject([{ kind: 'equipment', a: { TAG: 'V-X12' } }]);
+    expect(d[0].ids).toEqual(expect.arrayContaining([shell.id, top.id, foot.id]));
+  });
+
+  it('a casing as small as a bubble is a pump only with a pump tag beside it', () => {
+    const pump = () => [circle(50, 20, 2), pl([[50, 22], [54, 22], [54, 20.5], [52, 20.5]]), pl([[48.6, 18.6], [47.5, 17], [52.5, 17], [51.4, 18.6]])];
+    expect(run([...pump(), text(50, 14.5, 'P-204', 2)])).toMatchObject([{ kind: 'equipment', name: 'PUMP', a: { TAG: 'P-204' } }]);
+    expect(run(pump()).filter((x) => x.name === 'PUMP')).toEqual([]);
+  });
+
+  it('a leader with a small ring on the pipe is no symbol', () => {
+    expect(run([line([0, 0], [40, 0]), circle(20, 0, 0.5), line([20.4, 0.4], [26, 6])])).toEqual([]);
+  });
 });

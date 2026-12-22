@@ -7,9 +7,9 @@ import { type BBox, type Mat, matMul } from '../../core/geom';
 import type { DrawingJSON, Entity, ImageEnt, Layer, NewEntity } from '../../core/types';
 import type { BuildStats, OcgInfo } from './build';
 import { shxTexts } from './cad-plot';
-import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE, ASSET_UNDERLAY_PREFIX, PDF_LAYERS, type PdfImportOptions } from './options';
+import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE, ASSET_UNDERLAY_PREFIX, DEFAULT_IMPORT_OPTIONS, PDF_LAYERS, type PdfImportOptions } from './options';
 import { MM_PER_PT, bytesToDataUrl, hashString, textToDataUrl, yieldToUI } from './util';
-import { type VectorJob, type VectorJobRunner, runVectorJobInline } from './vector-job';
+import { type VectorJob, type VectorJobRunner, autoMode, operatorStats, runVectorJobInline } from './vector-job';
 import type { OpsTable, VectorizeStats } from './vectorize';
 
 /** Minimal surface of the pdf.js module used here. */
@@ -238,6 +238,26 @@ export async function importPageVectors(pdfjs: PdfJsLike, pdf: PDFDocumentProxy,
   const r = await vectorRunner(job, progress);
   page.cleanup();
   return { entities: r.entities, layers: r.layers, stats: r.stats, vstats: r.vstats, geom, ocgCount: ocgs.size, textItems: r.textItems };
+}
+
+/**
+ * Lettering of a page whose text is drawn as lines, in displayed page space (points, y up). Null for a
+ * scanned page. Only reads: neither the file nor a drawing changes.
+ */
+export async function readPageLettering(pdfjs: PdfJsLike, pdf: PDFDocumentProxy, n: number, run: VectorJobRunner): Promise<{ str: string; x: number; y: number; h: number; w: number }[] | null> {
+  const page = await pdf.getPage(n);
+  try {
+    const am = pdfjs.AnnotationMode ?? { DISABLE: 0, ENABLE: 1 };
+    const ol = await page.getOperatorList({ annotationMode: am.DISABLE } as any);
+    const ops = pdfjs.OPS as unknown as OpsTable;
+    if (autoMode(operatorStats(ol, ops), 0) !== 'vector') return null;
+    const geom = pageGeometry(page.getViewport({ scale: 1 }) as any, (page as any).userUnit ?? 1, 1);
+    const opts: PdfImportOptions = { ...DEFAULT_IMPORT_OPTIONS, page: n, mode: 'vector' };
+    const r = await run({ ol: { fnArray: ol.fnArray, argsArray: ol.argsArray }, ops, W: geom.W, mmPerUser: geom.mmPerUser, text: null, opts, page: geom.page, ocgs: [], readOnly: true });
+    return (r.lettering ?? []).map((f) => ({ str: f.text, x: f.p.x / MM_PER_PT, y: f.p.y / MM_PER_PT, h: f.fs / MM_PER_PT, w: f.width / MM_PER_PT }));
+  } finally {
+    page.cleanup();
+  }
 }
 
 export interface UnderlayImage {

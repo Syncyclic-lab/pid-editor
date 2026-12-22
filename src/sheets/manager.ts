@@ -23,7 +23,7 @@ import { NODE_LAYER, REDLINE_LAYER, WORK_LAYER, isWorkMark } from '../pha/contex
 import { confirmDialog } from '../ui/dialog';
 import * as store from './store';
 import type { SetMeta, SheetMeta, SheetMode } from './store';
-import { extractSheetText, normRef, seriesOf, toPageText } from './titleblock';
+import { type SheetText, extractSheetText, normRef, seriesOf, toPageText } from './titleblock';
 
 /** Sheets kept in memory (with undo history) besides the active one. */
 const PARK_MAX = 4;
@@ -597,6 +597,7 @@ export class SheetManager {
     const todo = set.sheets.filter((s) => !s.indexed).map((s) => s.page);
     if (!todo.length) {
       this.groupSheets();
+      void this.readLettering(gen);
       return;
     }
     this.indexing = { done: set.pages - todo.length, total: set.pages, running: true };
@@ -619,6 +620,7 @@ export class SheetManager {
     await store.saveSetMeta(set);
     await store.putTexts(set.id, this.texts);
     console.info(`Indexed ${todo.length} sheets in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    void this.readLettering(gen);
   }
 
   private async indexPage(pdf: PDFDocumentProxy, set: SetMeta, page: number) {
@@ -633,18 +635,65 @@ export class SheetManager {
       const s = set.sheets[page - 1];
       const { guessPaper } = await import('../io/pdf/import');
       const { MM_PER_PT } = await import('../io/pdf/util');
-      s.drawingNo = s.drawingNo || t.drawingNo;
-      s.title = s.title || t.title;
-      s.rev = s.rev || t.rev;
-      s.tags = t.tags;
-      s.textItems = runs.length;
       s.paper = guessPaper(vp.width * MM_PER_PT, vp.height * MM_PER_PT);
-      s.search = searchText(s);
+      this.putText(s, t, runs.length);
       s.indexed = true;
-      this.texts[page - 1] = t.text.toLowerCase();
     } finally {
       pg.cleanup();
     }
+  }
+
+  private putText(s: SheetMeta, t: SheetText, count: number) {
+    s.drawingNo = s.drawingNo || t.drawingNo;
+    s.title = s.title || t.title;
+    s.rev = s.rev || t.rev;
+    s.tags = t.tags;
+    s.textItems = count;
+    s.search = searchText(s);
+    this.texts[s.page - 1] = t.text.toLowerCase();
+  }
+
+  /**
+   * Sheets without any text may have lettering that is drawn as lines: read it for the sheet names, tags
+   * and search. Takes a second or more a sheet, so it runs in a worker of its own, after everything else.
+   */
+  private async readLettering(gen: number) {
+    const set = this.set;
+    const pdf = this.pdf;
+    const pdfjs = this.pdfjs;
+    const todo = set?.sheets.filter((s) => s.indexed && !s.textItems && !s.lettering) ?? [];
+    if (!set || !pdf || !pdfjs || !todo.length) return;
+    const [{ readPageLettering }, { createWorkerRunner }] = await Promise.all([import('../io/pdf/import'), import('../io/pdf/worker-runner')]);
+    const runner = createWorkerRunner();
+    try {
+      while (todo.length) {
+        // opening a sheet comes first, then the sheet that is open
+        await this.settled();
+        await idle();
+        if (gen !== this.gen) return;
+        const [s] = todo.splice(Math.max(0, todo.findIndex((t) => t.page === this.active)), 1);
+        try {
+          const runs = await readPageLettering(pdfjs, pdf, s.page, runner.run);
+          if (gen !== this.gen) return;
+          if (runs?.length) {
+            const { width, height } = (await pdf.getPage(s.page)).getViewport({ scale: 1 });
+            this.putText(s, extractSheetText(runs, width, height), runs.length);
+            await store.putTexts(set.id, this.texts);
+          }
+        } catch (e) {
+          console.warn('read lettering', s.page, e);
+        }
+        if (gen !== this.gen) return;
+        s.lettering = true;
+        this.saveMetaSoon();
+        this.emit('meta');
+      }
+    } finally {
+      runner.close();
+    }
+    this.groupSheets();
+    this.emit('meta');
+    await store.saveSetMeta(set);
   }
 
   /** Groups from bookmarks (set at open) or from drawing-number series. */

@@ -33,6 +33,8 @@ export interface SheetMeta {
   /** How the sheet was converted when it was opened. */
   mode?: Exclude<SheetMode, 'auto'>;
   indexed: boolean;
+  /** A sheet without text was searched for lettering drawn as lines. */
+  lettering?: boolean;
 }
 
 export interface SetMeta {

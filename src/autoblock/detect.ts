@@ -107,9 +107,9 @@ const PUNCT_MAX = 3.5;
 const INST_R = [2.4, 9] as const;
 /**
  * Tags as clients write them: HV-101, P-101A/B, XV 12-101, with an area number in front (100-HV-1001,
- * 10HV101). Line numbers (6"-CW-101-A1, 6-CW-101) are not tags.
+ * 10HV101), or X for a number not given out yet (P-X12). Line numbers (6"-CW-101-A1, 6-CW-101) are not tags.
  */
-const TAG_RE = /^(?:\d{3,4}\s*-\s*|\d{1,4})?[A-Z]{1,5}\s*-?\s*\d{1,6}(?:-\d{1,6})?(?:-?[A-Z](?:\/[A-Z])*)?$/i;
+const TAG_RE = /^(?:\d{3,4}\s*-\s*|\d{1,4})?[A-Z]{1,5}\s*(?:-?\s*\d{1,6}|-\s*X{1,3}\d{0,4})(?:-\d{1,6})?(?:-?[A-Z](?:\/[A-Z])*)?$/i;
 /** The two halves of a tag written on two lines: function letters above, loop number below. */
 const FUNC_RE = /^[A-Z]{1,5}$/i;
 const LOOP_RE = /^\d{1,6}[A-Z]?$/i;
@@ -118,7 +118,8 @@ const LOOP_RE = /^\d{1,6}[A-Z]?$/i;
 const NOT_TAG_RE = /^(?:(?:NOTE|UNIT|SHEET|SHT|DWG|REV|TYPE|LINE|AREA|ZONE|CLASS|CL|SCH|ITEM|NO|PAGE|HWY)\s*-?\s*\d+[A-Z]?|[A-OQ-Z]\d)$/i;
 const isTagText = (s: string) => TAG_RE.test(s) && !NOT_TAG_RE.test(s);
 /** An equipment tag on its own: 100V01, TK-12A. */
-const EQUIP_TAG_RE = /^\d{0,4}-?(?:TK|T|V|D|DR|C|E|HE|HX|EX|R|F|S|H|B|K)-?\d{1,5}[A-Z]?$/;
+const EQUIP_TAG_RE = /^\d{0,4}-?(?:TK|T|V|D|DR|C|E|HE|HX|EX|R|F|S|H|B|K)(?:-?\d{1,5}|-X{1,3}\d{0,4})[A-Z]?$/;
+const PUMP_TAG_RE = /^\d{0,4}\s*-?\s*(?:P|PU|PP|GP)\s*-?\s*[\dX]/;
 /** What equipment is called where it has no tag: BURNER, DIAPHRAGM PUMP. */
 const EQUIP_NAME_RE = /^(?!(?:TO|FROM|SEE|NOTE|FOR)\b)(?:[A-Z.\d-]+ ){0,2}(?:PUMP|BURNER|BOILER|HEATER|COOLER|CHILLER|CONDENSER|EXCHANGER|BLOWER|COMPRESSOR|SEPARATOR|SCRUBBER|MIXER|AGITATOR|TANK|DRUM|FURNACE|TURBINE)$/i;
 /** The letters of an instrument supply: air, electric, nitrogen. */
@@ -854,6 +855,12 @@ function squareCells(items: Item[], tol: number, unit: number): Cell[] {
   return out;
 }
 
+/** A pump's casing: a circle, or most of one (it opens into the discharge). */
+const casing = (it: Item, unit: number): boolean => {
+  const c = circleOf(it);
+  return c ? c.r >= 1.3 * unit : it.curves.some((v) => v.k === 'arc' && v.r >= 1.3 * unit && v.r <= INST_R[1] * unit && (v.full || normAngle(v.a1 - v.a0) >= 2));
+};
+
 /** An instrument-bubble-sized circle (entity or arcs) of an item. */
 function bubbleCircle(it: Item, unit: number): { c: Vec2; r: number } | null {
   const c = circleOf(it);
@@ -1098,9 +1105,10 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     for (const lp of loops.filter((l) => l.some((k) => w.includes(k)))) loops.splice(loops.indexOf(lp), 1);
     loops.push(w);
   }
+  loops.push(...headedShells(geo.filter((k) => !dashed(items[k].e) && !items[k].circle && !loops.some((l) => l.includes(k))), items, tol, unit));
   // skid limits, battery limits and area boxes hold piping: their border is not equipment
   const areas = areaOutlines(
-    geo.filter((k) => items[k].kind === 'closed' && items[k].e.type === 'polyline' && items[k].size > SYMBOL_MAX * unit),
+    geo.filter((k) => items[k].kind === 'closed' && items[k].e.type === 'polyline' && items[k].size > SYMBOL_MAX * unit && !loops.some((l) => l.includes(k))),
     loops,
     shortAll,
     items,
@@ -1276,6 +1284,7 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
 
   const glyphBoxes = [...glyph.values()];
   const maybe: Detection[] = [];
+  const casings: Detection[] = [];
   refined.forEach((g, gi) => {
     const its = g.map((k) => items[k]);
     if (glyph.has(gi) && !cellOf.has(gi) && !reliefOf.has(gi) && !LETTERED[boxLetters(its, textsOf[gi], unit) ?? '']) return;
@@ -1290,6 +1299,9 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     if (on) detections.push(det);
     else if (det.kind === 'symbol' && !det.match && its.length >= 6 && Math.max(det.box.maxX - det.box.minX, det.box.maxY - det.box.minY) >= 6 * unit && its.some((it) => it.kind === 'closed' || it.curves.some((c) => c.k === 'arc')) && Math.min(det.gbox!.maxX - det.gbox!.minX, det.gbox!.maxY - det.gbox!.minY) >= 3 * unit)
       maybe.push({ ...det, kind: 'equipment', name: 'EQUIPMENT', pid: { kind: 'equipment' } });
+    // a casing small as a bubble: a pump, if a pump's tag stands by it
+    else if (det.kind === 'symbol' && !det.match && its.length >= 3 && Math.max(det.gbox!.maxX - det.gbox!.minX, det.gbox!.maxY - det.gbox!.minY) <= 15 * unit && its.some((it) => casing(it, unit)))
+      casings.push({ ...det, kind: 'equipment', name: 'PUMP', pid: { kind: 'pump', tagPrefix: 'P' } });
   });
   // a bare circle whose long discharge line stayed loose is a pump, not a bubble
   if (cat.equipment) {
@@ -1303,12 +1315,14 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     }
   }
   // unnamed larger shapes (pump sets, skids drawn in outline) count once an equipment tag stands by them
-  const all = cat.equipment ? [...detections, ...maybe] : detections;
+  const all = cat.equipment ? [...detections, ...maybe, ...casings] : detections;
   bindTags(all, texts, unit);
   // (a drawing number, 100-M-201, is written like a tag: it proves nothing)
   const sheetRef = (id: string) => texts.some((t) => t.e.id === id && t.e.type === 'text' && /^\d+-M-\d+$/.test(t.e.text.trim()));
   const large = (d: Detection) => Math.max(d.gbox!.maxX - d.gbox!.minX, d.gbox!.maxY - d.gbox!.minY) >= 10 * unit;
   if (cat.equipment) for (const d of maybe) if ((large(d) && d.attrs.some((a) => a.tag === 'TAG' && !sheetRef(a.id))) || bindName(d, detections, texts, unit)) detections.push(d);
+  const pumpTag = (id: string) => texts.some((t) => t.e.id === id && PUMP_TAG_RE.test(textLines(t)[0]?.trim() ?? ''));
+  if (cat.equipment) detections.push(...casings.filter((d) => d.attrs.some((a) => a.tag === 'TAG' && pumpTag(a.id))));
   for (const d of detections) nameByTag(d, texts);
   bindSizes(detections, texts, unit);
   bindPorts(detections, items, tol, unit);
@@ -1717,6 +1731,40 @@ function headed(lp: number[], items: Item[], tol: number): boolean {
   const box = boxOfItems(lp.map((k) => items[k]));
   const at = (side: 'minX' | 'maxX' | 'minY' | 'maxY') => curved.some((k) => Math.abs(items[k].box[side] - box[side]) <= tol);
   return curved.length >= 2 && ((at('minX') && at('maxX')) || (at('minY') && at('maxY')));
+}
+
+/** Vessels whose shell is one closed rectangle, with the two curved heads drawn on its ends. */
+function headedShells(idx: number[], items: Item[], tol: number, unit: number): number[][] {
+  const bowed = idx.filter((k) => {
+    const ends = items[k].kind === 'open' ? endsOf(items[k]) : null;
+    const chord = ends ? Math.hypot(ends[0].x - ends[1].x, ends[0].y - ends[1].y) : 0;
+    return chord >= 4 * unit && items[k].len > 1.03 * chord && items[k].len < 2 * chord;
+  });
+  if (bowed.length < 2) return [];
+  const out: number[][] = [];
+  for (const k of idx) {
+    const it = items[k];
+    if (it.kind !== 'closed' || it.e.type !== 'polyline' || it.curves.length !== 4 || it.size < 8 * unit || it.size > EQUIP_MAX * unit) continue;
+    if (!it.curves.every((c) => c.k === 'seg' && (Math.abs(c.a.x - c.b.x) <= tol || Math.abs(c.a.y - c.b.y) <= tol))) continue;
+    const b = it.box;
+    const heads = [0, 1, 2, 3].map((side) => {
+      const [p, q] = [
+        [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.minY }],
+        [{ x: b.minX, y: b.maxY }, { x: b.maxX, y: b.maxY }],
+        [{ x: b.minX, y: b.minY }, { x: b.minX, y: b.maxY }],
+        [{ x: b.maxX, y: b.minY }, { x: b.maxX, y: b.maxY }],
+      ][side];
+      const near = (u: Vec2, v: Vec2) => Math.hypot(u.x - v.x, u.y - v.y) <= 2 * tol;
+      return bowed.find((j) => {
+        const [u, v] = endsOf(items[j])!;
+        if (!((near(u, p) && near(v, q)) || (near(u, q) && near(v, p)))) return false;
+        const o = items[j].box;
+        return [b.minY - o.minY, o.maxY - b.maxY, b.minX - o.minX, o.maxX - b.maxX][side] > tol;
+      });
+    });
+    for (const [m, n] of [[0, 1], [2, 3]]) if (heads[m] !== undefined && heads[n] !== undefined) out.push([k, heads[m]!, heads[n]!]);
+  }
+  return out;
 }
 
 /**
@@ -2197,6 +2245,9 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
   if (size > INST_R[1] && texts.some((t) => LINKAGE_RE.test(textLines(t)[0]?.trim() ?? '')) && !texts.some((t) => isTagText(textLines(t)[0]?.trim() ?? ''))) return null;
   // a leader: a line or two with an arrowhead
   if (!valve && its.length > strokes.length && strokes.length <= 2 && strokes.every((it) => it.kind === 'open' && it.curves.length <= 2 && it.curves.every((c) => c.k === 'seg'))) return null;
+
+  // or with a small ring where it meets the pipe it names
+  if (!valve && big && big.r <= unit && strokes.length <= 3 && strokes.filter((it) => !circleOf(it)).every((it) => it.kind === 'open' && it.curves.length <= 2 && it.curves.every((c) => c.k === 'seg'))) return null;
 
   // a double circle round an arrow, without lettering: the round form of an off-page connector
   if (!texts.length && big && big.r >= INST_R[0] * unit && big.r <= INST_R[1] * unit && size <= ((big.r * 2) / unit) * 1.2 && circles.some((c) => c.r < 0.95 * big.r && c.r > 0.6 * big.r && Math.hypot(c.c.x - big.c.x, c.c.y - big.c.y) < 0.1 * big.r)) {

@@ -29,6 +29,11 @@ export interface PdfImportOptions {
    * double linework dropped. Missing on drawings imported before it existed, which must re-import as they were.
    */
   cadCleanup?: boolean;
+  /**
+   * Read lettering that is only drawn (loose strokes or outlines, no text in the file) into texts. Missing on
+   * drawings imported before it existed, like cadCleanup.
+   */
+  readLettering?: boolean;
 }
 
 export const DEFAULT_IMPORT_OPTIONS: PdfImportOptions = {
@@ -48,6 +53,7 @@ export const DEFAULT_IMPORT_OPTIONS: PdfImportOptions = {
   layering: 'ocg',
   annotations: true,
   cadCleanup: true,
+  readLettering: true,
 };
 
 /** Standard layer names used by the importer. */

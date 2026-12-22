@@ -38,11 +38,12 @@ export function toPageText(items: any[], vpTransform: number[], vpHeight: number
 }
 
 const LABEL_DN = /\b(?:DWG|DRG|DRAWING|DOC(?:UMENT)?|P&ID)\.?\s*(?:NO|NUMBER|NBR|#)\b\.?:?/i;
-const LABEL_REV = /^\s*REV(?:ISION)?\.?(?:\s*(?:NO\.?|LEVEL))?\s*:?\s*/i;
+const LABEL_REV = /^\s*REV(?!ISIONS)(?:ISION)?\.?(?:\s*(?:NO\.?|LEVEL))?\s*:?\s*/i;
 const LABEL_TITLE = /^\s*(?:DRAWING\s+)?TITLE\s*:?\s*/i;
 /** Words that mark a title-block field label rather than content. */
 const LABEL_WORDS =
   /^(?:DRAWN|DRN|CHECKED|CHK|CHKD|APPROVED|APPD|APPR|DESIGNED|DSGN|DATE|SCALE|SHEET|SHT|SIZE|REV|REVISION|DWG|DRAWING|DOC|PROJECT|CLIENT|JOB|CONTRACT|TITLE|BY|DESCRIPTION|NO|NOTES?|ISSUED?|FOR|ENGINEER|SIGNATURE)\b/i;
+const COMPANY = /\b(?:COMPANY|CORP(?:ORATION)?|INC|LLC|LTD|LIMITED|GMBH|CO)\.?$/i;
 const DATE_RE = /^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$|^\d{1,2}[- ](?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*[- ]\d{2,4}$/i;
 const DN_TOKEN = /^[A-Z0-9][A-Z0-9&]{0,9}(?:[-_./][A-Z0-9]{1,12}){1,6}$/i;
 
@@ -190,7 +191,10 @@ export function extractSheetText(runs: PageText[], W: number, H: number): SheetT
     if (title) break;
   }
   if (!title) {
-    const cands = lines.filter((l) => isContent(l.str));
+    const said = lines.filter((l) => isContent(l.str));
+    // the owner's name is often the largest text of the title block
+    const other = said.filter((l) => !COMPANY.test(l.str));
+    const cands = other.length ? other : said;
     if (cands.length) {
       const maxH = Math.max(...cands.map((l) => l.h));
       title = cands

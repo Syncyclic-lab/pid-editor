@@ -71,9 +71,13 @@ const REV_COLS: [RegExp, string][] = [
   [/^(APP'?D?|APPR'?D?|APPROVED|APPD)\.?$/i, 'APP'],
 ];
 /** Captions that split another label's cell (who approved), never a value. */
-const CAPTION_RE = /^(PROCESS|PROJECT|CLIENT|OWNER|ENGR?\.?|ENGINEER(ING)?|OPERATIONS?|SAFETY|MECH(ANICAL)?\.?)\s*:?$/i;
+const CAPTION_RE = /^(PROCESS|PROJECT|CLIENT|OWNER|ENG'?R?\.?|PROJ\.? ENG('?R)?\.?|ENGINEER(ING)?|OPERATIONS?|SAFETY|REVISIONS?|APPROVALS?|DES(IGN|IGNED)?\.?|FACILITY|LOCATION|ZONE\/AREA|SIZE|NAME|MECH(ANICAL)?\.?)\s*:?$/i;
+
+/** What a P&ID's title says of itself; a company's address is set just as large. */
+const TITLE_RE = /\bDIAGRAM\b|\bP\s?&\s?ID\b|\bSHEET \d+ OF \d+/i;
 
 const txt = (it: Item) => ((it.e as any).text as string).trim();
+const titled = (its: Item[]) => its.some((it) => TITLE_RE.test(txt(it)));
 const textH = (it: Item) => (it.e as any).height as number;
 const boxOf = (its: Item[]): BBox => its.slice(1).reduce((b, it) => ({ minX: Math.min(b.minX, it.box.minX), minY: Math.min(b.minY, it.box.minY), maxX: Math.max(b.maxX, it.box.maxX), maxY: Math.max(b.maxY, it.box.maxY) }), { ...its[0].box });
 const rel = (b: BBox, o: Vec2, u: number): BBox => ({ minX: (b.minX - o.x) / u, minY: (b.minY - o.y) / u, maxX: (b.maxX - o.x) / u, maxY: (b.maxY - o.y) / u });
@@ -211,6 +215,9 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
     ...right.filter((e) => e.c >= inner.maxX - tol),
   ].flatMap((e) => e.its));
   const members = new Set<Item>(border);
+  // table lines stop at the edge of a border drawn with a wide line, short of its middle
+  const half = (it: Item) => ((it.e.lineweight ?? 0) / 2) * unit;
+  const reach = tol + Math.max(0, ...[...border].map(half));
   for (const it of items) if (!members.has(it) && outside(it.box)) members.add(it);
   const origin = { x: inner.minX, y: inner.minY };
   const iw = (inner.maxX - inner.minX) / unit;
@@ -226,6 +233,8 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
 
   // ---------------------------------------------------- title block / revision regions
   let regions: BBox[];
+  /** The box round each table; its regions may cover less of it (an address over the end of a title strip). */
+  const wholes: BBox[] = [];
   if (useTpl) regions = template!.regions.map((r) => abs(r, origin, unit));
   else {
     regions = [];
@@ -253,9 +262,10 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
     const inside = geo.filter((it) => !members.has(it) && boxInside(it.box, inner, tol));
     const tabItems = inside.filter((it) => it.e.type !== 'hatch' && it.curves.length && it.curves.every((c) => c.k === 'seg') && edgesOf(it).length === it.curves.length);
     const onBorder = (e: Edge) =>
-      e.h ? Math.abs(e.lo - inner.minX) <= tol || Math.abs(e.hi - inner.maxX) <= tol : Math.abs(e.lo - inner.minY) <= tol || Math.abs(e.hi - inner.maxY) <= tol;
+      e.h ? Math.abs(e.lo - inner.minX) <= reach || Math.abs(e.hi - inner.maxX) <= reach : Math.abs(e.lo - inner.minY) <= reach || Math.abs(e.hi - inner.maxY) <= reach;
     const anchored = new Set(tabItems.filter((it) => edgesOf(it).some(onBorder)));
     // connected tables of axis-aligned lines that reach the border
+    const wide = Math.max(0, ...tabItems.map(half));
     const tgrid = new Grid(10 * unit);
     tabItems.forEach((it, k) => tgrid.add(k, it.box));
     const comp = new Map<Item, number>();
@@ -267,9 +277,9 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       comp.set(a, id);
       while (stack.length) {
         const x = stack.pop()!;
-        for (const k of tgrid.query(x.box, tol)) {
+        for (const k of tgrid.query(x.box, tol + wide)) {
           const y = tabItems[k];
-          if (!comp.has(y) && itemsTouch(x, y, tol)) (comp.set(y, id), stack.push(y));
+          if (!comp.has(y) && itemsTouch(x, y, tol + Math.max(half(x), half(y)))) (comp.set(y, id), stack.push(y));
         }
       }
     }
@@ -278,8 +288,8 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
     // table lines end on other table lines or the border; a process line that runs into the table
     // hangs free at its other end: prune those until none is left
     const onInner = (p: Vec2) =>
-      (p.x >= inner.minX - tol && p.x <= inner.maxX + tol && (Math.abs(p.y - inner.minY) <= tol || Math.abs(p.y - inner.maxY) <= tol)) ||
-      (p.y >= inner.minY - tol && p.y <= inner.maxY + tol && (Math.abs(p.x - inner.minX) <= tol || Math.abs(p.x - inner.maxX) <= tol));
+      (p.x >= inner.minX - reach && p.x <= inner.maxX + reach && (Math.abs(p.y - inner.minY) <= reach || Math.abs(p.y - inner.maxY) <= reach)) ||
+      (p.y >= inner.minY - reach && p.y <= inner.maxY + reach && (Math.abs(p.x - inner.minX) <= reach || Math.abs(p.x - inner.maxX) <= reach));
     for (const [id, g] of groups) {
       const alive = new Set(g);
       const ggrid = new Grid(10 * unit);
@@ -289,7 +299,7 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
         changed = false;
         for (const it of alive) {
           const held = (p: Vec2) =>
-            onInner(p) || [...ggrid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol)].some((k) => g[k] !== it && alive.has(g[k]) && g[k].curves.some((c) => distPointCurve(p, c) <= tol));
+            onInner(p) || [...ggrid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol + wide)].some((k) => g[k] !== it && alive.has(g[k]) && g[k].curves.some((c) => distPointCurve(p, c) <= tol + half(g[k])));
           if (endsOf(it).every(held)) continue;
           alive.delete(it);
           changed = true;
@@ -304,10 +314,18 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       if (es.filter((e) => e.h).length < 2 || !es.some((e) => !e.h)) continue;
       const b = boxOf(g);
       if (area(b) > 0.5 * area(inner)) continue;
-      const touchesBottom = Math.abs(b.minY - inner.minY) <= tol;
-      const touchesRight = Math.abs(b.maxX - inner.maxX) <= tol;
+      const touchesBottom = Math.abs(b.minY - inner.minY) <= reach;
+      const touchesRight = Math.abs(b.maxX - inner.maxX) <= reach;
       if (!touchesBottom && !touchesRight) continue;
-      regions.push(b);
+      wholes.push(b);
+      const parts = tableParts(b, [...es, ...innerEdges], unit);
+      regions.push(...parts);
+      // a rule that runs from one part of the table into the next is in neither alone
+      const within = (x: number, y: number) => parts.some((r) => x >= r.minX - tol && x <= r.maxX + tol && y >= r.minY - tol && y <= r.maxY + tol);
+      for (const it of g) {
+        const { minX, minY, maxX, maxY } = it.box;
+        if (within(minX, minY) && within(maxX, maxY) && within((minX + maxX) / 2, (minY + maxY) / 2)) members.add(it);
+      }
     }
   }
   for (const it of items) {
@@ -323,7 +341,7 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
   const taken = new Set<Item>();
   const learned: FrameTemplate = { v: 1, name: '', w: iw, h: ih, regions: regions.map((r) => rel(r, origin, unit)), fields: [] };
   const hMed = median(texts.map(textH)) || 2.5 * unit;
-  const regionOf = (p: Vec2) => regions.find((r) => inBox(p, r)) ?? inner;
+  const regionOf = (p: Vec2) => (regions.some((r) => inBox(p, r)) ? [...regions.filter((r) => !wholes.some((w) => boxInside(r, w, tol))), ...wholes].find((r) => inBox(p, r)) : undefined) ?? inner;
 
   if (useTpl) {
     const t = template!;
@@ -339,10 +357,15 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
     learned.fields = t.fields;
     learned.rev = t.rev;
   } else {
+    const isLabel = (x: Item) => LABELS.some(([re]) => re.test(txt(x))) || CAPTION_RE.test(txt(x));
     // revision table first: its header (REV, DATE, DESCRIPTION...) must not be read as title-block labels
     const rows = groupRows(texts.filter((x) => x.e.type === 'text'));
     for (const row of rows) {
       const hdr = row.map((x) => ({ x, col: REV_COLS.find(([re]) => re.test(txt(x)))?.[1] })).filter((h) => h.col);
+      // a second column of the same name belongs to the table next to it (names and dates of approval)
+      const main = hdr.find((h) => h.col === 'REV') ?? hdr.find((h) => h.col === 'DESC');
+      const off = (h: (typeof hdr)[number]) => Math.abs(boxCenter(h.x.box).x - boxCenter(main!.x.box).x);
+      if (main) for (const h of [...hdr]) if (hdr.some((o) => o !== h && o.col === h.col && off(o) < off(h))) hdr.splice(hdr.indexOf(h), 1);
       const cols = new Set(hdr.map((h) => h.col));
       if (cols.size < 3 || !(cols.has('DESC') || cols.has('DATE'))) continue;
       const hy = boxCenter(hdr[0].x.box).y;
@@ -367,7 +390,8 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       let tLo = bounds.minY;
       let tHi = bounds.maxY;
       for (const c of colDefs.slice(0, -1)) {
-        const sep = regionEdges.find((e) => !e.h && Math.abs(e.c - c.x1) <= tol && e.lo <= hy && e.hi >= hy);
+        // (the longest: a short one may lie over it)
+        const sep = regionEdges.filter((e) => !e.h && Math.abs(e.c - c.x1) <= tol && e.lo <= hy && e.hi >= hy).sort((a, b) => b.hi - b.lo - (a.hi - a.lo))[0];
         if (sep) {
           tLo = Math.max(tLo, sep.lo);
           tHi = Math.min(tHi, sep.hi);
@@ -390,7 +414,7 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       const up = bandsFrom(1);
       const down = bandsFrom(-1);
       const filled = (bs: { y0: number; y1: number }[]) =>
-        texts.filter((x) => !hdr.some((h) => h.x === x) && boxCenter(x.box).x >= tx0 && boxCenter(x.box).x <= tx1 && bs.some((b) => boxCenter(x.box).y > b.y0 && boxCenter(x.box).y < b.y1)).length;
+        texts.filter((x) => !hdr.some((h) => h.x === x) && !isLabel(x) && boxCenter(x.box).x >= tx0 && boxCenter(x.box).x <= tx1 && bs.some((b) => boxCenter(x.box).y > b.y0 && boxCenter(x.box).y < b.y1)).length;
       const fu = filled(up);
       const fd = filled(down);
       const bands = fu > fd ? up : fd > fu ? down : up.length >= down.length ? up : down;
@@ -405,7 +429,6 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
     }
 
     // labelled fields: value in the label's cell, else the cell to the right, else below
-    const isLabel = (x: Item) => LABELS.some(([re]) => re.test(txt(x))) || CAPTION_RE.test(txt(x));
     const blank: { tag: string; cell: BBox; lab: Item }[] = [];
     const used = (tag: string) => fields.some((f) => f.tag === tag || f.tag === tag + '1');
     for (const lab of texts.slice().sort((a, b) => a.box.minX - b.box.minX)) {
@@ -483,7 +506,7 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       }
       const best = [...cells.values()]
         .filter(({ cell, its }) => its.length <= 6 && its.every((x) => !taken.has(x) && !isLabel(x)) && median(its.map(textH)) >= 1.3 * hMed && cell.minX < nb.maxX && cell.maxX > nb.minX)
-        .sort((a, b) => b.its.length - a.its.length || textH(b.its[0]) - textH(a.its[0]))[0];
+        .sort((a, b) => +titled(b.its) - +titled(a.its) || b.its.length - a.its.length || textH(b.its[0]) - textH(a.its[0]))[0];
       best?.its
         .sort((a, b) => boxCenter(b.box).y - boxCenter(a.box).y)
         .forEach((x, k) => {
@@ -522,6 +545,68 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
     learned,
     usedTemplate: useTpl,
   };
+}
+
+/**
+ * The rectangles a table really covers: what of its box can be reached from outside without crossing a line is
+ * drawing. All of the box when nothing is closed off.
+ */
+function tableParts(b: BBox, edges: Edge[], unit: number): BBox[] {
+  /** Lines closer than this are one, from its first to its last. */
+  const levels = (vals: number[]) => {
+    const out: { lo: number; hi: number }[] = [];
+    for (const v of vals.sort((p, q) => p - q)) {
+      const last = out[out.length - 1];
+      if (last && v - last.hi <= 0.8 * unit) last.hi = v;
+      else out.push({ lo: v, hi: v });
+    }
+    return out;
+  };
+  const near = (v: number, lo: number, hi: number) => v >= lo - unit && v <= hi + unit;
+  const own = edges.filter((e) => (e.h ? near(e.c, b.minY, b.maxY) : near(e.c, b.minX, b.maxX)));
+  const xs = levels([b.minX, b.maxX, ...own.filter((e) => !e.h).map((e) => e.c)]);
+  const ys = levels([b.minY, b.maxY, ...own.filter((e) => e.h).map((e) => e.c)]);
+  const [nx, ny] = [xs.length - 1, ys.length - 1];
+  if (nx < 1 || ny < 1) return [b];
+  /** Is there a line on this level, across the way to a neighbouring cell with this middle? */
+  const wall = (h: boolean, at: { lo: number; hi: number }, mid: number) => own.some((e) => e.h === h && e.c >= at.lo - 1e-6 && e.c <= at.hi + 1e-6 && e.lo <= mid && e.hi >= mid);
+  const mx = (i: number) => (xs[i].hi + xs[i + 1].lo) / 2;
+  const my = (j: number) => (ys[j].hi + ys[j + 1].lo) / 2;
+  const out = new Set<number>();
+  const stack: number[] = [];
+  const open = (i: number, j: number) => {
+    if (i < 0 || j < 0 || i >= nx || j >= ny || out.has(j * nx + i)) return;
+    out.add(j * nx + i);
+    stack.push(j * nx + i);
+  };
+  for (let i = 0; i < nx; i++) {
+    if (!wall(true, ys[0], mx(i))) open(i, 0);
+    if (!wall(true, ys[ny], mx(i))) open(i, ny - 1);
+  }
+  for (let j = 0; j < ny; j++) {
+    if (!wall(false, xs[0], my(j))) open(0, j);
+    if (!wall(false, xs[nx], my(j))) open(nx - 1, j);
+  }
+  while (stack.length) {
+    const k = stack.pop()!;
+    const [i, j] = [k % nx, Math.floor(k / nx)];
+    if (i && !wall(false, xs[i], my(j))) open(i - 1, j);
+    if (i < nx - 1 && !wall(false, xs[i + 1], my(j))) open(i + 1, j);
+    if (j && !wall(true, ys[j], mx(i))) open(i, j - 1);
+    if (j < ny - 1 && !wall(true, ys[j + 1], mx(i))) open(i, j + 1);
+  }
+  if (!out.size || out.size === nx * ny) return [b];
+  const parts: BBox[] = [];
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      if (out.has(j * nx + i)) continue;
+      const from = i;
+      while (i + 1 < nx && !out.has(j * nx + i + 1)) i++;
+      const last = parts.find((p) => p.maxY === ys[j].hi && p.minX === xs[from].lo && p.maxX === xs[i + 1].hi);
+      if (last) last.maxY = ys[j + 1].hi;
+      else parts.push({ minX: xs[from].lo, maxX: xs[i + 1].hi, minY: ys[j].lo, maxY: ys[j + 1].hi });
+    }
+  return parts;
 }
 
 /** Texts grouped into rows sharing a baseline. */
