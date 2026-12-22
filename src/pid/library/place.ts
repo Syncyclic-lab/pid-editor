@@ -129,7 +129,26 @@ export function placementEntities(app: App, sym: ResolvedSym, def: BlockDef, pl:
   return explodeInsert({ ...pl, layer, attribs }, def, { recurse: true, getBlock: (n) => app.doc.blocks.get(n) ?? deps.get(n) ?? builtinSymbol(n) });
 }
 
+/** Where placed symbols go when they are not ordinary drawing objects (PHA redlines). */
+export interface PlaceTarget {
+  layer: string;
+  /** The library definition that sym.def was made from: name, alignment and flow sense come from it. */
+  source: BlockDef;
+  /** Objects a symbol may align to. */
+  alignsTo(e: Entity): boolean;
+  values(): Record<string, string>;
+  commit(pl: Placement, values: Record<string, string>): void;
+}
+
+type PlaceRedirect = (ctx: CommandContext, sym: ResolvedSym, o: PlaceOptions) => Promise<number> | null;
+let redirect: PlaceRedirect | null = null;
+/** Lets another module take over symbols placed from the library, by any route (null: place as usual). */
+export function setPlaceRedirect(fn: PlaceRedirect) {
+  redirect = fn;
+}
+
 export interface PlaceOptions {
+  target?: PlaceTarget;
   rotDeg?: number;
   scale?: number;
   explode?: boolean;
@@ -139,25 +158,34 @@ export interface PlaceOptions {
 
 /** Interactive placement loop shared by INSERTSYMBOL and INSERT. Returns the number placed. */
 export async function placeSymbol(ctx: CommandContext, sym: ResolvedSym, o: PlaceOptions = {}): Promise<number> {
+  const target = o.target;
+  const redirected = target ? null : redirect?.(ctx, sym, o);
+  if (redirected) return redirected;
   const app = ctx.app;
   const doc = app.doc;
   const def = effectiveDef(app, sym.def);
+  const source = target?.source ?? def;
   const prefs = getPrefs();
   const st: PlaceState = { rot: rad(o.rotDeg ?? 0), scale: sym.baseScale * (o.scale ?? 1), flipX: false, flipY: false, baseLocal: null, align: prefs.autoAlign };
-  const mode = alignModeOf(def);
-  const directional = isDirectional(def);
-  const layer = def.pid ? layerForSymbol(def) : def.category === 'Sheets' ? 'BORDER' : doc.settings.currentLayer || '0';
+  const mode = alignModeOf(source);
+  const directional = isDirectional(source);
+  const layer = target ? target.layer : def.pid ? layerForSymbol(def) : def.category === 'Sheets' ? 'BORDER' : doc.settings.currentLayer || '0';
   const used = usedTagNumbers(doc);
-  const promptAttrs = o.promptAttrs ?? prefs.promptAttrs;
+  const promptAttrs = !target && (o.promptAttrs ?? prefs.promptAttrs);
   const editable = def.attdefs.some((a) => !a.constant);
-  const label = def.description ? `${def.description} (${def.name})` : def.name;
+  const label = def.description ? `${def.description} (${source.name})` : source.name;
+  const nextValues = () => (target ? target.values() : autoValues(doc, def, used));
   let lastCursor: Vec2 | null = app.input.cursorWorld ?? null;
 
-  const placeAt = (cur: Vec2): Placement => computePlacement(def, cur, st, app.scene.near(cur, alignTol(app)), alignTol(app), mode, directional);
+  const near = (cur: Vec2) => {
+    const ents = [...app.scene.near(cur, alignTol(app))];
+    return target ? ents.filter((e) => target.alignsTo(e)) : ents;
+  };
+  const placeAt = (cur: Vec2): Placement => computePlacement(def, cur, st, near(cur), alignTol(app), mode, directional);
   const preview = (cur: Vec2): Entity[] => {
     lastCursor = cur;
     const pl = placeAt(cur);
-    return placementEntities(app, sym, def, pl, layer, autoValues(doc, def, used)).map((e, i) => ({ ...(e as any), id: '_lib' + i }) as Entity);
+    return placementEntities(app, sym, def, pl, layer, nextValues()).map((e, i) => ({ ...(e as any), id: '_lib' + i }) as Entity);
   };
   const status = () => {
     const bits = [`rot ${Number(deg(st.rot).toFixed(1))}°`, `scale ${Number((st.scale / sym.baseScale).toPrecision(4))}`];
@@ -173,7 +201,7 @@ export async function placeSymbol(ctx: CommandContext, sym: ResolvedSym, o: Plac
     if (o.point && placed === 0) pt = o.point;
     else {
       const r = await ctx.getPoint({
-        prompt: placed ? `Next insertion point for ${def.name} or Enter to finish (${status()})` : `Specify insertion point for ${label} (${status()})`,
+        prompt: placed ? `Next insertion point for ${source.name} or Enter to finish (${status()})` : `Specify insertion point for ${label} (${status()})`,
         options: mode === 'none' ? OPTIONS.slice(0, 6) : OPTIONS,
         allowEnter: true,
         preview,
@@ -186,7 +214,7 @@ export async function placeSymbol(ctx: CommandContext, sym: ResolvedSym, o: Plac
       pt = r.p;
     }
     const pl = placeAt(pt);
-    let values = autoValues(doc, def, used);
+    let values = nextValues();
     if (promptAttrs && editable) {
       app.renderer.overlay.preview = preview(pt);
       app.renderer.requestOverlay();
@@ -206,13 +234,20 @@ export async function placeSymbol(ctx: CommandContext, sym: ResolvedSym, o: Plac
       }
       values = res.values;
     }
+    if (target) {
+      target.commit(pl, values);
+      pushRecent(sym.ref);
+      placed++;
+      if (o.point) break;
+      continue;
+    }
     const id = commitPlacement(app, sym, def, pl, layer, values, used, !!o.explode);
     placed++;
     pushRecent(sym.ref);
     if (id) app.emit('symbol-inserted', { id, block: doc.blocks.get(def.name) ?? def });
     if (o.point) break;
   }
-  if (placed) ctx.print(`${placed} ${def.name} placed.`);
+  if (placed) ctx.print(`${placed} ${source.name} placed.`);
   return placed;
 }
 

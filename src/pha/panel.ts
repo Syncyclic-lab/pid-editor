@@ -177,7 +177,7 @@ export function installPanel(c: PhaCtx) {
       ...section('Clarifications', clars.map((i) => itemRow(i, byRef.get(i.ref) ?? []))),
       ...section('Untagged markups', untaggedRows),
     );
-    if (!list.childElementCount) list.append(h('div', { class: 'pha-empty' }, 'No recommendations yet. In PHA Update, draw a cloud, note, add or delete markup and tag it.'));
+    if (!list.childElementCount) list.append(h('div', { class: 'pha-empty' }, 'No recommendations yet. In PHA Update, add a valve, equipment, line, cloud, note or delete markup and tag it.'));
   };
 
   const renderNodes = () => {

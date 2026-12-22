@@ -14,6 +14,7 @@ import {
   isFlowLine,
   isNonPipeLayer,
   isPipeEnt,
+  isProposed,
   isSignalEnt,
   linearNear,
   pidKindOf,
@@ -47,7 +48,7 @@ const SIZE_KEYS = ['SIZE', 'LINE_SIZE', 'DN', 'NPS'];
 function insertsOfKind(doc: Drawing, kinds: PidKind[]): InsertEnt[] {
   const out: InsertEnt[] = [];
   for (const e of doc.entities.values()) {
-    if (e.type !== 'insert') continue;
+    if (e.type !== 'insert' || isProposed(e)) continue;
     const k = pidKindOf(doc, e);
     if (k && kinds.includes(k)) out.push(e);
   }
@@ -143,7 +144,7 @@ function endpointLabel(app: App, p: Vec2, self: LinearEnt, sameLine: string): st
   for (const id of ids) {
     if (id === self.id) continue;
     const e = doc.get(id);
-    if (!e) continue;
+    if (!e || isProposed(e)) continue;
     if (e.type === 'insert') {
       const def = blockOf(doc, e);
       const near = portsOf(doc, e).some((q) => dist(q, p) <= tol) || primsDistance(app.scene.prims(e), p, tol) !== null;
@@ -366,7 +367,7 @@ export function runChecks(app: App): Issue[] {
 
   // 2. inline symbols not on a pipe / not breaking it
   for (const e of doc.entities.values()) {
-    if (e.type !== 'insert') continue;
+    if (e.type !== 'insert' || isProposed(e)) continue;
     const def = blockOf(doc, e);
     if (!def?.pid?.inline) continue;
     const label = readTag(doc, e).full || def.description || e.block;
@@ -388,7 +389,7 @@ export function runChecks(app: App): Issue[] {
   const cell = Math.max(0.25 * s, 1e-6);
   const seen = new Map<string, InsertEnt>();
   for (const e of doc.entities.values()) {
-    if (e.type !== 'insert') continue;
+    if (e.type !== 'insert' || isProposed(e)) continue;
     const key = `${e.block}|${Math.round(e.p.x / cell)}|${Math.round(e.p.y / cell)}|${Math.round((((e.rot % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) * 100)}`;
     const prev = seen.get(key);
     if (prev) {
