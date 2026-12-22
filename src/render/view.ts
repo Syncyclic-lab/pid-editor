@@ -10,6 +10,8 @@ export class View {
   height = 600;
   private history: { scale: number; ox: number; oy: number }[] = [];
   onChange: (() => void) | null = null;
+  /** Screen edges covered by toolbars and drawers (px): fitting keeps clear of them. */
+  insets = { left: 0, right: 0, top: 0, bottom: 0 };
 
   toScreen(p: Vec2): Vec2 {
     return { x: p.x * this.scale + this.ox, y: -p.y * this.scale + this.oy };
@@ -77,13 +79,17 @@ export class View {
     if (w < 1e-9 && h < 1e-9) {
       w = h = 10;
     }
-    const sx = (this.width * (1 - 2 * margin)) / Math.max(w, 1e-9);
-    const sy = (this.height * (1 - 2 * margin)) / Math.max(h, 1e-9);
+    // without a margin the box is an exact view (a zoom window, someone else's screen)
+    const { left, right, top, bottom } = margin > 0 ? this.insets : { left: 0, right: 0, top: 0, bottom: 0 };
+    const freeW = Math.max(this.width - left - right, 50);
+    const freeH = Math.max(this.height - top - bottom, 50);
+    const sx = (freeW * (1 - 2 * margin)) / Math.max(w, 1e-9);
+    const sy = (freeH * (1 - 2 * margin)) / Math.max(h, 1e-9);
     this.scale = Math.min(1e7, Math.max(1e-7, Math.min(sx, sy)));
     const cx = (b.minX + b.maxX) / 2;
     const cy = (b.minY + b.maxY) / 2;
-    this.ox = this.width / 2 - cx * this.scale;
-    this.oy = this.height / 2 + cy * this.scale;
+    this.ox = left + freeW / 2 - cx * this.scale;
+    this.oy = top + freeH / 2 + cy * this.scale;
     this.changed();
   }
 

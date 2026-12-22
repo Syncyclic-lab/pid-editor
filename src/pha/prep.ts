@@ -8,9 +8,9 @@ import type { HistoryEntry } from '../core/document';
 import { entityGrips, moveGrip, translateEntity } from '../core/entity-utils';
 import { type Vec2, sub } from '../core/geom';
 import type { Entity } from '../core/types';
-import { NODE_LAYER, type PhaCtx, groupEntities, isNodeGraphic, isRedlineSymbol, paper } from './context';
+import { NODE_LAYER, type PhaCtx, groupEntities, isNodeGraphic, isRedline, isRedlineSymbol, paper } from './context';
 import { PHA_ICONS } from './icons';
-import { isNote, moveNoteGrip, noteGrips } from './note';
+import { isNote, isNoteText, moveNoteGrip, noteGrips, withText } from './note';
 
 export const SELECT_TOOL = 'NODESELECT';
 const TOOLS = new Set(['NODELINE', 'NODEAREA', 'NODEFLAG', 'NODELABEL', 'NODEERASE']);
@@ -19,7 +19,7 @@ const TOOLS = new Set(['NODELINE', 'NODEAREA', 'NODEFLAG', 'NODELABEL', 'NODEERA
 const PREP_COMMANDS = new Set([
   ...TOOLS, SELECT_TOOL, 'PHANODE', 'PHANODES', 'PHAPANEL', 'PHACSV', 'PHANODECSV', 'PHAPREP', 'PHAUPDATE', 'EDITMODE', 'WORKSPACE',
   // on highlights and boundaries only (the pick scope keeps the drawing out of reach)
-  'SELECT', 'SELECTALL', 'ERASE', 'OOPS', 'MOVE', 'UNDO', 'REDO', 'LIST',
+  'SELECT', 'SELECTALL', 'ERASE', 'OOPS', 'MOVE', 'DUPLICATE', 'PROPERTIES', 'POINTER', 'UNDO', 'REDO', 'LIST',
   'ZOOM', 'ZOOMEXTENTS', 'ZOOMWINDOW', 'ZOOMPREVIOUS', 'ZOOMIN', 'ZOOMOUT', 'PAN', 'REGEN', 'FIND', 'DIST', 'ID', 'HELP',
   'THEME', 'GRID', 'SNAP', 'ORTHO', 'POLAR', 'OSNAP', 'OSNAPTOGGLE', 'LWDISPLAY', 'UNITS',
   'NEW', 'OPEN', 'SAVE', 'SAVEAS', 'EXPORT', 'PLOT', 'PRINTPREVIEW', 'PDFEXPORT', 'PNGEXPORT', 'SVGEXPORT', 'DXFOUT', 'BCLOSE',
@@ -71,6 +71,13 @@ export function installPrep(c: PhaCtx, changed: () => void): PrepMode {
       if (!isRedlineSymbol(e)) return;
       const d = sub(p, entityGrips(e)[index]);
       return groupEntities(app.doc, 'rl.id', e.data!['rl.id']).filter((x) => e.type === 'insert' || x.type !== 'insert').map((x) => translateEntity(x, d));
+    },
+    // in PHA Update the drawing stays as it is: only markups follow the pointer
+    grabs: (e) => store.reg.workspace !== 'update' || isRedline(e),
+    drag: (e, d) => {
+      // the words of a note move, its arrow keeps pointing at the same thing
+      if (!isNoteText(e) || app.pickable([e.id]).length !== app.selection.size) return;
+      return withText(groupEntities(app.doc, 'rl.id', e.data!['rl.id']), { ...e, p: { x: e.p.x + d.x, y: e.p.y + d.y } });
     },
     dragOnly: () => !store.readOnly && inPrep(),
     refuses,

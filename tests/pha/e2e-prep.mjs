@@ -86,7 +86,7 @@ try {
   await ws('prep');
   let s = await state();
   check(s.lit === 'NODESELECT' && s.cmd === null, 'Prep starts in Select');
-  check((await panels()) === 'Sheets*,PHA*', 'only the Sheets and PHA panels: ' + (await panels()));
+  check(!/Library|Layers|Properties|Changes/.test(await panels()), 'no drafting panels: ' + (await panels()));
   check((await page.textContent('.pha-tab.on')).startsWith('Nodes'), 'the PHA panel shows the nodes');
 
   console.log('tools stay on');
@@ -271,7 +271,7 @@ try {
   check(s.cmd === null && s.drawing === original && /not available in PHA Prep/.test(s.log), 'drafting and redline commands are refused with a message');
   await click(20, 320, { button: 'right' });
   const menu = await page.evaluate(() => [...document.querySelectorAll('.ctxmenu *')].filter((n) => !n.childElementCount).map((n) => n.textContent).join('|'));
-  check(menu.includes('Zoom Extents') && !/Paste|Quick Select|Properties|Repeat LINE/.test(menu), 'the right-click menu offers only what works here: ' + menu);
+  check(menu.includes('Show whole sheet') && !/Paste|Quick Select|Details|Select similar|Repeat/.test(menu), 'the right-click menu offers only what works here: ' + menu);
   await key('Escape');
   await key('Escape');
   await page.evaluate(() => window.app.clearSelection());

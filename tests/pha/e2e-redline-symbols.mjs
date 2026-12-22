@@ -159,8 +159,7 @@ try {
   await tool('RLVALVE');
   await tile('PID_VALVE_CHECK');
   await at(150, 170);
-  await page.keyboard.type('R');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('r');
   await click(150, 170);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !window.app.active);

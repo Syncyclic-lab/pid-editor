@@ -227,7 +227,7 @@ export async function readEditor(
     if (app.input.pending?.req.kind === 'string') app.input.submitText(ed.value === '' ? '' : ed.value);
   };
   ed.onEscape = () => app.cancel();
-  const strP = ctx.getString({ prompt, spaces: true });
+  const strP = ctx.getString({ prompt, spaces: true, quiet: true });
   strP.catch(() => undefined);
   const onDown = (ev: PointerEvent) => {
     if (ev.button !== 0) return;
@@ -242,7 +242,7 @@ export async function readEditor(
   const onDocDown = (ev: PointerEvent) => {
     if (ev.button !== 0 || ev.target === ed.el || ev.target === canvas) return;
     const t = ev.target as HTMLElement | null;
-    // clicks on the command line keep the editor open
+    // Done and Cancel in the hint bar decide for themselves
     if (t?.closest?.('.cmdline-host')) return;
     // clicking other UI (ribbon, panels) keeps what was typed
     if (opts.clickAway || ed.value !== '') resolveExtra({ kind: 'text', value: ed.value });

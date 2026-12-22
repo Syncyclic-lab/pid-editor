@@ -67,10 +67,10 @@ try {
   const ws = await page.evaluate(async () => {
     document.querySelector('.ws-btn[data-ws="prep"]').click();
     await __t.tick(50);
-    const prep = { ws: document.body.dataset.workspace, ribbon: getComputedStyle(document.querySelector('nav.ribbon')).display, bar: getComputedStyle(document.querySelector('.pha-toolbar')).display, tools: [...document.querySelectorAll('.pha-toolbar .pha-tool')].map((b) => b.dataset.cmd) };
+    const prep = { ws: document.body.dataset.workspace, edit: !!document.querySelector('.edit-belt')?.offsetParent, bar: getComputedStyle(document.querySelector('.pha-toolbar')).display, tools: [...document.querySelectorAll('.pha-toolbar .pha-tool')].map((b) => b.dataset.cmd) };
     return { prep, last: localStorage.getItem('pid-editor.pha.workspace') };
   });
-  check(ws.prep.ws === 'prep' && ws.prep.ribbon === 'none' && ws.prep.bar === 'flex', 'PHA Prep hides the ribbon and shows the PHA toolbar');
+  check(ws.prep.ws === 'prep' && !ws.prep.edit && ws.prep.bar === 'flex', 'PHA Prep swaps the drafting belt for the PHA belt');
   check(ws.prep.tools.includes('NODELINE') && !ws.prep.tools.includes('RLCLOUD'), 'Prep toolbar has node tools only ' + JSON.stringify(ws.prep.tools));
   check(ws.last === 'prep', 'workspace remembered');
 

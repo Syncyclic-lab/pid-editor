@@ -73,15 +73,15 @@ try {
     await __t.start('RECTANG', ['50,50', '150,120']);
     document.querySelector('.ws-btn[data-ws="update"]').click();
     await __t.tick(50);
-    const btn = document.querySelector('.pha-toolbar [data-cmd="LIVESHARE"]');
-    if (!btn) return 'no Share live button in the PHA Update toolbar';
+    const btn = [...document.querySelectorAll('.topbar button')].find((b) => b.textContent === 'Share');
+    if (!btn) return 'no Share button in the top bar';
     btn.click();
     const dlg = await __t.dialog();
     return dlg?.querySelector('.live-url')?.value;
   });
-  check(/#live=[\w-]+\.[\w-]+\.[\w-]+$/.test(url ?? ''), 'Share live (PHA Update toolbar) shows a live link: ' + url);
+  check(/#live=[\w-]+\.[\w-]+\.[\w-]+$/.test(url ?? ''), 'Share shows a live link: ' + url);
   const badge = await host.evaluate(() => !document.querySelector('.live-badge').hidden && document.querySelector('.live-badge').textContent);
-  check(/LIVE/.test(badge || ''), 'status bar shows the LIVE badge: ' + badge);
+  check(/Live/.test(badge || ''), 'the top bar shows the LIVE badge: ' + badge);
 
   const viewer = await ctx.newPage();
   watch(viewer, 'viewer');
@@ -98,12 +98,12 @@ try {
   const v1 = await viewer.evaluate(() => ({
     n: app.doc.entities.size,
     ro: app.doc.readOnly,
-    ribbon: getComputedStyle(document.querySelector('.ribbon')).display,
+    belt: !!document.querySelector('.belt-host')?.offsetHeight,
     banner: document.querySelector('.live-banner')?.textContent,
     dirty: app.doc.dirty,
   }));
   check(v1.n === hostN && hostN > 0, `viewer mirrors the drawing (${v1.n}/${hostN} entities)`);
-  check(v1.ro && v1.ribbon === 'none' && !v1.dirty, 'viewer is read-only with no ribbon and a clean drawing');
+  check(v1.ro && !v1.belt && !v1.dirty, 'viewer is read-only with no tools and a clean drawing');
   check(/Live view/.test(v1.banner || ''), 'viewer banner: ' + v1.banner);
 
   // live edits: a tagged redline cloud on the host appears on the viewer with the register item
@@ -193,7 +193,7 @@ try {
   await v2.evaluate(helpers);
   const v2ok = await v2.evaluate((net) => __t.until(() => window.liveViewer?.connected && app.doc.entities.size === 1, net ? 45000 : 8000), NET);
   check(v2ok, 'a second viewer joins mid-session');
-  const count2 = await host.evaluate(() => __t.until(() => /2 viewers/.test(document.querySelector('.live-badge').textContent)));
+  const count2 = await host.evaluate(() => __t.until(() => /2 watching/.test(document.querySelector('.live-badge').textContent)));
   check(count2, 'host badge counts 2 viewers');
 
   // a viewer the host does not know about (its join was missed) still gets a snapshot on request

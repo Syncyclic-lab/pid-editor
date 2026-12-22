@@ -113,6 +113,23 @@ export const STANDARD_COLORS: { label: string; value: string | undefined }[] = [
 
 export const LINEWEIGHTS = [0, 0.05, 0.09, 0.13, 0.15, 0.18, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.53, 0.6, 0.7, 0.8, 0.9, 1.0, 1.06, 1.2, 1.4, 1.58, 2.0, 2.11];
 
+const onPaper = new Map<string, string>();
+
+/** CAD colors are made for a black screen: yellow, cyan and green get darker, in the same hue, to be read on white. */
+export function inkOnPaper(color: string): string {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) return color;
+  let ink = onPaper.get(color);
+  if (!ink) {
+    const rgb = hexToRgb(color);
+    const light = (rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114) / 255;
+    const colorful = Math.max(...rgb) - Math.min(...rgb) > 60;
+    const k = colorful && light > 0.5 ? 0.42 / light : 1;
+    ink = k === 1 ? color : '#' + rgb.map((v) => Math.round(v * k).toString(16).padStart(2, '0')).join('');
+    onPaper.set(color, ink);
+  }
+  return ink;
+}
+
 /** Readability: pick black or white text for a background color. */
 export function contrastText(hex: string): string {
   const [r, g, b] = hexToRgb(hex);

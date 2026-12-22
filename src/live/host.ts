@@ -139,12 +139,12 @@ export function installLiveHost(app: App, shell: Shell) {
   let session: HostSession | null = null;
   let starting = false;
 
-  const badge = h('button', { class: 'stoggle live-badge', title: 'Live view: click for the link or to stop sharing', onclick: () => app.run('LIVESHARE') });
+  const badge = h('button', { class: 'live-badge', title: 'Live view: click for the link or to stop sharing', onclick: () => app.run('LIVESHARE') });
   badge.hidden = true;
-  shell.addStatusItem(badge, 'left');
+  shell.addStatusItem(badge);
   const updBadge = () => {
     badge.hidden = !session;
-    if (session) badge.textContent = `● LIVE · ${session.count} viewer${session.count === 1 ? '' : 's'}`;
+    if (session) badge.textContent = `Live, ${session.count} watching`;
     document.body.classList.toggle('live-hosting', !!session);
   };
 

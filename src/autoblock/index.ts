@@ -12,7 +12,7 @@ import { explodeInsert } from '../pid/library/logic';
 import { confirmDialog, formDialog, openDialog, toast } from '../ui/dialog';
 import { h } from '../ui/dom';
 import type { Shell } from '../ui/shell';
-import { AB_KIND, AB_SRC, type Counts, autoBlockDoc, autoBlockJson, estimateUnit, joinSheetLines, sourcesOf, summaryText } from './apply';
+import { AB_KIND, AB_SRC, type Counts, autoBlockDoc, autoBlockJson, estimateUnit, joinSheetLines, sourcesOf, offerLine } from './apply';
 import { registerBlockEditor } from './bedit';
 import { type Categories, detect } from './detect';
 import type { FrameTemplate } from './frame';
@@ -381,9 +381,13 @@ export function registerAutoBlock(app: App, shell: Shell) {
     { class: 'ab-banner ab-offer', hidden: true },
     offerText,
     h('span', { class: 'ab-sp' }),
-    h('button', { class: 'btn', onclick: () => (offer.hidden = true) }, 'Not now'),
-    h('button', { class: 'btn', title: 'Auto-block every PDF, DWG and DXF upload from now on', onclick: () => (setSettings({ onUpload: 'auto' }), void accept()) }, 'Always'),
-    h('button', { class: 'btn primary', onclick: () => void accept() }, 'Auto-block'),
+    h(
+      'div',
+      { class: 'ab-actions' },
+      h('button', { class: 'btn', onclick: () => (offer.hidden = true) }, 'Not now'),
+      h('button', { class: 'btn', title: 'Do this for every PDF, DWG and DXF from now on', onclick: () => (setSettings({ onUpload: 'auto' }), void accept()) }, 'Always do this'),
+      h('button', { class: 'btn primary', onclick: () => void accept() }, 'Make editable'),
+    ),
   );
   shell.canvasHost.append(offer);
   app.doc.on('beforeload', () => (offer.hidden = true));
@@ -404,7 +408,7 @@ export function registerAutoBlock(app: App, shell: Shell) {
       for (const d of res.detections) if (d.kind !== 'line' || !lines) counts[d.kind] = (counts[d.kind] ?? 0) + 1;
       const n = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
       // shown once the drawing is open (its load hides any earlier offer)
-      if (n) setTimeout(() => ((offerText.textContent = `Auto-block found ${summaryText(counts)}.`), (offer.hidden = false)), 0);
+      if (n) setTimeout(() => ((offerText.textContent = offerLine(counts)), (offer.hidden = false)), 0);
       return lines ? joinSheetLines(json, unit, res) : json;
     }
     const { json: out, summary } = autoBlockJson(json, await runOpts(unit));

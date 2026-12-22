@@ -29,6 +29,7 @@ import { type PhaNode, styleOf } from './register';
 import { type TagChoice, tagCard } from './tag-card';
 import { PHA_ICONS } from './icons';
 import { type NoteText, isNote, isNoteText, noteCorners, notePlace, rewrite, withText } from './note';
+import { inkCommands } from './ink';
 import { SELECT_TOOL } from './prep';
 import { drawingSize } from './symbol-picker';
 import { symbolCommands } from './symbols';
@@ -94,7 +95,7 @@ async function pickPolyline(ctx: CommandContext, first: string, min: number, clo
 
 /** Rectangle by two corners, or a polygon (keyword). */
 async function pickArea(ctx: CommandContext, make: (pts: Vec2[]) => NewEntity[], prompt = 'First corner'): Promise<Vec2[] | null> {
-  const r0 = await ctx.getPoint({ prompt, options: ['Polygon'] });
+  const r0 = await ctx.getPoint({ prompt, options: ['Polygon'], dragStart: true });
   if (r0.kind === 'enter') return null;
   if (r0.kind === 'keyword') return pickPolyline(ctx, 'First point of the area', 3, true, (p) => make(p));
   const a = r0.p;
@@ -162,7 +163,7 @@ function addAll(doc: Drawing, label: string, layer: string, ents: NewEntity[]) {
 
 // ------------------------------------------------------------------ redlines
 
-const RL = (doc: Drawing) => ({ layer: REDLINE_LAYER, lineweight: 0.5 });
+export const RL = (doc: Drawing) => ({ layer: REDLINE_LAYER, lineweight: 0.5 });
 
 function cloudEnt(doc: Drawing, pts: Vec2[], data: Record<string, string>): NewEntity {
   const c = cloudFromPath(pts, true, paper(doc, 7));
@@ -209,6 +210,8 @@ async function commitMarkup(c: PhaCtx, ctx: CommandContext, label: string, kind:
   const id = newGroupId('m');
   const data = markupData(c, kind, id);
   addAll(doc, label, REDLINE_LAYER, build(data));
+  // recommendations are PHA work; in Edit a cloud is just a cloud
+  if (c.store.reg.workspace !== 'update') return c.app.select([...groupEntities(doc, 'rl.id', id)].map((e) => e.id), false);
   const choice = await tagCard(c.store);
   if (!choice) {
     ctx.print('Markup left untagged (RLTAG tags it later).');
@@ -259,7 +262,7 @@ function noteHeight(c: PhaCtx): number {
 async function typeNote(ctx: CommandContext, at: Pick<EditSpec, 'p' | 'height' | 'rot' | 'width' | 'attach' | 'font' | 'minWidth'>, text: string, show: Entity[] = []): Promise<string> {
   const { p, height, rot, width, attach, font, minWidth } = at;
   const color = ctx.doc.layers.get(REDLINE_LAYER)?.color ?? REDLINE_COLOR;
-  const ed = new InlineEditor(ctx.app, { p, height, rot, width, attach, font, minWidth, color, opaque: true, placeholder: 'Type the note', minPx: 14, enterFinishes: true }, 'block', text);
+  const ed = new InlineEditor(ctx.app, { p, height, rot, width, attach, font, minWidth, color, opaque: true, placeholder: 'Type the note', minPx: 16, enterFinishes: true }, 'block', text);
   try {
     const done = readEditor(ctx, ed, 'Type the note (Enter to finish, Shift+Enter for a new line, Esc to cancel)', { clickAway: true });
     ctx.app.renderer.overlay.preview = show;
@@ -373,6 +376,7 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
       },
     },
     ...symbolCommands(c),
+    ...inkCommands(c),
     {
       name: 'RLDELETE',
       label: 'Delete',
@@ -398,12 +402,12 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
       description: 'Redline note: pick the point it refers to, then where the text goes, and type the note there. Drag the corners of a note to resize it, double-click it to change the text.',
       run: async (ctx) => {
         const doc = ctx.doc;
-        const r0 = await ctx.getPoint({ prompt: 'Point the note refers to' });
+        const r0 = await ctx.getPoint({ prompt: 'Point the note refers to', dragStart: true });
         if (r0.kind !== 'point') return;
         const tip = r0.p;
         const th = noteHeight(c);
         const leader = (p: Vec2, d: Record<string, string> = {}): NewEntity => ({ type: 'polyline', ...RL(doc), pts: [p, tip], closed: false, arrows: { end: true, size: Math.min(3, th / paper(doc, 1)) }, data: d }) as NewEntity;
-        const r1 = await ctx.getPoint({ prompt: 'Text location', base: tip, rubber: false, preview: (p) => [preview(leader(p))] });
+        const r1 = await ctx.getPoint({ prompt: 'Text location', base: tip, rubber: false, drag: true, noSnap: true, preview: (p) => [preview(leader(p))] });
         if (r1.kind !== 'point') return;
         const at = r1.p;
         const place = { ...notePlace(at, tip, th), height: th, rot: 0, width: 0 };
@@ -446,9 +450,15 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
       icon: PHA_ICONS.tag,
       description: 'Tag (or re-tag) a redline markup to a recommendation or clarification.',
       run: async (ctx) => {
-        const r = await ctx.getEntity({ prompt: 'Pick a redline markup', filter: isRedline });
-        if (r.kind !== 'entity') return;
-        const d = r.entity.data!;
+        // the markup that is picked already, or ask for one
+        const picked = c.app.selectedEntities();
+        const ids = new Set(picked.map((e) => e.data?.['rl.id']));
+        let d = ids.size === 1 ? picked[0].data : undefined;
+        if (!d?.['rl.id']) {
+          const r = await ctx.getEntity({ prompt: 'Pick a redline markup', filter: isRedline });
+          if (r.kind !== 'entity') return;
+          d = r.entity.data!;
+        }
         const initial = d['rl.ref'] && (d['rl.type'] === 'recommendation' || d['rl.type'] === 'clarification') ? { type: d['rl.type'] as 'recommendation' | 'clarification', ref: d['rl.ref'] } : undefined;
         const choice = await tagCard(c.store, { title: 'Tag markup', initial });
         if (choice) tagGroup(c, ctx.doc, d['rl.id'], choice);

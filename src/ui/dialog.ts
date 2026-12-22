@@ -197,7 +197,8 @@ export function toast(text: string, kind: 'info' | 'warn' | 'error' | 'success' 
     toastHost = h('div', { class: 'toasts' });
     document.body.appendChild(toastHost);
   }
-  const t = h('div', { class: 'toast ' + kind }, text);
+  while (toastHost.childElementCount > 2) toastHost.firstElementChild!.remove();
+  const t = h('div', { class: 'toast ' + kind, role: 'status' }, text);
   toastHost.appendChild(t);
   setTimeout(() => {
     t.classList.add('out');
@@ -262,10 +263,10 @@ export function contextMenu(x: number, y: number, items: MenuItem[]) {
   const off = (e: Event) => {
     if (menuEl && !menuEl.contains(e.target as Node)) {
       closeMenu();
-      document.removeEventListener('mousedown', off, true);
+      document.removeEventListener('pointerdown', off, true);
     }
   };
-  setTimeout(() => document.addEventListener('mousedown', off, true), 0);
+  setTimeout(() => document.addEventListener('pointerdown', off, true), 0);
 }
 
 // ------------------------------------------------------------------- busy

@@ -127,6 +127,9 @@ async function drawRun(ctx: CommandContext, spec: RunSpec) {
       options,
       allowEnter: true,
       preview: first ? undefined : preview,
+      // one stroke of a finger, or a press and drag, is a whole segment
+      dragStart: first,
+      drag: pts.length === 1,
     });
     if (r.kind === 'enter') break;
     if (r.kind === 'keyword') {

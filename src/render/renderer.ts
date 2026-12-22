@@ -1,6 +1,7 @@
 // Two-layer canvas renderer: a main layer for drawing content and an overlay
 // layer for cursor, selection highlight, grips, previews and snap markers.
 
+import { inkOnPaper } from '../core/colors';
 import type { Drawing } from '../core/document';
 import type { Vec2 } from '../core/geom';
 import type { Entity } from '../core/types';
@@ -13,6 +14,15 @@ export interface Grip {
   id: string;
   index: number;
   p: Vec2;
+  /** Drawn this far (px) from p, so handles stay clear of a small symbol. */
+  dx?: number;
+  dy?: number;
+  /** A round handle that turns the object. */
+  turns?: boolean;
+  cursor?: string;
+  hint?: string;
+  /** The object after the handle was dragged to p (default: moveGrip). */
+  edit?: (p: Vec2) => Entity;
 }
 
 export interface OverlayState {
@@ -30,6 +40,8 @@ export interface OverlayState {
   hover: string | null;
   hotGrip: Grip | null;
   tooltip: string | null;
+  /** A finger held still here: the next move draws a selection window. */
+  hold: Vec2 | null;
   /** Entities highlighted in addition to the selection (e.g. "select objects" set). */
   highlight: Set<string>;
 }
@@ -37,8 +49,8 @@ export interface OverlayState {
 export type OverlayHook = (ctx: CanvasRenderingContext2D, view: View, dpr: number) => void;
 
 export const THEMES = {
-  dark: { bg: '#1e2329', fg: '#e8eaed', grid: 'rgba(255,255,255,0.07)', gridMajor: 'rgba(255,255,255,0.14)', cursor: '#ffffff', sel: '#4f8cff', hover: '#7fb0ff' },
-  light: { bg: '#ffffff', fg: '#000000', grid: 'rgba(0,0,0,0.06)', gridMajor: 'rgba(0,0,0,0.12)', cursor: '#222222', sel: '#1e63ff', hover: '#5c8dff' },
+  dark: { bg: '#121a1f', fg: '#e8eaed', grid: 'rgba(255,255,255,0.07)', gridMajor: 'rgba(255,255,255,0.14)', cursor: '#ffffff', sel: '#3da5ff', hover: '#7cc4ff' },
+  light: { bg: '#ffffff', fg: '#000000', grid: 'rgba(0,0,0,0.06)', gridMajor: 'rgba(0,0,0,0.12)', cursor: '#222222', sel: '#0a78d6', hover: '#4aa3e8' },
 };
 
 export class Renderer {
@@ -63,6 +75,7 @@ export class Renderer {
     hover: null,
     hotGrip: null,
     tooltip: null,
+    hold: null,
     highlight: new Set(),
   };
   hooks: OverlayHook[] = [];
@@ -70,13 +83,16 @@ export class Renderer {
   mainHooks: OverlayHook[] = [];
   /** When set (block editing), entities it rejects are drawn faded. */
   focus: ((e: Entity) => boolean) | null = null;
+  /** Not drawn: being dragged, the overlay shows them. */
+  hidden: Set<string> | null = null;
   private mainDirty = true;
   private overDirty = true;
   private raf = 0;
   private images = new Map<string, HTMLImageElement>();
   /** Pickbox size in px. */
   pickbox = 5;
-  crosshairSize = 0; // 0 = full screen
+  /** Bigger handles, for fingers. */
+  coarse = false;
   lastFrameMs = 0;
   /** Duration of the last full redraw of the main layer (ms). */
   lastFullMs = 0;
@@ -206,7 +222,7 @@ export class Renderer {
 
   baseOpts(): DrawOpts {
     const c = this.colors;
-    return { dpr: this.dpr, fg: c.fg, bg: c.bg, lwDisplay: this.lwDisplay, getImage: this.getImage };
+    return { dpr: this.dpr, fg: c.fg, bg: c.bg, lwDisplay: this.lwDisplay, getImage: this.getImage, ...(this.theme === 'light' && { mapColor: inkOnPaper }) };
   }
 
   private canDrawFast(): boolean {
@@ -259,6 +275,7 @@ export class Renderer {
     const faded: Prim[] = [];
     const focus = this.focus;
     for (const e of ents) {
+      if (this.hidden?.has(e.id)) continue;
       const ps = this.scene.prims(e);
       const into = focus && !focus(e) ? faded : prims;
       for (let i = 0; i < ps.length; i++) into.push(ps[i]);
@@ -330,7 +347,7 @@ export class Renderer {
     ctx.clearRect(0, 0, this.over.width, this.over.height);
 
     // Selection / highlight (cached on an offscreen canvas so pointermove does not re-render up to 5000 entities twice)
-    const hl = new Set<string>([...this.selection, ...o.highlight]);
+    const hl = new Set<string>([...this.selection, ...o.highlight].filter((id) => !this.hidden?.has(id)));
     if (hl.size) {
       let sig = String(hl.size);
       if (hl.size <= 32) {
@@ -419,20 +436,41 @@ export class Renderer {
       ctx.lineTo(a.x + (dx / l) * 4000, a.y + (dy / l) * 4000);
       ctx.stroke();
       ctx.setLineDash([]);
-      if (o.tracking.label) this.label(ctx, b.x + 14, b.y + 22, o.tracking.label);
+      
     }
 
-    // Grips
+    // Handles
     if (this.grips.length && this.grips.length < 4000) {
+      const r = this.coarse ? 8 : 5;
+      ctx.lineWidth = this.coarse ? 2 : 1.5;
       for (const g of this.grips) {
-        const p = v.toScreen(g.p);
+        const at = v.toScreen(g.p);
+        const x = at.x + (g.dx ?? 0);
+        const y = at.y + (g.dy ?? 0);
         const hot = o.hotGrip && o.hotGrip.id === g.id && o.hotGrip.index === g.index;
-        ctx.fillStyle = hot ? '#ff3b30' : '#2f6bff';
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1;
-        ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
-        ctx.strokeRect(p.x - 4.5, p.y - 4.5, 9, 9);
+        ctx.strokeStyle = c.sel;
+        ctx.fillStyle = hot ? c.sel : c.bg;
+        if (g.turns) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(at.x, at.y - 8);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        if (g.edit && !g.turns) ctx.rect(x - r + 1, y - r + 1, r * 2 - 2, r * 2 - 2);
+        else ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
+    }
+
+    // A finger held still
+    if (o.hold) {
+      ctx.strokeStyle = c.sel;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(o.hold.x, o.hold.y, 34, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     // Selection window
@@ -443,8 +481,8 @@ export class Renderer {
       const y = Math.min(a.y, b.y);
       const w = Math.abs(a.x - b.x);
       const h = Math.abs(a.y - b.y);
-      ctx.fillStyle = o.box.crossing ? 'rgba(46,204,113,0.15)' : 'rgba(79,140,255,0.15)';
-      ctx.strokeStyle = o.box.crossing ? '#2ecc71' : '#4f8cff';
+      ctx.fillStyle = o.box.crossing ? 'rgba(24,160,100,0.12)' : 'rgba(10,120,214,0.12)';
+      ctx.strokeStyle = o.box.crossing ? '#18a064' : c.sel;
       ctx.setLineDash(o.box.crossing ? [5, 4] : []);
       ctx.fillRect(x, y, w, h);
       ctx.strokeRect(x + 0.5, y + 0.5, w, h);
@@ -462,32 +500,28 @@ export class Renderer {
     if (o.snap) {
       const p = v.toScreen(o.snap.p);
       drawSnapMarker(ctx, p, o.snap.kind);
-      this.label(ctx, p.x + 12, p.y + 20, o.snap.kind[0].toUpperCase() + o.snap.kind.slice(1));
     }
 
-    // Cursor
+    // Cross where a point will go (otherwise the ordinary mouse pointer shows)
     if (o.cursor) {
       const p = o.cursor;
-      ctx.strokeStyle = c.cursor;
-      ctx.lineWidth = 1;
-      const x = Math.round(p.x) + 0.5;
-      const y = Math.round(p.y) + 0.5;
-      if (o.cursorMode !== 'pick') {
-        const L = this.crosshairSize > 0 ? this.crosshairSize : 100000;
-        ctx.beginPath();
-        ctx.moveTo(x - L, y);
-        ctx.lineTo(x - this.pickbox - 2, y);
-        ctx.moveTo(x + this.pickbox + 2, y);
-        ctx.lineTo(x + L, y);
-        ctx.moveTo(x, y - L);
-        ctx.lineTo(x, y - this.pickbox - 2);
-        ctx.moveTo(x, y + this.pickbox + 2);
-        ctx.lineTo(x, y + L);
-        ctx.stroke();
-      }
-      if (o.cursorMode !== 'point') {
-        const b = this.pickbox;
-        ctx.strokeRect(x - b, y - b, b * 2, b * 2);
+      if (o.cursorMode === 'point') {
+        const x = Math.round(p.x) + 0.5;
+        const y = Math.round(p.y) + 0.5;
+        for (const [color, width] of [[c.bg, 4], [c.cursor, 1.5]] as const) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          ctx.moveTo(x - 13, y);
+          ctx.lineTo(x - 4, y);
+          ctx.moveTo(x + 4, y);
+          ctx.lineTo(x + 13, y);
+          ctx.moveTo(x, y - 13);
+          ctx.lineTo(x, y - 4);
+          ctx.moveTo(x, y + 4);
+          ctx.lineTo(x, y + 13);
+          ctx.stroke();
+        }
       }
       if (o.tooltip) this.label(ctx, p.x + 16, p.y - 12, o.tooltip);
     }

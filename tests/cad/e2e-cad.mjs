@@ -245,8 +245,8 @@ check('20k-entity DXF opens in a few seconds', perf.n === 20000 && perf.ms < 500
 await page.screenshot({ path: `${OUT}/07-big.png` });
 
 // ------------------------------------------------------------------ 8. ribbon buttons
-const ribbon = await page.evaluate(() => ['DXFIN', 'INSERTDWG', 'DXFOUT'].map((c) => [...document.querySelectorAll('.rbtn')].some((b) => b.title.includes(`(${c}`) && b.querySelector('svg'))));
-check('ribbon buttons present', ribbon.every(Boolean), ribbon);
+const ribbon = await page.evaluate(() => ['DXFIN', 'INSERTDWG', 'DXFOUT'].map((c) => [...document.querySelectorAll('.rbtn')].some((b) => b.dataset.cmd === c && b.querySelector('svg'))));
+check('tool buttons present', ribbon.every(Boolean), ribbon);
 
 const realErrors = errors.filter((e) => !/Could not convert this AutoCAD 2000 DWG|DXF drawing with a \.dwg extension/.test(e));
 check('no unexpected console errors', realErrors.length === 0, realErrors.slice(0, 5));

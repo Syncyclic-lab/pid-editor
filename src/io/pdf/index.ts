@@ -156,7 +156,7 @@ export function registerPdfIO(app: App, shell: Shell) {
     }),
   );
 
-  // ------------------------------------------------------------ ribbon
+  // ------------------------------------------------------------ all tools
   shell.addButton('insert', 'import', { cmd: 'PDFIMPORT', size: 'lg', label: 'PDF Import', icon: ICON_PDF_IMPORT });
   shell.addButton('insert', 'import', { cmd: 'PDFATTACH', size: 'lg', label: 'Attach PDF Underlay', icon: ICON_UNDERLAY });
   shell.addButton('insert', 'import', { cmd: 'IMAGEATTACH', size: 'lg', label: 'Attach Image', icon: ICON_IMAGE });

@@ -1,5 +1,5 @@
-// Workspace switch (Edit | PHA Prep | PHA Update) in the title bar, and the slim PHA toolbars
-// that replace the ribbon in the two PHA workspaces.
+// Workspace switch (Edit | PHA Prep | PHA Update) in the top bar, and the tool bars of the two
+// PHA workspaces, which take the place of the one for editing.
 
 import { h, svgIcon } from '../ui/dom';
 import { NODE_LAYER, type PhaCtx, REDLINE_LAYER, ensureLayer } from './context';
@@ -7,6 +7,8 @@ import { PHA_ICONS } from './icons';
 import { SELECT_TOOL, installPrep } from './prep';
 import { type Workspace, styleOf } from './register';
 import { styleSwatch } from './styles';
+import { TOOL_ICONS } from '../ui/tool-icons';
+import { beltButton } from '../ui/toolbelt';
 
 const LAST_WS = 'pid-editor.pha.workspace';
 export const lastWorkspace = (): Workspace => {
@@ -23,19 +25,25 @@ export function installWorkspace(c: PhaCtx) {
   const seg = h('div', { class: 'ws-switch', role: 'tablist', title: 'Workspace' });
   const btns = new Map<Workspace, HTMLButtonElement>();
   for (const w of ['edit', 'prep', 'update'] as Workspace[]) {
-    const b = h('button', { class: 'ws-btn', role: 'tab', 'data-ws': w, onclick: () => app.run(w === 'edit' ? 'EDITMODE' : w === 'prep' ? 'PHAPREP' : 'PHAUPDATE') }, h('span', { html: svgIcon(PHA_ICONS[w], 15) }), LABEL[w]);
+    const b = h('button', { class: 'ws-btn', role: 'tab', 'data-ws': w, onclick: () => app.run(w === 'edit' ? 'EDITMODE' : w === 'prep' ? 'PHAPREP' : 'PHAUPDATE') }, h('span', { class: 'ico', html: svgIcon(PHA_ICONS[w], 18) }), h('span', null, LABEL[w]));
     btns.set(w, b);
     seg.appendChild(b);
   }
-  shell.quick.after(seg);
+  shell.where.after(seg);
 
   // ---------------------------------------------------------------- toolbar
-  const bar = h('div', { class: 'pha-toolbar' });
-  shell.root.querySelector('nav.ribbon')!.after(bar);
+  const bar = h('nav', { class: 'belt pha-toolbar', 'aria-label': 'PHA tools' });
+  // the node being worked on, and what the next markup is linked to
+  const about = h('div', { class: 'tray pha-about' });
+  shell.beltHost.append(about, bar);
 
-  const tool = (cmd: string, label: string, icon: string, title?: string) =>
-    h('button', { class: 'pha-tool', 'data-cmd': cmd, title: title ?? app.commands.get(cmd)?.description ?? label, onclick: () => app.run(cmd) }, h('span', { html: svgIcon(icon, 18) }), h('span', { class: 'lbl' }, label));
-  const sep = () => h('span', { class: 'pha-sep' });
+  const tool = (cmd: string, label: string, icon: string, key?: string) => {
+    const tip = app.commands.get(cmd)?.description ?? label;
+    const b = beltButton(label, icon, key ? `${tip} (${key.toUpperCase()})` : tip, () => void app.run(cmd), { 'data-cmd': cmd, ...(key && { 'data-key': key }) });
+    b.classList.add('pha-tool');
+    return b;
+  };
+  const sep = () => h('span', { class: 'belt-sep' });
 
   const nodeSelect = () => {
     const sel = h('select', { class: 'pha-node-sel', title: 'Current node' }) as HTMLSelectElement;
@@ -68,11 +76,12 @@ export function installWorkspace(c: PhaCtx) {
   const nextRef = h('button', { class: 'pha-next', title: 'Recommendations and clarifications (PHA panel)', onclick: () => shell.showPanel('pha') });
   const fillNext = () => {
     const last = store.reg.current.last;
-    nextRef.textContent = last ? `Last: ${last.ref}` : `Next: ${store.nextRef('recommendation')}`;
+    nextRef.textContent = last ? `Last linked to ${last.ref}` : `Next is ${store.nextRef('recommendation')}`;
   };
 
   const build = (w: Workspace) => {
     bar.replaceChildren();
+    about.replaceChildren();
     refill = null;
     if (w === 'edit') return;
     const ns = nodeSelect();
@@ -81,37 +90,34 @@ export function installWorkspace(c: PhaCtx) {
       fillNext();
     };
     if (w === 'prep') {
+      about.append(ns.el, h('button', { class: 'tray-btn', title: 'Create a node; it becomes the current one', onclick: () => app.run('PHANODE') }, 'New node'));
       bar.append(
-        ns.el,
-        tool('PHANODE', 'New node', PHA_ICONS.node),
+        tool(SELECT_TOOL, 'Select', TOOL_ICONS.select, 'v'),
+        tool('NODELINE', 'Highlight line', PHA_ICONS.hline, 'l'),
+        tool('NODEAREA', 'Highlight area', PHA_ICONS.harea, 'a'),
+        tool('NODEFLAG', 'Boundary', PHA_ICONS.flag, 'b'),
+        tool('NODELABEL', 'Boundary, no line', PHA_ICONS.label, 'n'),
+        tool('NODEERASE', 'Erase', TOOL_ICONS.eraser, 'x'),
         sep(),
-        tool(SELECT_TOOL, 'Select', PHA_ICONS.select),
-        tool('NODELINE', 'Highlight line', PHA_ICONS.hline),
-        tool('NODEAREA', 'Highlight area', PHA_ICONS.harea),
-        tool('NODEFLAG', 'Boundary', PHA_ICONS.flag),
-        tool('NODELABEL', 'Boundary, no line', PHA_ICONS.label),
-        tool('NODEERASE', 'Erase', PHA_ICONS.erase),
-        sep(),
-        tool('PHANODES', 'Node list', PHA_ICONS.panel, 'Show the node list'),
+        tool('PHANODES', 'Node list', PHA_ICONS.panel),
       );
     } else {
+      about.append(ns.el, nextRef);
       bar.append(
-        ns.el,
+        tool('POINTER', 'Select', TOOL_ICONS.select, 'v'),
+        tool('RLPEN', 'Pen', TOOL_ICONS.markup, 'p'),
+        tool('RLCLOUD', 'Cloud', PHA_ICONS.cloud, 'c'),
+        tool('RLNOTE', 'Note', PHA_ICONS.note, 'n'),
+        tool('RLADD', 'Add line', PHA_ICONS.add, 'l'),
+        tool('RLVALVE', 'Valve', TOOL_ICONS.valve, 'a'),
+        tool('RLINST', 'Instrument', TOOL_ICONS.instrument, 'i'),
+        tool('RLEQUIP', 'Equipment', TOOL_ICONS.equipment, 'e'),
+        tool('RLDELETE', 'Cross out', PHA_ICONS.del, 'd'),
+        tool('ERASER', 'Eraser', TOOL_ICONS.eraser, 'x'),
+        tool('RLTAG', 'Link', PHA_ICONS.tag, 't'),
         sep(),
-        tool('RLCLOUD', 'Cloud', PHA_ICONS.cloud),
-        tool('RLVALVE', 'Valve', PHA_ICONS.valve),
-        tool('RLEQUIP', 'Equipment', PHA_ICONS.equip),
-        tool('RLINST', 'Instrument', PHA_ICONS.inst),
-        tool('RLADD', 'Add line', PHA_ICONS.add),
-        tool('RLDELETE', 'Delete', PHA_ICONS.del),
-        tool('RLNOTE', 'Note', PHA_ICONS.note),
-        tool('RLTAG', 'Tag', PHA_ICONS.tag),
-        sep(),
-        nextRef,
-        tool('PHAPANEL', 'PHA list', PHA_ICONS.panel, 'Show recommendations and clarifications'),
-        h('span', { class: 'pha-grow' }),
+        tool('PHAPANEL', 'PHA list', PHA_ICONS.panel),
       );
-      if (app.commands.get('LIVESHARE')) bar.append(tool('LIVESHARE', 'Share live', PHA_ICONS.share, 'Share a live view of this drawing with a link'));
     }
     refill();
     paint();
@@ -119,7 +125,7 @@ export function installWorkspace(c: PhaCtx) {
 
   /** Show which tool is on. */
   const paint = () => {
-    const on = store.reg.workspace === 'prep' ? prep.tool : app.active?.def.name;
+    const on = store.reg.workspace === 'prep' ? prep.tool : app.active?.def.name ?? 'POINTER';
     for (const b of bar.querySelectorAll<HTMLElement>('.pha-tool')) b.classList.toggle('running', b.dataset.cmd === on);
   };
   const prep = installPrep(c, paint);
@@ -163,7 +169,7 @@ export function installWorkspace(c: PhaCtx) {
       shown = w;
       shell.limitPanels(w === 'prep' && !store.readOnly ? ['sheets', 'pha'] : null);
       app.renderer?.requestOverlay?.();
-      window.dispatchEvent(new Event('resize'));
+      shell.updateInsets();
     } else refill?.();
     syncLayer();
   };

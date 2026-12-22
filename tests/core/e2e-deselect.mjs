@@ -27,6 +27,10 @@ const id = await page.evaluate(() => {
   return id;
 });
 
+await page.evaluate(() => window.app.run('PROPERTIES'));
+await page.waitForSelector('.props');
+const openGeometry = () => page.evaluate(() => [...document.querySelectorAll('.props details:not([open]) summary')].find((x) => x.textContent === 'Geometry')?.click());
+
 const BLANK = { x: 200, y: 40 };
 const ATTRIB = '.props details:has(summary:text-is("Attributes")) input';
 const NUMBER = '.props label:text-is("Position X") + input';
@@ -36,7 +40,6 @@ const state = () =>
     const app = window.app;
     return {
       selected: app.selection.size,
-      window: !!app.input.win,
       title: document.querySelector('.pp-title').textContent,
       tag: app.doc.get(id).attribs[0].value,
       x: app.doc.get(id).p.x,
@@ -47,12 +50,12 @@ const isClear = (s) => s.selected === 0 && s.title === 'No selection';
 const selectBlock = async () => {
   await page.evaluate(() => {
     document.activeElement?.blur();
-    window.app.input.cancelWindow();
     window.app.clearSelection();
   });
   await clickWorld(page, { x: 85, y: 110 });
   await settle();
   if ((await state()).selected !== 1) throw new Error('the block was not selected');
+  await openGeometry();
 };
 const press = async (key) => (await page.keyboard.press(key), await settle());
 const drag = async (a, b, key) => {
@@ -79,7 +82,7 @@ for (const [name, field] of [['attribute', ATTRIB], ['number', NUMBER], ['layer 
   await clickWorld(page, BLANK);
   await settle();
   s = await state();
-  check(isClear(s) && !s.window, `a blank click after the ${name} field deselects`, s);
+  check(isClear(s), `a blank click after the ${name} field deselects`, s);
 }
 check((await state()).undo === before, 'the drawing was not changed');
 
@@ -108,18 +111,21 @@ check(isClear(s) && s.tag === 'V-3', 'a blank click keeps what was typed and des
 console.log('selection windows');
 await selectBlock();
 await drag({ x: 140, y: 60 }, { x: 160, y: 140 });
-check((await state()).selected === 2, 'a dragged window still adds to the selection');
+check((await state()).selected === 1, 'a dragged window replaces the selection');
+await selectBlock();
+await drag({ x: 140, y: 60 }, { x: 160, y: 140 }, 'Shift');
+check((await state()).selected === 2, 'a dragged window with Shift adds to it');
 await page.keyboard.down('Shift');
 await clickWorld(page, BLANK);
 await page.keyboard.up('Shift');
 s = await state();
-check(s.selected === 2 && s.window, 'a Shift click on blank space keeps the selection', s);
+check(s.selected === 2, 'a Shift click on blank space keeps the selection', s);
 await press('Escape');
 await clickWorld(page, BLANK);
 check((await state()).selected === 0, 'a blank click clears all of it');
 await clickWorld(page, { x: 60, y: 50 });
 await clickWorld(page, { x: 170, y: 150 });
-check((await state()).selected === 2, 'with nothing selected, two clicks still make a window');
+check((await state()).selected === 0, 'two clicks on blank space select nothing');
 
 console.log('running command');
 await page.evaluate(() => void window.app.run('MOVE'));

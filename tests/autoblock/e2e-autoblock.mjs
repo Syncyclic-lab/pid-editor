@@ -76,7 +76,7 @@ try {
     const text = bar?.textContent ?? '';
     const loose = __t.inserts().length;
     const before = app.doc.entities.size;
-    [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Auto-block').click();
+    [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Make editable').click();
     for (let i = 0; i < 100 && !__t.inserts().length; i++) await __t.tick(20);
     const blocked = __t.inserts().length;
     const hidden = bar.hidden;

@@ -29,10 +29,24 @@ export interface CommandDef {
   repeatable?: boolean;
   /** Does not start an undo group / cancel the running command (view & toggle commands). */
   transparent?: boolean;
+  /** Every change is an undo step of its own (tools that go on until they are put down). */
+  ownSteps?: boolean;
   run: (ctx: CommandContext) => Promise<void> | void;
 }
 
 export type PointResult = { kind: 'point'; p: Vec2 } | { kind: 'keyword'; value: string } | { kind: 'enter' };
+
+/** A freehand stroke: every point the pen, finger or mouse went through while it was down. */
+export interface StrokeOpts {
+  prompt: string;
+  options?: string[];
+  /** Drawn while the stroke goes on. */
+  preview?: (pts: Vec2[]) => Entity[];
+  /** Called for each new point. */
+  move?: (p: Vec2) => void;
+}
+
+export type StrokeResult = { kind: 'stroke'; pts: Vec2[] } | { kind: 'keyword'; value: string } | { kind: 'enter' };
 
 export interface PointOpts {
   prompt: string;
@@ -52,6 +66,8 @@ export interface PointOpts {
   excludeSnap?: Iterable<string>;
   /** Pressing for the previous point, dragging and releasing answers this one too. */
   drag?: boolean;
+  /** A finger that starts moving gives this point where it came down (the next one has `drag`). */
+  dragStart?: boolean;
 }
 
 export interface SelectOpts {
@@ -81,6 +97,8 @@ export interface StringOpts {
   /** Allow spaces (otherwise space acts as Enter). */
   spaces?: boolean;
   options?: string[];
+  /** Answered on the sheet or in a palette: no field for it in the hint bar. */
+  quiet?: boolean;
 }
 
 export interface NumberOpts {
@@ -128,6 +146,11 @@ export class CommandContext {
       const r = await this.getPoint({ prompt, base, preview });
       if (r.kind === 'point') return r.p;
     }
+  }
+
+  getStroke(opts: StrokeOpts): Promise<StrokeResult> {
+    this.check();
+    return this.app.input.request({ kind: 'stroke', opts });
   }
 
   getSelection(opts: SelectOpts = {}): Promise<string[]> {

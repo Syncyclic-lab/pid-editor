@@ -293,6 +293,14 @@ export function summaryText(c: Counts): string {
   return parts.length ? parts.join(', ') : 'nothing found';
 }
 
+/** The offer after an upload: what would become objects, the kinds people look for first. */
+export function offerLine(c: Counts): string {
+  const main = (['valve', 'instrument', 'equipment'] as DetKind[]).filter((k) => c[k]);
+  const named = main.map((k) => `${c[k]} ${LABELS[k][c[k] === 1 ? 0 : 1]}`);
+  const what = named.length ? named.join(', ').replace(/, ([^,]*)$/, ' and $1') : summaryText(c);
+  return `Turn ${what} into symbols you can pick, move and tag?`;
+}
+
 /** Drawings whose dashed and signal lines were put together already: what is loose now was taken apart on purpose. */
 const LINES_DONE = 'ab.lines';
 

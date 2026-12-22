@@ -18,10 +18,10 @@ export async function launch() {
   }
 }
 
-/** Open the app with a fresh (empty) drawing. Collects console errors in `errors`. */
+/** Open the app with a fresh (empty) drawing. Collects console errors in `errors`. `page`: Playwright page options. */
 export async function openApp(opts = {}) {
   const browser = await launch();
-  const page = await browser.newPage({ viewport: opts.viewport ?? { width: 1500, height: 900 }, acceptDownloads: true });
+  const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, acceptDownloads: true, ...opts.page });
   const errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e?.stack ?? e)));

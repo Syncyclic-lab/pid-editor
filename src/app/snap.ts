@@ -87,7 +87,7 @@ export class SnapEngine {
     const view = app.view;
     const raw = view.toWorld(screen);
     if (!opts.noSnap && st.osnap && st.osnapModes.length) {
-      const os = this.objectSnap(raw, view.px(st.aperture), base ?? null);
+      const os = this.objectSnap(raw, view.px(app.input.pointer === 'touch' ? st.aperture * 1.8 : st.aperture), base ?? null);
       if (os) return os;
     }
     let p = raw;

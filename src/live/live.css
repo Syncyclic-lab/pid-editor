@@ -1,9 +1,15 @@
 /* Live view: host badge and share dialog, viewer banner and read-only chrome. */
 
 .live-badge {
-  color: #fff !important;
-  background: #c62828 !important;
-  border-radius: 3px;
+  height: 32px;
+  margin-right: 8px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: #c62a1f;
+  color: #fff;
+  white-space: nowrap;
+  cursor: pointer;
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -102,15 +108,14 @@
   }
 }
 
-/* a viewer only looks: no ribbon, workspace switch, editing toolbars or file buttons */
-body.live-viewer .ribbon,
+/* a viewer only looks: no tools, workspace switch, menu or file buttons */
+body.live-viewer .belt-host,
 body.live-viewer .ws-switch,
-body.live-viewer .pha-toolbar,
-body.live-viewer .quick,
+body.live-viewer .menu-btn,
+body.live-viewer .top-right,
 body.live-viewer .pha-ptools button:first-child {
   display: none !important;
 }
-body.live-viewer .dock.left,
-body.live-viewer .dock-handle.left {
+body.live-viewer .dock.left {
   display: none !important;
 }

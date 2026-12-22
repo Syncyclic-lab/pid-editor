@@ -5,7 +5,7 @@ import { closeApp, openApp } from '../../scripts/e2e-helpers.mjs';
 import { check, shot, sleep, summary, zoom } from './helpers.mjs';
 
 const only = process.argv[2];
-const { browser, page, errors } = await openApp({ viewport: { width: 2100, height: 1300 } });
+const { browser, page, errors } = await openApp({ page: { viewport: { width: 2100, height: 1300 } } });
 const COLS = 8;
 const ROWS_PER_SHOT = 3;
 

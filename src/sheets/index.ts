@@ -2,12 +2,14 @@
 
 import type { App } from '../app/app';
 import type { DrawingJSON, Entity } from '../core/types';
+import { h } from '../ui/dom';
 import { confirmDialog, formDialog, isDialogOpen, pickFile } from '../ui/dialog';
+import type { Finder } from '../ui/finder';
 import type { Shell } from '../ui/shell';
 import { type SheetManager as SheetManagerT, SheetManager, sheetName } from './manager';
 import { SheetNavigator } from './navigator';
 import * as store from './store';
-import { SheetTabs } from './tabs';
+import { sheetSwitch } from './switch';
 import './sheets.css';
 
 declare global {
@@ -26,7 +28,7 @@ function refText(e: Entity): string {
   return '';
 }
 
-export function registerSheets(app: App, shell: Shell) {
+export function registerSheets(app: App, shell: Shell, finder: Finder) {
   const mgr = new SheetManager(app);
   window.sheets = mgr;
 
@@ -69,10 +71,21 @@ export function registerSheets(app: App, shell: Shell) {
 
   const nav = new SheetNavigator(app, mgr, { openPdf, importSettings, exportSet });
   shell.addPanel({ id: 'sheets', title: 'Sheets', side: 'left', el: nav.el, order: 20 });
-  const tabs = new SheetTabs(shell.canvasHost.parentElement!, mgr, showNavigator);
-  void tabs;
+  sheetSwitch(shell, mgr, () => shell.togglePanel('sheets'));
+  let shownFor: string | null = null;
   mgr.on('set', () => {
-    if (mgr.set) shell.showPanel('sheets');
+    app.emit(mgr.set ? 'sheet-open' : 'set-closed');
+    if (!mgr.set) shell.closeDock('left');
+    // a set of several sheets starts with its list open, where there is room for it
+    else if (mgr.set.id !== shownFor && mgr.set.pages > 1 && shell.roomy) shell.showPanel('sheets');
+    shownFor = mgr.set?.id ?? null;
+  });
+  mgr.on('active', () => shell.closeIfNarrow('left'));
+  finder.sources.push((q) => {
+    const words = q.toLowerCase().split(/\s+/);
+    return (mgr.set?.sheets ?? [])
+      .filter((s) => s.page !== mgr.active && mgr.matches(s, words))
+      .map((s) => ({ label: sheetName(s), about: `Sheet ${s.page}`, icon: ICON_SET, go: () => void mgr.openSheet(s.page) }));
   });
 
   // Every PDF opens as a drawing set (a one-page PDF is a set of one); inserting a PDF page
@@ -205,13 +218,16 @@ export function registerSheets(app: App, shell: Shell) {
     true,
   );
 
-  // Offer to resume the last drawing set after a reload.
+  // Earlier drawing sets, on the start screen.
   app.on('ready', async () => {
-    const id = await store.getLastSet();
-    if (!id || mgr.set) return;
-    const meta = await store.loadSetMeta(id);
-    if (!meta) return;
-    const edited = meta.sheets.filter((s) => s.status === 'edited').length;
-    if (await confirmDialog('Resume drawing set', `Continue with "${meta.name}" (${meta.pages} sheets, ${edited} edited)?`, 'Resume')) await mgr.resume(id);
+    const sets = (await store.listSets()).slice(0, 4);
+    if (mgr.set || !sets.length) return;
+    shell.startSlot.replaceChildren(
+      h('h2', null, 'Continue where you left off'),
+      ...sets.map((m) => {
+        const edited = m.sheets.filter((s) => s.status === 'edited').length;
+        return h('button', { class: 'start-set', onclick: () => void mgr.resume(m.id).catch((e) => app.reportError(e)) }, h('b', null, m.name), h('span', null, `${m.pages} ${m.pages === 1 ? 'sheet' : 'sheets'}${edited ? `, ${edited} edited` : ''}`), h('span', null, new Date(m.opened).toLocaleDateString()));
+      }),
+    );
   });
 }
