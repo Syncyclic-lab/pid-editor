@@ -101,6 +101,10 @@ export interface PickScope {
   grips(e: Entity): Vec2[] | undefined;
   /** Every object that changes when a grip of e is dragged to p (undefined: only e). */
   moveGrip(e: Entity, index: number, p: Vec2): Entity[] | undefined;
+  /** What is at p, ahead of closer lines underneath it. */
+  first?(p: Vec2): Entity | null;
+  /** What a plain click on e does instead of selecting it. Such things can be dragged straight away. */
+  click?(e: Entity): (() => void) | undefined;
   /** A click that hits nothing does nothing: selection windows have to be dragged. */
   dragOnly(): boolean;
   /** Can be dragged with the mouse or a finger here. */
@@ -384,12 +388,17 @@ export class App {
   setScope(scope: PickScope) {
     this.scope = scope;
     this.scene.pickable = (e) => scope.picks(e);
+    this.scene.first = (p) => scope.first?.(p) ?? null;
   }
 
   /** Why a command cannot run in this workspace (undefined: it can). */
   refuses(name: string): string | undefined {
     const def = this.commands.get(name);
     return def ? this.scope?.refuses(def) : `Unknown command ${name}`;
+  }
+
+  clickAction(e: Entity): (() => void) | undefined {
+    return this.doc.readOnly ? undefined : this.scope?.click?.(e);
   }
 
   /** Dragging e moves it. Not a sheet frame: that would get in the way of everything inside it. */

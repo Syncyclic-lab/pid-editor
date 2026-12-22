@@ -9,6 +9,7 @@ import { installPanel } from './panel';
 import { installPersistence } from './persistence';
 import { PhaStore } from './register';
 import { noteEditor, phaCommands } from './tools';
+import { memoEditor } from './work';
 import { installWorkspace } from './workspace';
 import './pha.css';
 
@@ -21,6 +22,7 @@ export function registerPha(app: App, shell: Shell) {
   installPanel(c);
   installPersistence(c);
   installWorkspace(c);
+  app.editors.unshift(memoEditor); // (before PHA Prep, which has no editor for highlights)
   shell.addGroup('pid', 'pha', 'PHA');
   for (const [cmd, size] of [['PHAPREP', 'lg'], ['PHAUPDATE', 'lg'], ['RLCLOUD', 'sm'], ['RLNOTE', 'sm'], ['RLTAG', 'sm'], ['PHAPANEL', 'sm'], ['PHANODES', 'sm']] as const) {
     shell.addButton('pid', 'pha', { cmd, size });

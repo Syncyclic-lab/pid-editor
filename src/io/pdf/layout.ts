@@ -4,6 +4,7 @@
 import type { Drawing } from '../../core/document';
 import { type BBox, type Mat, bboxEmpty, bboxIsEmpty, bboxUnion } from '../../core/geom';
 import type { Entity } from '../../core/types';
+import { isWorkMark } from '../../pha/context';
 import { type Prim, flattenRoot, primsBBox } from '../../render/flatten';
 
 export interface Paper {
@@ -76,8 +77,24 @@ export interface Layout {
   landscape: boolean;
 }
 
-/** Entity plots (layer on, not frozen, plot flag) unless honour is false. */
-export function plottable(doc: Drawing, e: Entity, honour = true): boolean {
+/** PHA working checkboxes and notes in an export: left out, only in the embedded editable copy, or printed too. */
+export type WorkMarks = 'none' | 'copy' | 'print';
+/** What to do with PHA working checkboxes and notes. Asked for every export and never remembered. */
+export const WORK_OPTIONS: { label: string; value: WorkMarks }[] = [
+  { label: 'Leave out', value: 'none' },
+  { label: 'Not printed, but kept in the editable copy', value: 'copy' },
+  { label: 'Print them', value: 'print' },
+];
+
+/**
+ * Entity plots (layer on, not frozen, plot flag) unless honour is false. PHA working marks never do,
+ * whatever their layer says, unless `work` asks for them.
+ */
+export function plottable(doc: Drawing, e: Entity, honour = true, work = false): boolean {
+  if (isWorkMark(e)) {
+    const l = doc.layers.get(e.layer);
+    return work && (!honour || !l || (l.on && !l.frozen));
+  }
   if (!honour) return true;
   const l = doc.layers.get(e.layer);
   if (!l) return true;
@@ -92,14 +109,14 @@ export const defaultPrimsOf =
     flattenRoot(doc, e);
 
 /** Entities to plot in draw order. */
-export function plotEntities(doc: Drawing, honour = true): Entity[] {
-  return doc.sorted().filter((e) => plottable(doc, e, honour));
+export function plotEntities(doc: Drawing, honour = true, work = false): Entity[] {
+  return doc.sorted().filter((e) => plottable(doc, e, honour, work));
 }
 
 /** Extents of the plotted entities. */
-export function plotExtents(doc: Drawing, primsOf: PrimsOf, honour = true): BBox {
+export function plotExtents(doc: Drawing, primsOf: PrimsOf, honour = true, work = false): BBox {
   let b = bboxEmpty();
-  for (const e of plotEntities(doc, honour)) b = bboxUnion(b, primsBBox(primsOf(e)));
+  for (const e of plotEntities(doc, honour, work)) b = bboxUnion(b, primsBBox(primsOf(e)));
   return b;
 }
 

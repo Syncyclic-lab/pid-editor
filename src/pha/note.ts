@@ -105,13 +105,19 @@ export function moveNoteGrip(parts: Entity[], e: Entity, index: number, p: Vec2,
     const d = sub(p, grips[4]);
     return withText(parts, { ...e, p: { x: e.p.x + d.x, y: e.p.y + d.y } });
   }
+  return withText(parts, scaleNote(e, index, p, minHeight));
+}
+
+/** A text after corner `index` of its box was dragged to p. */
+export function scaleNote(e: NoteText, index: number, p: Vec2, minHeight: number): NoteText {
+  const grips = noteCorners(e);
   // the opposite corner stays where it is
   const fixed = grips[(index + 2) % 4];
   const diag = sub(grips[index], fixed);
   const to = sub(p, fixed);
   const s = Math.max(minHeight / e.height, (to.x * diag.x + to.y * diag.y) / (diag.x ** 2 + diag.y ** 2));
   const at = (q: Vec2): Vec2 => ({ x: fixed.x + (q.x - fixed.x) * s, y: fixed.y + (q.y - fixed.y) * s });
-  return withText(parts, { ...e, p: at(e.p), height: e.height * s, ...(e.type === 'mtext' && { width: e.width * s }) } as NoteText);
+  return { ...e, p: at(e.p), height: e.height * s, ...(e.type === 'mtext' && { width: e.width * s }) } as NoteText;
 }
 
 /** The same note with other words. Notes of earlier versions were a single line of text. */

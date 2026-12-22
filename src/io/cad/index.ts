@@ -12,6 +12,7 @@ import { CancelError, type CommandContext } from '../../app/commands';
 import { type Vec2, bboxIsEmpty, deg, rad } from '../../core/geom';
 import type { Entity } from '../../core/types';
 import { confirmDialog, formDialog, pickFile } from '../../ui/dialog';
+import { hasWorkMarks } from '../../pha/work-marks';
 import { h } from '../../ui/dom';
 import type { Shell } from '../../ui/shell';
 import './cad.css';
@@ -249,7 +250,7 @@ async function placeImport(ctx: CommandContext, p: PendingInsert) {
 
 const LS_EXPORT = 'pid.cad.export';
 
-async function exportOptions(app: App): Promise<{ version: DxfVersion; wipeouts: 'entity' | 'hatch' | 'skip'; marks: 'explode' | 'linetype' } | null> {
+async function exportOptions(app: App): Promise<{ version: DxfVersion; wipeouts: 'entity' | 'hatch' | 'skip'; marks: 'explode' | 'linetype'; workMarks: boolean } | null> {
   let last: any = {};
   try {
     last = JSON.parse(localStorage.getItem(LS_EXPORT) ?? '{}');
@@ -291,6 +292,7 @@ async function exportOptions(app: App): Promise<{ version: DxfVersion; wipeouts:
           { label: 'Linetype only (plain dashes)', value: 'linetype' },
         ],
       },
+      ...(hasWorkMarks(app.doc) ? [{ key: 'workMarks', label: 'Include PHA working checkboxes and notes', type: 'checkbox' as const, value: false }] : []),
       {
         key: 'note',
         label: h(
@@ -310,8 +312,8 @@ async function exportOptions(app: App): Promise<{ version: DxfVersion; wipeouts:
   } catch {
     /* ignore */
   }
-  void app;
-  return o;
+  // (asked every time: left out unless chosen for this export)
+  return { ...o, workMarks: !!r.workMarks };
 }
 
 // ------------------------------------------------------------------ registration

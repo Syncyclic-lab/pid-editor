@@ -36,6 +36,7 @@ import {
   rotate,
   sub,
 } from '../../core/geom';
+import { withoutWorkMarks } from '../../pha/work-marks';
 import { DEFAULT_FONT, textAnchorOffset, textWidth } from '../../core/text-metrics';
 import type {
   AttDef,
@@ -66,6 +67,8 @@ export interface DxfExportOptions {
   wipeouts?: 'entity' | 'hatch' | 'skip';
   /** ISA signal linetype symbols: exploded into geometry (default) or linetype only. */
   marks?: 'explode' | 'linetype';
+  /** Include PHA working checkboxes and notes (on a layer that does not plot). */
+  workMarks?: boolean;
 }
 
 export interface DxfExportResult {
@@ -1574,7 +1577,7 @@ class DxfWriter {
 
 /** Export a drawing as DXF text. */
 export function exportDxf(doc: Drawing, opts: DxfExportOptions = {}): DxfExportResult {
-  return new DxfWriter(doc, opts).run();
+  return new DxfWriter(opts.workMarks ? doc : withoutWorkMarks(doc), opts).run();
 }
 
 /** One-line summary of an export for the command line. */

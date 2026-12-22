@@ -1,6 +1,6 @@
 // What sets PHA Prep apart from the other workspaces: its tools stay on until another one (or
 // Select) is chosen, and the drawing underneath is locked, so only highlights and boundaries can
-// be picked. In Edit and PHA Update it is the other way round: the highlights cannot be picked.
+// be picked (and the working checkboxes and notes, work.ts). In Edit and PHA Update it is the other way round: the highlights cannot be picked.
 
 import type { PickScope } from '../app/app';
 import type { CommandDef } from '../app/commands';
@@ -8,16 +8,17 @@ import type { HistoryEntry } from '../core/document';
 import { entityGrips, moveGrip, translateEntity } from '../core/entity-utils';
 import { type Vec2, sub } from '../core/geom';
 import type { Entity } from '../core/types';
-import { NODE_LAYER, type PhaCtx, groupEntities, isNodeGraphic, isRedline, isRedlineSymbol, paper } from './context';
+import { NODE_LAYER, type PhaCtx, WORK_LAYER, groupEntities, isCheck, isNodeGraphic, isPrepGraphic, isRedline, isRedlineSymbol, isWorkMark, paper } from './context';
 import { PHA_ICONS } from './icons';
 import { isNote, isNoteText, moveNoteGrip, noteGrips, withText } from './note';
+import { moveWorkGrip, toggleCheck, workGrips, workMarkAt } from './work';
 
 export const SELECT_TOOL = 'NODESELECT';
-const TOOLS = new Set(['NODELINE', 'NODEAREA', 'NODEFLAG', 'NODELABEL', 'NODEERASE']);
+const TOOLS = new Set(['NODELINE', 'NODEAREA', 'NODEFLAG', 'NODELABEL', 'NODEERASE', 'WORKCHECK', 'WORKNOTE']);
 
 /** Everything that runs in PHA Prep: its own tools, looking around, files and sheets. */
 const PREP_COMMANDS = new Set([
-  ...TOOLS, SELECT_TOOL, 'PHANODE', 'PHANODES', 'PHAPANEL', 'PHACSV', 'PHANODECSV', 'PHAPREP', 'PHAUPDATE', 'EDITMODE', 'WORKSPACE',
+  ...TOOLS, SELECT_TOOL, 'WORKNOTEEDIT', 'PHANODE', 'PHANODES', 'PHAPANEL', 'PHACSV', 'PHANODECSV', 'PHAPREP', 'PHAUPDATE', 'EDITMODE', 'WORKSPACE',
   // on highlights and boundaries only (the pick scope keeps the drawing out of reach)
   'SELECT', 'SELECTALL', 'ERASE', 'OOPS', 'MOVE', 'DUPLICATE', 'PROPERTIES', 'POINTER', 'UNDO', 'REDO', 'LIST',
   'ZOOM', 'ZOOMEXTENTS', 'ZOOMWINDOW', 'ZOOMPREVIOUS', 'ZOOMIN', 'ZOOMOUT', 'PAN', 'REGEN', 'FIND', 'DIST', 'ID', 'HELP',
@@ -26,11 +27,11 @@ const PREP_COMMANDS = new Set([
   'SHEETS', 'SHEETOPEN', 'SHEETEXPORT', 'SHEETNEXT', 'SHEETPREV', 'SHEETGOTO', 'SHEETSETTINGS', 'SHEETCLOSE', 'LIVESHARE', 'LIVESTOP',
 ]);
 
-/** The step only touched highlights, their layer or the drawing settings. */
+/** The step only touched highlights and working marks, their layer or the drawing settings. */
 const isPrepStep = (h: HistoryEntry) =>
   h.ops.every((o) => {
-    if (o.k === 'ent') return [o.before, o.after].every((e) => !e || isNodeGraphic(e));
-    return o.k === 'settings' || (o.k === 'layer' && o.name === NODE_LAYER && !(o.before && o.after)); // created, not switched off
+    if (o.k === 'ent') return [o.before, o.after].every((e) => !e || isPrepGraphic(e));
+    return o.k === 'settings' || (o.k === 'layer' && (o.name === NODE_LAYER || o.name === WORK_LAYER) && !(o.before && o.after)); // created, not switched off
   });
 
 /** Drag a grip of a highlight: an area keeps its fill and outline together, a boundary moves whole. */
@@ -61,11 +62,14 @@ export function installPrep(c: PhaCtx, changed: () => void): PrepMode {
     if (step && !isPrepStep(step)) return `"${step.label}" changed the drawing, which is locked in PHA Prep. Switch to Edit to ${def.name === 'REDO' ? 'redo' : 'undo'} it.`;
   };
   const scope: PickScope = {
-    picks: (e) => store.readOnly || isNodeGraphic(e) === inPrep(),
-    group: (e) => (isNodeGraphic(e) ? e.data!['pha.id'] : isRedlineSymbol(e) || isNote(e) ? e.data!['rl.id'] : undefined),
-    grips: (e) => (isNote(e) ? noteGrips(e) : undefined),
+    picks: (e) => store.readOnly || isPrepGraphic(e) === inPrep(),
+    group: (e) => (isPrepGraphic(e) ? e.data!['pha.id'] : isRedlineSymbol(e) || isNote(e) ? e.data!['rl.id'] : undefined),
+    first: (p) => (inPrep() ? workMarkAt(app.scene, p) : null),
+    click: (e) => (inPrep() && isCheck(e) ? () => toggleCheck(app.doc, e.data!['pha.id']) : undefined),
+    grips: (e) => (isNote(e) ? noteGrips(e) : isWorkMark(e) ? workGrips(e) : undefined),
     moveGrip: (e, index, p) => {
       if (isNote(e)) return moveNoteGrip(groupEntities(app.doc, 'rl.id', e.data!['rl.id']), e, index, p, paper(app.doc, 0.5));
+      if (isWorkMark(e)) return moveWorkGrip(groupEntities(app.doc, 'pha.id', e.data!['pha.id']), e, index, p, paper(app.doc, 1));
       if (isNodeGraphic(e)) return movePart(groupEntities(app.doc, 'pha.id', e.data!['pha.id']), e, index, p);
       // a proposed symbol takes its bubble along; the bubble can be moved by itself
       if (!isRedlineSymbol(e)) return;
@@ -84,7 +88,7 @@ export function installPrep(c: PhaCtx, changed: () => void): PrepMode {
   };
   app.setScope(scope);
   // double-click would open the text editor or the Properties panel
-  app.editors.unshift((e) => isNodeGraphic(e));
+  app.editors.unshift((e) => isPrepGraphic(e));
 
   // ---------------------------------------------------------------- tools stay on
   let tool: string | null = null;
@@ -135,7 +139,7 @@ export function installPrep(c: PhaCtx, changed: () => void): PrepMode {
     name: SELECT_TOOL,
     label: 'Select',
     icon: PHA_ICONS.select,
-    description: 'Select highlights and boundaries to move, reshape (grips) or delete them. The drawing itself is locked.',
+    description: 'Select highlights, boundaries and notes to move, reshape (grips) or delete them, and click checkboxes to tick them. The drawing itself is locked.',
     transparent: true,
     repeatable: false,
     run: () => {

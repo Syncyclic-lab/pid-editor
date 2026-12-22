@@ -19,6 +19,7 @@ import {
   ensureLayer,
   groupEntities,
   isNodeGraphic,
+  isPrepGraphic,
   isRedline,
   isRedlineSymbol,
   newGroupId,
@@ -33,9 +34,10 @@ import { inkCommands } from './ink';
 import { SELECT_TOOL } from './prep';
 import { drawingSize } from './symbol-picker';
 import { symbolCommands } from './symbols';
+import { workCommands } from './work';
 
 let previewSeq = 0;
-const preview = (e: NewEntity): Entity => ({ ...(e as any), id: '_pha_prev_' + ++previewSeq }) as Entity;
+export const preview = (e: NewEntity): Entity => ({ ...(e as any), id: '_pha_prev_' + ++previewSeq }) as Entity;
 
 // ------------------------------------------------------------------ nodes
 
@@ -259,10 +261,10 @@ function noteHeight(c: PhaCtx): number {
 }
 
 /** Type the words of a note where they are on the sheet. `show` stays in view meanwhile. */
-async function typeNote(ctx: CommandContext, at: Pick<EditSpec, 'p' | 'height' | 'rot' | 'width' | 'attach' | 'font' | 'minWidth'>, text: string, show: Entity[] = []): Promise<string> {
+export async function typeNote(ctx: CommandContext, at: Pick<EditSpec, 'p' | 'height' | 'rot' | 'width' | 'attach' | 'font' | 'minWidth'>, text: string, show: Entity[] = [], look: Partial<EditSpec> = {}): Promise<string> {
   const { p, height, rot, width, attach, font, minWidth } = at;
   const color = ctx.doc.layers.get(REDLINE_LAYER)?.color ?? REDLINE_COLOR;
-  const ed = new InlineEditor(ctx.app, { p, height, rot, width, attach, font, minWidth, color, opaque: true, placeholder: 'Type the note', minPx: 16, enterFinishes: true }, 'block', text);
+  const ed = new InlineEditor(ctx.app, { p, height, rot, width, attach, font, minWidth, color, opaque: true, placeholder: 'Type the note', minPx: 16, enterFinishes: true, ...look }, 'block', text);
   try {
     const done = readEditor(ctx, ed, 'Type the note (Enter to finish, Shift+Enter for a new line, Esc to cancel)', { clickAway: true });
     ctx.app.renderer.overlay.preview = show;
@@ -347,10 +349,10 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
       name: 'NODEERASE',
       label: 'Erase highlight',
       icon: PHA_ICONS.erase,
-      description: 'Remove node highlights and flags (only PHA node graphics, never the drawing).',
+      description: 'Remove highlights, boundaries, checkboxes and working notes (never the drawing).',
       repeatable: false,
       run: async (ctx) => {
-        const r = await ctx.getEntity({ prompt: 'Pick a highlight or boundary to erase', filter: isNodeGraphic });
+        const r = await ctx.getEntity({ prompt: 'Pick a highlight, boundary, checkbox or note to erase', filter: isPrepGraphic });
         if (r.kind === 'entity') ctx.doc.removeMany(c.app.pickable([r.entity.id]));
       },
     },
@@ -375,6 +377,7 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
         if (pts) await commitMarkup(c, ctx, 'Redline add', 'add', (d) => make(pts).map((e) => ({ ...e, data: d }) as NewEntity), pts);
       },
     },
+    ...workCommands(c),
     ...symbolCommands(c),
     ...inkCommands(c),
     {

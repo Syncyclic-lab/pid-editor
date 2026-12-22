@@ -2,7 +2,7 @@
 // PHA workspaces, which take the place of the one for editing.
 
 import { h, svgIcon } from '../ui/dom';
-import { NODE_LAYER, type PhaCtx, REDLINE_LAYER, ensureLayer } from './context';
+import { NODE_LAYER, type PhaCtx, REDLINE_LAYER, WORK_LAYER, ensureLayer } from './context';
 import { PHA_ICONS } from './icons';
 import { SELECT_TOOL, installPrep } from './prep';
 import { type Workspace, styleOf } from './register';
@@ -98,8 +98,11 @@ export function installWorkspace(c: PhaCtx) {
         tool('NODEAREA', 'Highlight area', PHA_ICONS.harea, 'a'),
         tool('NODEFLAG', 'Boundary', PHA_ICONS.flag, 'b'),
         tool('NODELABEL', 'Boundary, no line', PHA_ICONS.label, 'n'),
-        tool('NODEERASE', 'Erase', TOOL_ICONS.eraser, 'x'),
         sep(),
+        tool('WORKCHECK', 'Checkbox', PHA_ICONS.check, 'c'),
+        tool('WORKNOTE', 'Working note', PHA_ICONS.memo, 't'),
+        sep(),
+        tool('NODEERASE', 'Erase', TOOL_ICONS.eraser, 'x'),
         tool('PHANODES', 'Node list', PHA_ICONS.panel),
       );
     } else {
@@ -138,7 +141,7 @@ export function installWorkspace(c: PhaCtx) {
   let prevLayer: string | null = null;
   /**
    * In PHA Update every drawing tool draws on REDLINE (library symbols: symbols.ts); restored when leaving.
-   * In PHA Prep the highlights must be visible and editable.
+   * In PHA Prep the highlights and working marks must be visible and editable.
    */
   const syncLayer = () => {
     const doc = app.doc;
@@ -154,8 +157,10 @@ export function installWorkspace(c: PhaCtx) {
       doc.setSettingsSilent({ currentLayer: prevLayer && doc.layers.has(prevLayer) ? prevLayer : '0' });
       prevLayer = null;
     }
-    const nodes = doc.layers.get(NODE_LAYER);
-    if (w === 'prep' && nodes && (!nodes.on || nodes.frozen || nodes.locked)) doc.silently(() => doc.setLayer({ ...nodes, on: true, frozen: false, locked: false }), true);
+    for (const name of w === 'prep' ? [NODE_LAYER, WORK_LAYER] : []) {
+      const l = doc.layers.get(name);
+      if (l && (!l.on || l.frozen || l.locked)) doc.silently(() => doc.setLayer({ ...l, on: true, frozen: false, locked: false }), true);
+    }
   };
 
   let shown: Workspace | null = null;
@@ -190,7 +195,7 @@ export function installWorkspace(c: PhaCtx) {
     app.message(`Workspace: ${LABEL[w]}`);
   };
   app.commands.registerAll([
-    { name: 'PHAPREP', label: 'PHA Prep', icon: PHA_ICONS.prep, description: 'PHA Prep workspace: nodes and highlighting.', transparent: true, repeatable: false, run: set('prep') },
+    { name: 'PHAPREP', label: 'PHA Prep', icon: PHA_ICONS.prep, description: 'PHA Prep workspace: nodes, highlighting, working checkboxes and notes.', transparent: true, repeatable: false, run: set('prep') },
     { name: 'PHAUPDATE', label: 'PHA Update', icon: PHA_ICONS.update, description: 'PHA Update workspace: live redlining tied to recommendations, nodes, live view.', transparent: true, repeatable: false, run: set('update') },
     { name: 'EDITMODE', aliases: ['EDITWS'], label: 'Edit', icon: PHA_ICONS.edit, description: 'Edit workspace: the full drafting feature set.', transparent: true, repeatable: false, run: set('edit') },
     {

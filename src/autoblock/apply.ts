@@ -7,6 +7,7 @@ import { transformEntity, translateEntity } from '../core/entity-utils';
 import { type BBox, type Vec2, TAU, matApply, matMul, matRotate, matTranslate } from '../core/geom';
 import type { AttDef, AttribVal, BlockDef, DrawingJSON, Entity, HAlign, InsertEnt, MTextEnt, PidMeta, PolylineEnt, TextEnt, VAlign } from '../core/types';
 import { layoutMText } from '../render/flatten';
+import { isWorkMark } from '../pha/context';
 import { hashString } from '../io/pdf/util';
 import { type DetKind, type DetectOpts, type DetectResult, type Detection, detect } from './detect';
 
@@ -365,7 +366,7 @@ function applyDetections(json: DrawingJSON, res: DetectResult, unit: number): { 
 
 /** Auto-block the live drawing as one undoable step. */
 export function autoBlockDoc(doc: Drawing, o: AutoBlockOpts): AutoBlockSummary {
-  const ents = doc.sorted().filter((e) => !o.only || o.only.has(e.id));
+  const ents = doc.sorted().filter((e) => !isWorkMark(e) && (!o.only || o.only.has(e.id)));
   const res = detect(ents, { ...o, layers: doc.layers });
   const byId = new Map(withParts(ents, res.splits).map((e) => [e.id, e]));
   const built = buildObjects(res.detections, byId, new Set(doc.blocks.keys()), o.unit);

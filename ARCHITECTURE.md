@@ -139,6 +139,12 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   group, and which commands are refused. A new command that only looks or exports must be added to `PREP_COMMANDS`.
 * Prep tools draw one highlight per command run (one undo step); on `command-end` the active tool is started again once the
   command queue and the sheet manager are idle.
+* Working checkboxes and notes (`work.ts`, layer `PHA-WORK`, `data['pha.kind']` = `check` | `memo`, `pha.done` = `1` when ticked)
+  are saved with the drawing but are not part of it. `isWorkMark` keeps them out of `plottable` (whatever the layer or
+  "honour layers" says), DXF, the editable copy in a PDF (`work-marks.ts`), auto-group and change tracking. Each export
+  dialog can include them; that choice is never remembered. A set sheet with nothing else on it is `marksOnly` and is
+  exported as the original page. A new exporter must leave them out too.
+* `PickScope.first` puts such a mark ahead of the lines under it; `PickScope.click` is what a click does instead of selecting.
 
 ## Live view (`live/`)
 * The host (`LIVESHARE`) joins a Trystero room (`appId 'pid-studio-live'`, room and password from the link

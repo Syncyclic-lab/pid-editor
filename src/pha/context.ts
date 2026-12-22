@@ -9,6 +9,7 @@ import type { Shell } from '../ui/shell';
 import type { PhaStore } from './register';
 
 export const NODE_LAYER = 'PHA-NODES';
+export const WORK_LAYER = 'PHA-WORK';
 export const REDLINE_LAYER = 'REDLINE';
 export const REDLINE_COLOR = '#e0201b';
 
@@ -30,10 +31,17 @@ export function ensureLayer(doc: Drawing, name: string) {
   if (doc.layers.has(name)) return;
   const base: Layer = { name, color: 'FG', linetype: 'CONTINUOUS', lineweight: 0.25, on: true, frozen: false, locked: false, plot: true };
   if (name === REDLINE_LAYER) doc.setLayer({ ...base, color: REDLINE_COLOR, lineweight: 0.5, description: 'PHA redlines' });
+  else if (name === WORK_LAYER) doc.setLayer({ ...base, plot: false, description: 'PHA working checkboxes and notes (not printed)' });
   else doc.setLayer({ ...base, description: 'PHA node highlights' });
 }
 
 export const isNodeGraphic = (e: Entity) => !!e.data?.['pha.id'] && e.layer === NODE_LAYER;
+/** Working checkbox or note: a help while preparing, left out of prints and exports (work.ts). */
+export const isWorkMark = (e: Entity) => !!e.data?.['pha.id'] && (e.data['pha.kind'] === 'check' || e.data['pha.kind'] === 'memo');
+export const isCheck = (e: Entity) => isWorkMark(e) && e.data!['pha.kind'] === 'check';
+export const isMemo = (e: Entity) => isWorkMark(e) && e.data!['pha.kind'] === 'memo';
+/** Everything PHA Prep puts on a sheet. */
+export const isPrepGraphic = (e: Entity) => isNodeGraphic(e) || isWorkMark(e);
 export const isRedline = (e: Entity) => !!e.data?.['rl.id'];
 
 /** Part of a proposed valve, instrument or piece of equipment (the symbol and its bubble). */
