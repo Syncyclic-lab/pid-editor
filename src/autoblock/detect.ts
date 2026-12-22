@@ -6,9 +6,10 @@ import { type BBox, type Vec2, TAU, bboxUnion, distPointSeg, normAngle, pointInP
 import type { Entity, Layer, PidKind, PidMeta } from '../core/types';
 import { type FrameResult, type FrameTemplate, detectFrame } from './frame';
 import { Grid, type Item, arcEnds, boxCenter, boxInside, distPointCurve, itemsTouch, makeItem, outlineOf } from './geometry';
+import { type LinePath, joinLines } from './lines';
 import type { MatchTarget, Matcher } from './match';
 
-export type DetKind = 'frame' | 'cloud' | 'delta' | 'instrument' | 'valve' | 'equipment' | 'symbol';
+export type DetKind = 'frame' | 'cloud' | 'delta' | 'instrument' | 'valve' | 'equipment' | 'symbol' | 'line';
 
 export interface EmptyAttr {
   tag: string;
@@ -47,6 +48,8 @@ export interface Detection {
   category?: string;
   pid?: PidMeta;
   cloud?: CloudPath;
+  /** A dashed line or data link that was drawn in pieces. */
+  line?: LinePath;
   /** Matched library / legend symbol name. */
   match?: string;
   /** The match came from the drawing's own legend. */
@@ -58,6 +61,8 @@ export interface Detection {
 export interface Categories {
   frame: boolean;
   clouds: boolean;
+  /** Dashed and signal lines drawn piece by piece. */
+  lines: boolean;
   instruments: boolean;
   valves: boolean;
   equipment: boolean;
@@ -67,7 +72,7 @@ export interface Categories {
   unknown: boolean;
 }
 
-export const ALL_CATEGORIES: Categories = { frame: true, clouds: true, instruments: true, valves: true, equipment: true, symbols: true, unknown: true };
+export const ALL_CATEGORIES: Categories = { frame: true, clouds: true, lines: true, instruments: true, valves: true, equipment: true, symbols: true, unknown: true };
 /** What uploads and AUTOBLOCK block unless told otherwise: everything but unrecognised shapes. */
 export const DEFAULT_CATEGORIES: Categories = { ...ALL_CATEGORIES, unknown: false };
 
@@ -642,6 +647,82 @@ function valveBody(tris: Tri[]): boolean {
   return false;
 }
 
+/** A valve body round a ball: four strokes that end on a small circle, two from each side, spreading outwards. */
+function ballBody(its: Item[], tol: number): boolean {
+  return its.some((it) => {
+    const c = circleOf(it);
+    if (!c || c.r < 1.5 * tol || c.r > 6 * tol) return false;
+    const out: Vec2[] = [];
+    for (const s of its.flatMap((x) => (x === it || x.e.type === 'hatch' ? [] : x.curves))) {
+      if (s.k !== 'seg') continue;
+      const [near, far] = Math.hypot(s.a.x - c.c.x, s.a.y - c.c.y) < Math.hypot(s.b.x - c.c.x, s.b.y - c.c.y) ? [s.a, s.b] : [s.b, s.a];
+      const L = Math.hypot(far.x - c.c.x, far.y - c.c.y);
+      if (Math.abs(Math.hypot(near.x - c.c.x, near.y - c.c.y) - c.r) > tol || L < 1.8 * c.r || Math.hypot(far.x - near.x, far.y - near.y) < 0.5 * c.r) continue;
+      // it runs towards the ball
+      if (Math.abs((far.x - near.x) * (c.c.y - near.y) - (far.y - near.y) * (c.c.x - near.x)) > 0.6 * c.r * Math.hypot(far.x - near.x, far.y - near.y)) continue;
+      const u = { x: (far.x - c.c.x) / L, y: (far.y - c.c.y) / L };
+      if (!out.some((v) => v.x * u.x + v.y * u.y > 0.98)) out.push(u);
+    }
+    // each stroke carries on opposite; a stem or a pipe can end on the ball too
+    return out.length <= 6 && out.filter((u) => out.some((v) => u.x * v.x + u.y * v.y < -0.97)).length === 4;
+  });
+}
+
+/**
+ * Actuators: a half circle on its chord (diaphragm) or a box with a bar in it (piston), with a stem from
+ * the middle of the side. `foot` is where the stem ends: on the valve.
+ */
+function actuators(items: Item[], tol: number, unit: number): { items: Item[]; foot: Vec2 }[] {
+  const grid = new Grid(5 * unit);
+  items.forEach((it, k) => {
+    if (it.kind !== 'text') grid.add(k, it.box);
+  });
+  const at = (p: Vec2) => [...grid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol)].map((k) => items[k]);
+  const close = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y) <= tol;
+  const out: { items: Item[]; foot: Vec2 }[] = [];
+  const heads: { items: Item[]; m: Vec2; top: Vec2 }[] = [];
+  for (const it of items) {
+    const c = !it.circle && it.curves.length <= 2 ? it.curves.find((x) => x.k === 'arc') : undefined;
+    if (c?.k === 'arc' && !c.full && c.r >= unit && c.r <= 2.4 * unit && Math.abs(normAngle(c.a1 - c.a0) - Math.PI) <= 0.35) {
+      const [p, q] = arcEnds(c);
+      const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+      const chord = it.curves.length === 2 ? it : at(m).find((o) => o.straight && endsOf(o)!.every((e) => close(e, p) || close(e, q)) && o.len > c.r);
+      const mid = c.a0 + normAngle(c.a1 - c.a0) / 2;
+      if (chord) heads.push({ items: [it, chord], m, top: { x: c.c.x + c.r * Math.cos(mid), y: c.c.y + c.r * Math.sin(mid) } });
+      continue;
+    }
+    const b = it.box;
+    const [w, h] = [b.maxX - b.minX, b.maxY - b.minY];
+    if (it.kind !== 'closed' || it.curves.length !== 4 || Math.min(w, h) < 1.5 * unit || Math.max(w, h) > 4.5 * unit || !it.curves.every((x) => x.k === 'seg' && (Math.abs(x.a.x - x.b.x) <= tol || Math.abs(x.a.y - x.b.y) <= tol))) continue;
+    const inside = [...grid.query(b, 0)].map((k) => items[k]).filter((o) => o !== it && boxInside(o.box, b, tol));
+    const o = boxCenter(b);
+    for (const across of [true, false]) {
+      const bar = inside.find((x) => x.straight === (across ? 'h' : 'v') && Math.abs(x.len - (across ? w : h)) <= 2 * tol);
+      if (!bar || inside.length > 3) continue;
+      for (const s of [1, -1]) {
+        const d = across ? { x: 0, y: (s * h) / 2 } : { x: (s * w) / 2, y: 0 };
+        heads.push({ items: [it, ...inside], m: { x: o.x + d.x, y: o.y + d.y }, top: { x: o.x - d.x, y: o.y - d.y } });
+      }
+    }
+  }
+  for (const { items: head, m, top } of heads) {
+    for (const stem of at(m)) {
+      if (head.includes(stem) || !stem.straight || stem.len < 0.8 * unit || stem.len > 10 * unit) continue;
+      const [a, b] = endsOf(stem)!;
+      const foot = close(a, m) ? b : close(b, m) ? a : null;
+      // straight down from the side
+      if (!foot || (foot.x - m.x) * (top.x - m.x) + (foot.y - m.y) * (top.y - m.y) > -0.95 * Math.hypot(foot.x - m.x, foot.y - m.y) * Math.hypot(top.x - m.x, top.y - m.y)) continue;
+      // (a cap at the end of a pipe looks the same: it has to stand on a valve)
+      const r = 2.5 * unit;
+      const body = [...grid.query({ minX: foot.x, minY: foot.y, maxX: foot.x, maxY: foot.y }, r)].map((k) => items[k]).filter((it) => it !== stem && !head.includes(it) && it.size <= 6 * unit && boxInside(it.box, { minX: foot.x - r, minY: foot.y - r, maxX: foot.x + r, maxY: foot.y + r }, tol));
+      if (!valveBody(triangles(body, tol)) && !ballBody(body, tol)) continue;
+      out.push({ items: [...new Set([...head, stem])], foot });
+      break;
+    }
+  }
+  return out;
+}
+
 /** A square instrument symbol: what it holds decides what it is. */
 interface Cell {
   kind: 'bubble' | 'diamond' | 'tag' | 'letter';
@@ -716,12 +797,12 @@ function squareCells(items: Item[], tol: number, unit: number): Cell[] {
     const c = boxCenter(b);
     const q = w / 4;
     const at = (x: number, y: number) => ({ x: c.x + x * q, y: c.y + y * q });
-    if (on(at(-1, 1), 1) && on(at(1, 1), -1) && on(at(1, -1), 1) && on(at(-1, -1), -1)) claim('diamond', b);
-    else {
-      const up = on(at(-1, -1), 1) && on(at(1, 1), 1);
-      const down = on(at(-1, 1), -1) && on(at(1, -1), -1);
-      if (up !== down) claim('tag', b);
-    }
+    const up = [on(at(-1, -1), 1), on(at(1, 1), 1)];
+    const down = [on(at(-1, 1), -1), on(at(1, -1), -1)];
+    const sidesOf = [on(at(-1, 1), 1), on(at(1, 1), -1), on(at(1, -1), 1), on(at(-1, -1), -1)];
+    // (two sides that meet are enough: lettering across the others can cost them their strokes)
+    if (sidesOf.some((x, i) => x && sidesOf[(i + 1) % 4])) claim('diamond', b);
+    else if (up.every(Boolean) !== down.every(Boolean)) claim('tag', b);
   }
   return out;
 }
@@ -900,9 +981,24 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     }
   }
 
+  // ---------------------------------------------------- dashed lines, data links
+  if (cat.lines) {
+    for (const l of joinLines(
+      items.filter((it) => !used.has(it)),
+      unit,
+    )) {
+      for (const u of l.used) used.add(u);
+      detections.push({ kind: 'line', ids: l.used.map((u) => u.e.id), box: boxOfItems(l.used), attrs: [], name: 'LINE', line: l.path });
+    }
+  }
+
   // ---------------------------------------------------- symbol clusters
   const cells = cat.instruments ? squareCells(items.filter((it) => !used.has(it)), tol, unit) : [];
   const cellItems = new Set(cells.flatMap((c) => c.items));
+  // the actuator of a control valve joins the valve its stem leads to, not the lines that meet it
+  const acts = cat.valves ? actuators(items.filter((it) => !used.has(it) && !cellItems.has(it)), tol, unit) : [];
+  for (const a of acts) for (const it of a.items) cellItems.add(it);
+  const domes = new Set(acts.map((a) => a.items[0]));
   const geo: number[] = [];
   const texts: Item[] = [];
   items.forEach((it, k) => {
@@ -1066,6 +1162,17 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     else refined.push(...components(keep, items, tol, unit));
   }
 
+  for (const a of acts) {
+    const own = a.items.map((it) => items.indexOf(it));
+    const body = refined.find((g) => {
+      const its = g.map((k) => items[k]);
+      const b = boxOfItems(its);
+      return Math.max(b.maxX - b.minX, b.maxY - b.minY) <= SYMBOL_MAX * unit && a.foot.x >= b.minX - tol && a.foot.x <= b.maxX + tol && a.foot.y >= b.minY - tol && a.foot.y <= b.maxY + tol && (valveBody(triangles(its, tol)) || ballBody(its, tol));
+    });
+    if (body) body.push(...own);
+    else refined.push(own);
+  }
+
   const cellOf = new Map<number, Cell['kind']>();
   if (cells.length) {
     const at = new Map(items.map((it, k) => [it, k]));
@@ -1105,7 +1212,7 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   refined.forEach((g, gi) => {
     const its = g.map((k) => items[k]);
     if (glyph.has(gi) && !cellOf.has(gi) && !LETTERED[boxLetters(its, textsOf[gi], unit) ?? '']) return;
-    const det = classify(its, textsOf[gi], unit, o.matcher ?? null, g.some((k) => inLoop.has(k)), cellOf.get(gi));
+    const det = classify(its, textsOf[gi], unit, o.matcher ?? null, g.some((k) => inLoop.has(k)), cellOf.get(gi), its.some((it) => domes.has(it)));
     if (!det) return;
     // the supply symbol is a bare arrowhead: without its letters it is any line with a mark at its end
     if (det.match === 'INSTRUMENT AIR SUPPLY' && !det.legend && !texts.some((t) => AIR_RE.test(textLines(t)[0]?.trim() ?? '') && distBox(t.box, det.gbox!) <= 5 * unit)) return;
@@ -1991,15 +2098,17 @@ const LETTERED: Record<string, Pick<Detection, 'kind' | 'name' | 'description' |
   S: { kind: 'symbol', name: 'SOLENOID', description: 'Solenoid actuator', category: 'Instruments', pid: { kind: 'instrument' } },
 };
 
-function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | null, loop = false, cell?: Cell['kind']): Detection | null {
+function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | null, loop = false, cell?: Cell['kind'], domed = false): Detection | null {
   const box = boxOfItems([...its, ...texts]);
   const gbox = boxOfItems(its);
   const size = Math.max(gbox.maxX - gbox.minX, gbox.maxY - gbox.minY) / unit;
   if (size < 1.5 || size > EQUIP_MAX || its.length > 400) return null;
+  // no symbol is flat: a mark at a line's end, two strokes in line
+  if (Math.min(gbox.maxX - gbox.minX, gbox.maxY - gbox.minY) < 0.5 * unit) return null;
   const ids = [...its, ...texts].map((it) => it.e.id);
   const tris = size <= SYMBOL_MAX ? triangles(its, TOL * unit) : [];
   const tri = tris.length;
-  const valve = valveBody(tris);
+  const valve = valveBody(tris) || (size <= SYMBOL_MAX && ballBody(its, TOL * unit));
   const circles = its.map(circleOf).filter(Boolean) as { c: Vec2; r: number }[];
   const big = circles.sort((a, b) => b.r - a.r)[0];
   const outline = its.find((it) => it.kind === 'closed' && it.e.type !== 'hatch' && it.size >= 0.5 * size * unit);
@@ -2096,6 +2205,7 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
   const letters = cell === 'letter' ? texts.map((t) => textLines(t)[0]?.trim() ?? '').find((s) => LETTERED[s]) : kind === 'symbol' ? boxLetters(its, texts, unit) : null;
   if (letters) return LETTERED[letters] ? { ...det, ...LETTERED[letters], match: LETTERED[letters].name } : det;
 
+  if (kind === 'valve' && domed) Object.assign(det, { name: 'CONTROL VALVE', description: 'Control valve with actuator', category: 'Valves', pid: { kind: 'valve', tagPrefix: 'CV' } });
   if (matcher && kind !== 'delta') {
     // a bow-tie is a valve and a bubble an instrument: only legend symbols may say otherwise
     // and a circle with a tangent discharge line is a pump, not a bubble
@@ -2110,7 +2220,11 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
     // a bubble is matched on its outline and divider line, never on its lettering; a large mass of
     // strokes (thick lines drawn as fills, hatching) is no library symbol
     const shape = kind === 'instrument' && big ? bubbleShape(strokes, big) : strokes;
-    const m = !want && strokes.length > 40 ? null : matcher.match(shape.flatMap((it) => it.curves), gbox, unit, accept);
+    // a plain box with lettering in it is a panel or a note, whatever the arrows at its sides make it look like
+    const upright = (c: Item['curves'][number]) => c.k === 'seg' && (Math.abs(c.a.x - c.b.x) <= TOL * unit || Math.abs(c.a.y - c.b.y) <= TOL * unit);
+    const sides = strokes.flatMap((it) => (it.size > 0.6 * size * unit || it.kind === 'closed' ? it.curves : [])).filter((c) => c.k !== 'seg' || Math.hypot(c.a.x - c.b.x, c.a.y - c.b.y) > 0.5 * size * unit);
+    const plainBox = kind === 'equipment' && texts.length > 0 && sides.length === 4 && sides.every(upright) && strokes.every((it) => it.size <= 4 * unit || it.curves.every((c) => sides.includes(c)));
+    const m = plainBox || (!want && strokes.length > 40) ? null : matcher.match(shape.flatMap((it) => it.curves), gbox, unit, accept);
     if (!m && pumpLike && kind === 'symbol') {
       det.kind = 'equipment';
       det.name = 'PUMP';

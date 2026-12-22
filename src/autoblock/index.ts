@@ -34,6 +34,7 @@ import './autoblock.css';
 const CAT_LABELS: [keyof Categories, string][] = [
   ['frame', 'Title block & revision table'],
   ['clouds', 'Revision clouds & deltas'],
+  ['lines', 'Dashed and signal lines (each as one line)'],
   ['instruments', 'Instruments'],
   ['valves', 'Valves'],
   ['equipment', 'Equipment'],
@@ -210,7 +211,7 @@ function workingEntities(app: App, only?: (e: InsertEnt) => boolean): Entity[] {
 async function learnTemplate(app: App, ctx: CommandContext) {
   const unit = docUnit(app);
   const ents = workingEntities(app, (e) => e.data?.[AB_KIND] === 'frame');
-  const res = detect(ents, { unit, categories: { frame: true, clouds: false, instruments: false, valves: false, equipment: false, symbols: false, unknown: false } });
+  const res = detect(ents, { unit, categories: { frame: true, clouds: false, lines: false, instruments: false, valves: false, equipment: false, symbols: false, unknown: false } });
   const t = res.frame?.learned;
   if (!t) return ctx.print('No sheet border with a title block was found on this sheet.');
   const rows = t.fields.map((f) => {
@@ -247,7 +248,7 @@ async function learnTemplate(app: App, ctx: CommandContext) {
         for (const x of parts) app.doc.add({ ...(x as any), z: f.z });
       }
     });
-    const sum = autoBlockDoc(app.doc, { unit, categories: { frame: true, clouds: false, instruments: false, valves: false, equipment: false, symbols: false, unknown: false }, template: tpl });
+    const sum = autoBlockDoc(app.doc, { unit, categories: { frame: true, clouds: false, lines: false, instruments: false, valves: false, equipment: false, symbols: false, unknown: false }, template: tpl });
     ctx.print(`Title block: ${sum.text}.`);
   }
 }
@@ -277,7 +278,7 @@ function legendCandidates(app: App): LegendCand[] {
   }
   // loose geometry not blocked yet
   const loose: Entity[] = [...d.entities.values()].filter((e) => e.type !== 'insert');
-  const res = detect(loose, { unit, categories: { frame: true, clouds: false, instruments: true, valves: true, equipment: true, symbols: true, unknown: true } });
+  const res = detect(loose, { unit, categories: { frame: true, clouds: false, lines: false, instruments: true, valves: true, equipment: true, symbols: true, unknown: true } });
   const byId = new Map(loose.map((e) => [e.id, e]));
   const used = new Set<string>();
   for (const det of res.detections) {
