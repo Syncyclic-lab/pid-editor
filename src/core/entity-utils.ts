@@ -363,6 +363,18 @@ export function asNew(e: Entity): NewEntity {
   return c;
 }
 
+/** Copies of one set of objects: grouped objects form a group of their own instead of joining the original's. */
+export function regroup(): <T extends NewEntity>(e: T) => T {
+  const ids = new Map<string, string>();
+  return (e) => {
+    const id = e.data?.['rl.id'];
+    if (!id) return e;
+    if (!ids.has(id)) ids.set(id, `${id}-${Date.now().toString(36)}${(++groupSeq).toString(36)}`);
+    return { ...e, data: { ...e.data, 'rl.id': ids.get(id)! } };
+  };
+}
+let groupSeq = 0;
+
 /** Get text content for text-like entities. */
 export function entityText(e: Entity): string | null {
   if (e.type === 'text' || e.type === 'mtext') return e.text;

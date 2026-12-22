@@ -88,6 +88,8 @@ export interface PickScope {
   picks(e: Entity): boolean;
   /** Objects with the same key are picked together. */
   group(e: Entity): string | undefined;
+  /** Grips of e when they are not the usual ones. They follow the mouse freely, without object snaps. */
+  grips(e: Entity): Vec2[] | undefined;
   /** Every object that changes when a grip of e is dragged to p (undefined: only e). */
   moveGrip(e: Entity, index: number, p: Vec2): Entity[] | undefined;
   /** A click that hits nothing does nothing: selection windows have to be dragged. */
@@ -404,7 +406,7 @@ export class App {
       for (const id of this.selection) {
         const e = this.doc.entities.get(id);
         if (!e) continue;
-        entityGrips(e).forEach((p, index) => grips.push({ id, index, p }));
+        (this.scope?.grips(e) ?? entityGrips(e)).forEach((p, index) => grips.push({ id, index, p }));
       }
     }
     this.renderer.grips = grips;
@@ -432,6 +434,8 @@ export class App {
       }
       return [...out.values()];
     };
+    const own = this.doc.entities.get(g.id);
+    const free = !!own && !!this.scope?.grips(own);
     const def: CommandDef = {
       name: 'GRIPEDIT',
       label: 'Grip edit',
@@ -440,7 +444,7 @@ export class App {
         const keep = [...this.selection];
         const r = await ctx.getPoint({
           prompt: '** STRETCH ** Specify stretch point',
-          base: g.p,
+          ...(free ? { noSnap: true, drag: true } : { base: g.p }),
           excludeSnap: edited(g.p).map((e) => e.id),
           preview: edited,
         });

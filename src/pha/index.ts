@@ -8,7 +8,7 @@ import type { PhaCtx } from './context';
 import { installPanel } from './panel';
 import { installPersistence } from './persistence';
 import { PhaStore } from './register';
-import { phaCommands } from './tools';
+import { noteEditor, phaCommands } from './tools';
 import { installWorkspace } from './workspace';
 import './pha.css';
 
@@ -17,6 +17,7 @@ export function registerPha(app: App, shell: Shell) {
   const c: PhaCtx = { app, shell, store, sheets: () => (window as any).sheets as SheetManager | undefined };
   (window as any).pha = store;
   app.commands.registerAll(phaCommands(c));
+  app.editors.unshift(noteEditor);
   installPanel(c);
   installPersistence(c);
   installWorkspace(c);

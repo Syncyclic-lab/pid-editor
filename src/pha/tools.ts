@@ -2,15 +2,18 @@
 // Every tool works by points/windows, so it works on scanned sheets too, and none of them
 // touches entities outside the PHA layers.
 
+import type { App } from '../app/app';
 import { CancelError, type CommandContext, type CommandDef } from '../app/commands';
 import type { Drawing } from '../core/document';
 import { type Vec2, bboxExpand, dist } from '../core/geom';
 import type { Entity, NewEntity } from '../core/types';
-import { cloudFromPath } from '../features/draw/geometry';
+import { cloudFromPath, mtextBox } from '../features/draw/geometry';
+import { type EditSpec, InlineEditor, readEditor } from '../features/draw/text-overlay';
 import { formDialog, toast } from '../ui/dialog';
 import {
   NODE_LAYER,
   type PhaCtx,
+  REDLINE_COLOR,
   REDLINE_LAYER,
   bboxOfPts,
   ensureLayer,
@@ -25,7 +28,9 @@ import {
 import { type PhaNode, styleOf } from './register';
 import { type TagChoice, tagCard } from './tag-card';
 import { PHA_ICONS } from './icons';
+import { type NoteText, isNote, isNoteText, noteCorners, notePlace, rewrite, withText } from './note';
 import { SELECT_TOOL } from './prep';
+import { drawingSize } from './symbol-picker';
 import { symbolCommands } from './symbols';
 
 let previewSeq = 0;
@@ -199,7 +204,7 @@ function applyTag(c: PhaCtx, choice: TagChoice) {
 }
 
 /** Add a markup, ask for its tag, then tag it (one undo step: the command's group). */
-async function commitMarkup(c: PhaCtx, ctx: CommandContext, label: string, kind: string, build: (data: Record<string, string>) => NewEntity[], extent: Vec2[]) {
+async function commitMarkup(c: PhaCtx, ctx: CommandContext, label: string, kind: string, build: (data: Record<string, string>) => NewEntity[], extent?: Vec2[]) {
   const doc = ctx.doc;
   const id = newGroupId('m');
   const data = markupData(c, kind, id);
@@ -218,10 +223,11 @@ export function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice,
   applyTag(c, choice);
   const ents = groupEntities(doc, 'rl.id', id);
   const body = ents.filter((e) => e.data?.['rl.part'] !== 'bubble');
-  // the bubble of a symbol is as small as the symbol, on sheets with small symbols
+  // the bubble of a symbol or note is as small as they are, on sheets with small symbols
   const unit = paper(doc, 1);
-  const size = Math.min(1, ...body.map((e) => (e.type === 'insert' && isRedlineSymbol(e) ? Math.max(0.4, Math.abs(e.sx) / unit) : 1)));
-  const pts = extent ?? body.flatMap((e) => {
+  const note = body.find(isNoteText);
+  const size = note ? Math.min(1, Math.max(0.4, note.height / (3 * unit))) : Math.min(1, ...body.map((e) => (e.type === 'insert' && isRedlineSymbol(e) ? Math.max(0.4, Math.abs(e.sx) / unit) : 1)));
+  const pts = extent ?? (note && noteCorners(note)) ?? body.flatMap((e) => {
     // (a symbol is small and often on a pipe: its bubble keeps clear of both)
     const b = bboxExpand(c.app.scene.bbox(e), isRedlineSymbol(e) ? paper(doc, 2.5 * size) : 0);
     return [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }];
@@ -238,6 +244,42 @@ export function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice,
     }
     if (pts.length) for (const e of bubble(doc, pts, choice.ref, data, size)) doc.add(e);
   });
+}
+
+// ------------------------------------------------------------------ notes
+
+/** Text height of the next note: that of the last one on this sheet, else to suit the drawing's own symbols. */
+function noteHeight(c: PhaCtx): number {
+  let last: NoteText | undefined;
+  for (const e of c.app.doc.entities.values()) if (isNoteText(e) && (!last || e.data!['rl.at'] >= last.data!['rl.at'])) last = e;
+  return last?.height ?? paper(c.app.doc, 3 * Math.min(1, drawingSize(c.app)));
+}
+
+/** Type the words of a note where they are on the sheet. `show` stays in view meanwhile. */
+async function typeNote(ctx: CommandContext, at: Pick<EditSpec, 'p' | 'height' | 'rot' | 'width' | 'attach' | 'font' | 'minWidth'>, text: string, show: Entity[] = []): Promise<string> {
+  const { p, height, rot, width, attach, font, minWidth } = at;
+  const color = ctx.doc.layers.get(REDLINE_LAYER)?.color ?? REDLINE_COLOR;
+  const ed = new InlineEditor(ctx.app, { p, height, rot, width, attach, font, minWidth, color, opaque: true, placeholder: 'Type the note', minPx: 14, enterFinishes: true }, 'block', text);
+  try {
+    const done = readEditor(ctx, ed, 'Type the note (Enter to finish, Shift+Enter for a new line, Esc to cancel)', { clickAway: true });
+    ctx.app.renderer.overlay.preview = show;
+    ctx.app.renderer.requestOverlay();
+    const r = await done;
+    return r.kind === 'text' ? r.value.trim() : text;
+  } finally {
+    ed.destroy();
+  }
+}
+
+let noteToEdit: string | null = null;
+
+/** Double-click on a note: change its words in place. */
+export function noteEditor(e: Entity, app: App): boolean {
+  if (!isNote(e)) return false;
+  noteToEdit = e.data!['rl.id'];
+  app.clearSelection();
+  void app.run('RLNOTEEDIT');
+  return true;
 }
 
 // ------------------------------------------------------------------ commands
@@ -353,28 +395,49 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
       name: 'RLNOTE',
       label: 'Note',
       icon: PHA_ICONS.note,
-      description: 'Redline note: pick the point it refers to, then where the text goes, then type the note.',
+      description: 'Redline note: pick the point it refers to, then where the text goes, and type the note there. Drag the corners of a note to resize it, double-click it to change the text.',
       run: async (ctx) => {
         const doc = ctx.doc;
-        const k = paper(doc, 1);
         const r0 = await ctx.getPoint({ prompt: 'Point the note refers to' });
         if (r0.kind !== 'point') return;
         const tip = r0.p;
-        const leader = (p: Vec2, d: Record<string, string> = {}): NewEntity => ({ type: 'polyline', ...RL(doc), pts: [p, tip], closed: false, arrows: { end: true, size: 3 }, data: d }) as NewEntity;
+        const th = noteHeight(c);
+        const leader = (p: Vec2, d: Record<string, string> = {}): NewEntity => ({ type: 'polyline', ...RL(doc), pts: [p, tip], closed: false, arrows: { end: true, size: Math.min(3, th / paper(doc, 1)) }, data: d }) as NewEntity;
         const r1 = await ctx.getPoint({ prompt: 'Text location', base: tip, rubber: false, preview: (p) => [preview(leader(p))] });
         if (r1.kind !== 'point') return;
-        const text = (await ctx.getString({ prompt: 'Note text', spaces: true })).trim();
-        if (!text) return;
         const at = r1.p;
-        const left = at.x < tip.x;
-        const th = 3 * k;
-        const make = (d: Record<string, string>): NewEntity[] => [
-          leader(at, d),
-          { type: 'text', ...RL(doc), p: { x: at.x + (left ? -1 : 1) * k, y: at.y }, text, height: th, rot: 0, align: left ? 'right' : 'left', valign: 'middle', data: d } as NewEntity,
-        ];
-        const w = text.length * 0.72 * th;
-        const ext = [tip, at, { x: at.x + (left ? -w : w), y: at.y + th }];
-        await commitMarkup(c, ctx, 'Redline note', 'note', make, ext);
+        const place = { ...notePlace(at, tip, th), height: th, rot: 0, width: 0 };
+        const text = await typeNote(ctx, place, '', [preview(leader(at))]);
+        if (!text) return;
+        await commitMarkup(c, ctx, 'Redline note', 'note', (d) => [leader(at, d), { type: 'mtext', ...RL(doc), ...place, text, data: d } as NewEntity]);
+      },
+    },
+    {
+      name: 'RLNOTEEDIT',
+      label: 'Edit note',
+      icon: PHA_ICONS.note,
+      description: 'Change the text of a redline note (or double-click the note).',
+      repeatable: false,
+      run: async (ctx) => {
+        const doc = ctx.doc;
+        let id = noteToEdit;
+        noteToEdit = null;
+        if (!id) {
+          const r = await ctx.getEntity({ prompt: 'Pick a redline note', filter: isNote });
+          if (r.kind !== 'entity') return;
+          id = r.entity.data!['rl.id'];
+        }
+        const parts = groupEntities(doc, 'rl.id', id);
+        const old = parts.find(isNoteText);
+        if (!old) return;
+        const now = rewrite(old, old.text);
+        const text = await typeNote(ctx, { ...now, minWidth: mtextBox(now).w }, old.text);
+        if (text === old.text) return;
+        doc.tx('Edit note', () => {
+          if (text) for (const e of withText(parts, rewrite(old, text))) doc.update(e);
+          else for (const e of parts) doc.remove(e.id);
+        });
+        if (!text) ctx.print('Empty text: note erased.');
       },
     },
     {

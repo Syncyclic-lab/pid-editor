@@ -35,6 +35,12 @@ export interface EditSpec {
   attach?: number;
   /** Minimum width (world) so the editor masks the text being edited. */
   minWidth?: number;
+  /** Shown while a block is empty. */
+  placeholder?: string;
+  /** Smallest font size on screen (px), for text that must stay readable while it is typed. */
+  minPx?: number;
+  /** Enter finishes a block and Shift+Enter starts a new line (otherwise Ctrl+Enter finishes). */
+  enterFinishes?: boolean;
   /** Opaque background (hide the original entity while editing). */
   opaque?: boolean;
 }
@@ -60,6 +66,7 @@ export class InlineEditor {
     el.spellcheck = false;
     el.setAttribute('autocomplete', 'off');
     if (el instanceof HTMLTextAreaElement) el.rows = 1;
+    if (spec.placeholder) el.placeholder = spec.placeholder;
     el.value = value;
     this.el = el;
     el.addEventListener('input', () => this.layout());
@@ -106,7 +113,7 @@ export class InlineEditor {
       return;
     }
     if (e.key === 'Enter') {
-      if (this.kind === 'line' || e.ctrlKey || e.metaKey) {
+      if (this.kind === 'line' || e.ctrlKey || e.metaKey || (this.spec.enterFinishes && !e.shiftKey && !e.isComposing)) {
         e.preventDefault();
         this.onEnter?.();
       }
@@ -121,7 +128,7 @@ export class InlineEditor {
     const font = s.font || DEFAULT_FONT;
     const wf = s.widthFactor ?? 1;
     const truePx = (s.height / CAP_RATIO) * view.scale;
-    const px = Math.max(MIN_PX, Math.min(MAX_PX, truePx));
+    const px = Math.max(s.minPx ?? MIN_PX, Math.min(MAX_PX, truePx));
     // screen px per world unit for the editor (differs from the view scale when clamped)
     const k = (px * CAP_RATIO) / s.height;
     const capPx = px * CAP_RATIO;
@@ -154,11 +161,11 @@ export class InlineEditor {
       st.top = A.y + 'px';
       st.transform = `rotate(${rotDeg}deg) translate(${left}px, ${-dy - baseFromTop}px) scaleX(${wf})`;
     } else {
-      const text = this.el.value;
+      const text = this.el.value || s.placeholder;
       const lh = s.height * LINE_SPACING * k;
       const lines = mtextLines({ text: text || ' ', width: s.width ?? 0, height: s.height, font });
       const wrapW = (s.width ?? 0) * k;
-      const natural = Math.max(...lines.map((l) => textWidth(l, capPx, font)), capPx * 2);
+      const natural = Math.max(...lines.map((l) => textWidth(l, capPx, font)), capPx * 2, (s.minWidth ?? 0) * k);
       const pad = Math.max(3, px * 0.2);
       const w = wrapW > 0 ? wrapW : natural;
       const nLines = Math.max(1, lines.length);
