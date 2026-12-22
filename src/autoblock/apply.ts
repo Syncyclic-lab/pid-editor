@@ -328,7 +328,8 @@ export function autoBlockDoc(doc: Drawing, o: AutoBlockOpts): AutoBlockSummary {
 /** Units per paper millimetre for a drawing: PDF imports know it; CAD files are judged by text height. */
 export function estimateUnit(json: Pick<DrawingJSON, 'entities' | 'settings' | 'info'>): number {
   const f = json.settings?.symbolScale || 1;
-  if (json.info?.source === 'pdf') return f;
+  // (a saved project no longer says source 'pdf', but keeps the page it came from)
+  if (json.info?.source === 'pdf' || json.info?.props?.['pdf.page']) return f;
   const ents = json.entities ?? [];
   const hs = ents.filter((e) => e.type === 'text' || e.type === 'mtext').map((e) => (e as TextEnt).height).filter((h) => h > 0);
   // the sheet's size: a P&ID sheet is A4..A0 / ANSI A..E, roughly 200..1200 mm across

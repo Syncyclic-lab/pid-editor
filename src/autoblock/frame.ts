@@ -49,14 +49,15 @@ interface Edge {
 
 const LABELS: [RegExp, string][] = [
   [/^(DR(AWIN)?G|DWG)\.?\s*(NO|NUMBER|#)\.?\s*:?$/i, 'DWG_NO'],
+  [/^CAD\s*(DR(AWIN)?G|DWG|FILE)\.?\s*(NO|NUMBER|NAME|#)?\.?\s*:?$/i, 'CAD_NO'],
   [/^TITLE\s*:?$/i, 'TITLE'],
   [/^REV(ISION)?\.?\s*(NO\.?)?\s*:?$/i, 'REV'],
   [/^DATE\s*:?$/i, 'DATE'],
   [/^SCALE\s*:?$/i, 'SCALE'],
   [/^SHEET(\s*NO\.?)?\s*:?$/i, 'SHEET'],
   [/^(DRAWN|DRN|DR\.?)(\s*BY)?\s*:?$/i, 'DRAWN'],
-  [/^(CHECKED|CHK'?D?|CHKD)(\s*BY)?\s*:?$/i, 'CHECKED'],
-  [/^(APPROVED|APPR?'?D?|APPD)(\s*BY)?\s*:?$/i, 'APPROVED'],
+  [/^(CHECKED|CHK'?D?|CHKD)\.?(\s*BY)?\s*:?$/i, 'CHECKED'],
+  [/^(APPROVED|APPR?'?D?|APPD)\.?(\s*BY)?\s*:?$/i, 'APPROVED'],
   [/^(PROJECT|PROJ|JOB)(\s*NO\.?)?\s*:?$/i, 'PROJECT'],
   [/^(CLIENT|OWNER)\s*:?$/i, 'CLIENT'],
 ];
@@ -65,10 +66,12 @@ const REV_COLS: [RegExp, string][] = [
   [/^(REV|REV\.|REV\s*NO\.?|NO\.?|ISSUE)$/i, 'REV'],
   [/^DATE$/i, 'DATE'],
   [/^(DESCRIPTION|DESC\.?|REVISIONS?|REMARKS)$/i, 'DESC'],
-  [/^(BY|DRN|DRAWN)$/i, 'BY'],
-  [/^(CHK'?D?|CHECKED|CHKD)$/i, 'CHK'],
-  [/^(APP'?D?|APPR'?D?|APPROVED|APPD)$/i, 'APP'],
+  [/^(BY|DRN|DRAWN)\.?$/i, 'BY'],
+  [/^(CHK'?D?|CHECKED|CHKD)\.?$/i, 'CHK'],
+  [/^(APP'?D?|APPR'?D?|APPROVED|APPD)\.?$/i, 'APP'],
 ];
+/** Captions that split another label's cell (who approved), never a value. */
+const CAPTION_RE = /^(PROCESS|PROJECT|CLIENT|OWNER|ENGR?\.?|ENGINEER(ING)?|OPERATIONS?|SAFETY|MECH(ANICAL)?\.?)\s*:?$/i;
 
 const txt = (it: Item) => ((it.e as any).text as string).trim();
 const textH = (it: Item) => (it.e as any).height as number;
@@ -125,6 +128,34 @@ function runsOf(edges: Edge[], tol: number, gap: number): Run[] {
   return out;
 }
 
+/**
+ * The inner border: the innermost rectangle whose sides stop at its corners. The top line of a title
+ * strip or a divider down the sheet is as long as a border side, but the sides it meets run on past it.
+ * Sides that overshoot their corners fall back to lines within a border margin of the outermost ones.
+ */
+function innerBorder(bottom: Run[], top: Run[], left: Run[], right: Run[], W: number, H: number, unit: number): BBox {
+  const at = (a: number, b: number) => Math.abs(a - b) <= unit;
+  let best: BBox | null = null;
+  for (const b of bottom)
+    for (const l of left) {
+      if (!at(b.lo, l.c) || !at(l.lo, b.c)) continue;
+      for (const t of top) {
+        if (!at(t.lo, l.c) || !at(l.hi, t.c)) continue;
+        for (const r of right) {
+          if (!at(b.hi, r.c) || !at(t.hi, r.c) || !at(r.lo, b.c) || !at(r.hi, t.c)) continue;
+          if (!best || (r.c - l.c) * (t.c - b.c) < (best.maxX - best.minX) * (best.maxY - best.minY)) best = { minX: l.c, minY: b.c, maxX: r.c, maxY: t.c };
+        }
+      }
+    }
+  if (best) return best;
+  const margin = Math.min(25 * unit, 0.05 * Math.min(W, H));
+  const inmost = (rs: Run[], s: 1 | -1) => {
+    const out = Math.min(...rs.map((e) => s * e.c));
+    return s * Math.max(...rs.map((e) => s * e.c).filter((c) => c - out <= margin));
+  };
+  return { minX: inmost(left, 1), maxX: inmost(right, -1), minY: inmost(bottom, 1), maxY: inmost(top, -1) };
+}
+
 /** End points of a straight-line item (none for a closed one). */
 function endsOf(it: Item): Vec2[] {
   const e = it.e;
@@ -169,15 +200,16 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
   const left = longV.filter((e) => e.c <= ext.minX + 0.12 * W);
   const right = longV.filter((e) => e.c >= ext.maxX - 0.12 * W);
   if (!bottom.length || !top.length || !left.length || !right.length) return null;
-  const inner: BBox = {
-    minX: Math.max(...left.map((e) => e.c)),
-    maxX: Math.min(...right.map((e) => e.c)),
-    minY: Math.max(...bottom.map((e) => e.c)),
-    maxY: Math.min(...top.map((e) => e.c)),
-  };
+  const inner = innerBorder(bottom, top, left, right, W, H, unit);
   if (inner.maxX - inner.minX < 0.6 * W || inner.maxY - inner.minY < 0.6 * H) return null;
-  const border = new Set<Item>([...bottom, ...top, ...left, ...right].flatMap((e) => e.its));
   const outside = (b: BBox) => b.maxX <= inner.minX + tol || b.minX >= inner.maxX - tol || b.maxY <= inner.minY + tol || b.minY >= inner.maxY - tol;
+  // lines further in than the border divide the sheet (the top of a title strip): not border
+  const border = new Set<Item>([
+    ...bottom.filter((e) => e.c <= inner.minY + tol),
+    ...top.filter((e) => e.c >= inner.maxY - tol),
+    ...left.filter((e) => e.c <= inner.minX + tol),
+    ...right.filter((e) => e.c >= inner.maxX - tol),
+  ].flatMap((e) => e.its));
   const members = new Set<Item>(border);
   for (const it of items) if (!members.has(it) && outside(it.box)) members.add(it);
   const origin = { x: inner.minX, y: inner.minY };
@@ -196,6 +228,28 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
   let regions: BBox[];
   if (useTpl) regions = template!.regions.map((r) => abs(r, origin, unit));
   else {
+    regions = [];
+    // a strip across the bottom of the sheet (notes, revisions, title) and a column down its right side,
+    // each cut off by one line from border to border, are regions of their own
+    const spans = (e: Run) => (e.h ? e.lo <= inner.minX + unit && e.hi >= inner.maxX - unit : e.lo <= stripTop + unit && e.hi >= inner.maxY - unit);
+    let stripTop = inner.minY;
+    const strip = longH.filter((e) => e.c > inner.minY + 5 * unit && e.c <= inner.minY + 0.25 * H && spans(e)).sort((a, b) => b.c - a.c)[0];
+    if (strip) {
+      stripTop = strip.c;
+      regions.push({ minX: inner.minX, maxX: inner.maxX, minY: inner.minY, maxY: strip.c });
+      for (const it of strip.its) members.add(it);
+    }
+    const column = runs.filter((e) => !e.h && e.c < inner.maxX - 5 * unit && e.c >= inner.maxX - 0.3 * W && spans(e)).sort((a, b) => a.c - b.c)[0];
+    if (column) {
+      const b = { minX: column.c, maxX: inner.maxX, minY: stripTop, maxY: inner.maxY };
+      // lists and tables only: a column that holds process symbols is part of the drawing
+      const plain = (it: Item) => it.curves.every((c) => c.k === 'seg') && edgesOf(it).length === it.curves.length;
+      if (geo.every((it) => members.has(it) || !boxInside(it.box, b, tol) || plain(it))) {
+        regions.push(b);
+        for (const it of column.its) members.add(it);
+      }
+    }
+    for (const it of items) if (!members.has(it) && regions.some((r) => boxInside(it.box, r, tol))) members.add(it);
     const inside = geo.filter((it) => !members.has(it) && boxInside(it.box, inner, tol));
     const tabItems = inside.filter((it) => it.e.type !== 'hatch' && it.curves.length && it.curves.every((c) => c.k === 'seg') && edgesOf(it).length === it.curves.length);
     const onBorder = (e: Edge) =>
@@ -243,7 +297,6 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       }
       groups.set(id, g.filter((it) => alive.has(it)));
     }
-    regions = [];
     const area = (b: BBox) => (b.maxX - b.minX) * (b.maxY - b.minY);
     for (const g of groups.values()) {
       if (!g.length) continue;
@@ -294,6 +347,13 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
       if (cols.size < 3 || !(cols.has('DESC') || cols.has('DATE'))) continue;
       const hy = boxCenter(hdr[0].x.box).y;
       const bounds = regionOf(boxCenter(hdr[0].x.box));
+      // headings set a little higher or lower in the same row (over a split column)
+      const band = cellAt(boxCenter((hdr.find((h) => h.col === 'DESC') ?? hdr[0]).x.box), regionEdges, bounds, tol);
+      for (const x of texts) {
+        const col = REV_COLS.find(([re]) => re.test(txt(x)))?.[1];
+        const c = boxCenter(x.box);
+        if (col && !cols.has(col) && c.y > band.minY && c.y < band.maxY && band.maxY - band.minY <= 8 * hMed) (cols.add(col), hdr.push({ x, col }));
+      }
       const colDefs = hdr
         .map((h) => {
           const cell = cellAt(boxCenter(h.x.box), regionEdges, bounds, tol);
@@ -345,26 +405,39 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
     }
 
     // labelled fields: value in the label's cell, else the cell to the right, else below
-    const isLabel = (x: Item) => LABELS.some(([re]) => re.test(txt(x)));
-    for (const lab of texts) {
+    const isLabel = (x: Item) => LABELS.some(([re]) => re.test(txt(x))) || CAPTION_RE.test(txt(x));
+    const blank: { tag: string; cell: BBox; lab: Item }[] = [];
+    const used = (tag: string) => fields.some((f) => f.tag === tag || f.tag === tag + '1');
+    for (const lab of texts.slice().sort((a, b) => a.box.minX - b.box.minX)) {
       if (taken.has(lab)) continue;
-      const tag = LABELS.find(([re]) => re.test(txt(lab)))?.[1];
-      if (!tag || fields.some((f) => f.tag === tag || f.tag === tag + '1')) continue;
+      let tag = LABELS.find(([re]) => re.test(txt(lab)))?.[1];
+      // a second date belongs to the next signature
+      if (tag === 'DATE' && used(tag)) tag = 'DATE2';
+      if (!tag || used(tag)) continue;
       const p = boxCenter(lab.box);
       const bounds = regionOf(p);
-      let cell = cellAt(p, regionEdges, bounds, tol);
+      const own = cellAt(p, regionEdges, bounds, tol);
+      let cell = own;
       const valuesIn = (c: BBox) => texts.filter((x) => x !== lab && !taken.has(x) && !isLabel(x) && inBox(boxCenter(x.box), c));
+      // the value of a neighbouring cell, unless that cell has a label of its own
+      const beside = (c: BBox) => (texts.some((x) => x !== lab && isLabel(x) && inBox(boxCenter(x.box), c)) ? [] : valuesIn(c));
       let vals = valuesIn(cell);
       if (!vals.length && cell.maxX < bounds.maxX - tol) {
-        cell = cellAt({ x: cell.maxX + tol * 2, y: p.y }, regionEdges, bounds, tol);
-        vals = valuesIn(cell);
-      }
-      if (!vals.length && cell.minY > bounds.minY + tol) {
-        const c2 = cellAt({ x: p.x, y: cellAt(p, regionEdges, bounds, tol).minY - tol * 2 }, regionEdges, bounds, tol);
-        vals = valuesIn(c2);
+        // the value beside it stands in the same row
+        const c2 = cellAt({ x: cell.maxX + tol * 2, y: p.y }, regionEdges, bounds, tol);
+        if (c2.maxY - c2.minY <= 1.5 * (own.maxY - own.minY)) vals = beside(c2);
         if (vals.length) cell = c2;
       }
-      if (!vals.length) continue;
+      if (!vals.length && own.minY > bounds.minY + tol) {
+        const c2 = cellAt({ x: p.x, y: own.minY - tol * 2 }, regionEdges, bounds, tol);
+        vals = beside(c2);
+        if (vals.length) cell = c2;
+      }
+      if (!vals.length) {
+        // a label at the top of a cell with room under it: a field that is not filled in yet
+        if (lab.box.minY - own.minY >= Math.max(textH(lab), own.maxY - lab.box.maxY)) blank.push({ tag, cell: own, lab });
+        continue;
+      }
       taken.add(lab);
       const sorted = vals.sort((a, b) => boxCenter(b.box).y - boxCenter(a.box).y);
       const multi = tag === 'TITLE' && sorted.length > 1;
@@ -377,6 +450,13 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
         learned.fields.push({ tag: t, box: rel(fb, origin, unit), height: textH(x) / unit });
       });
     }
+    for (const b of blank) {
+      if (used(b.tag) || empty.some((e) => e.tag === b.tag)) continue;
+      const h = textH(b.lab);
+      taken.add(b.lab);
+      empty.push({ tag: b.tag, p: { x: b.lab.box.minX, y: (b.cell.minY + b.lab.box.minY) / 2 }, height: h, align: 'left' });
+      learned.fields.push({ tag: b.tag, box: rel({ ...b.cell, maxY: b.lab.box.minY }, origin, unit), height: h / unit });
+    }
     // no label for the drawing number: the most prominent number-like text
     if (!fields.some((f) => f.tag === 'DWG_NO')) {
       const dn = texts
@@ -388,6 +468,30 @@ export function detectFrame(items: Item[], unit: number, template: FrameTemplate
         const cell = cellAt(boxCenter(dn.box), regionEdges, regionOf(boxCenter(dn.box)), tol);
         learned.fields.push({ tag: 'DWG_NO', box: rel(cell, origin, unit), height: textH(dn) / unit });
       }
+    }
+    // a title without a label: the few large lines in a cell of their own, over or under the number
+    const no = fields.find((f) => f.tag === 'DWG_NO');
+    if (no && !used('TITLE')) {
+      const nb = texts.find((x) => x.e.id === no.id)!.box;
+      const at = regionOf(boxCenter(nb));
+      const cells = new Map<string, { cell: BBox; its: Item[] }>();
+      for (const x of texts) {
+        if (regionOf(boxCenter(x.box)) !== at) continue;
+        const c = cellAt(boxCenter(x.box), regionEdges, at, tol);
+        const k = [c.minX, c.minY, c.maxX, c.maxY].map((v) => Math.round(v / tol)).join();
+        (cells.get(k) ?? cells.set(k, { cell: c, its: [] }).get(k)!).its.push(x);
+      }
+      const best = [...cells.values()]
+        .filter(({ cell, its }) => its.length <= 6 && its.every((x) => !taken.has(x) && !isLabel(x)) && median(its.map(textH)) >= 1.3 * hMed && cell.minX < nb.maxX && cell.maxX > nb.minX)
+        .sort((a, b) => b.its.length - a.its.length || textH(b.its[0]) - textH(a.its[0]))[0];
+      best?.its
+        .sort((a, b) => boxCenter(b.box).y - boxCenter(a.box).y)
+        .forEach((x, k) => {
+          const tag = `TITLE${k + 1}`;
+          taken.add(x);
+          fields.push({ id: x.e.id, tag });
+          learned.fields.push({ tag, box: rel({ minX: best.cell.minX, maxX: best.cell.maxX, minY: x.box.minY - textH(x) * 0.4, maxY: x.box.maxY + textH(x) * 0.4 }, origin, unit), height: textH(x) / unit });
+        });
     }
   }
 
