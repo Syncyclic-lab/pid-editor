@@ -51,6 +51,7 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 **Drawing sets (50–100+ sheet PDF packages)**
 - Opening a multi-page PDF opens it as a drawing set: the first sheet is editable in about 0.2 s, and the rest are indexed in the background (bookmarks, page labels, title-block drawing number / title / revision, equipment and line tags).
 - PDFs plotted by AutoCAD: SHX (stroke font) lettering comes in as editable text and thick pipes as lines; the sheet index reads drawing numbers from it.
+- PDFs without any text (lettering plotted as lines or outlines): the lettering is read on your computer into editable text, for auto-group, the sheet list and search. The PDF itself is not changed.
 - The source PDF is kept once in browser storage (IndexedDB). Sheets are vectorized on demand in a Web Worker; only recently used sheets stay in memory, with their undo history.
 - **Sheets** panel: search by drawing number, title or tag (`P-205A`, `p205a`, line numbers), list or thumbnail grid, groups from the PDF bookmarks or drawing-number series, and All / Edited / Flagged filters.
 - The sheet name in the top bar switches sheets, as do its arrows and PageUp / PageDown. Double-click an off-page connector to jump to the sheet it references.

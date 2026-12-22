@@ -11,6 +11,7 @@
 import { type BBox, type Mat, type Vec2, TAU, dist, normAngle } from '../../core/geom';
 import { circle3P } from '../../features/draw/geometry';
 import { arcToCubics } from './curves';
+import { bezier, readStrokeText } from './stroke-text';
 import { CAP_FROM_EM, type TextFrag } from './text';
 import { lightness } from './util';
 import type { Seg, VPath, VSubpath } from './vectorize';
@@ -144,8 +145,32 @@ function distinctTriangles(subs: VSubpath[], unit: number): VSubpath[] {
 /** Widest line (mm) taken for a plotted lineweight; wider strips stay fills. */
 const MAX_WIDTH = 2.2;
 
+/** The centre line and width of a strip of triangles (pairs of vertices across it), or null when it is no thick line. */
+function middleLine(v: Vec2[], unit: number): { mids: Vec2[]; width: number } | null {
+  if (v.length < 4 || v.length % 2) return null;
+  const mids: Vec2[] = [];
+  for (let i = 0; i < v.length; i += 2) mids.push({ x: (v[i].x + v[i + 1].x) / 2, y: (v[i].y + v[i + 1].y) / 2 });
+  // width square to each piece, the same all along
+  let width = 0;
+  let length = 0;
+  for (let i = 0; i + 1 < mids.length; i++) {
+    const L = dist(mids[i], mids[i + 1]);
+    if (L < 0.002 * unit) return null;
+    const n = { x: -(mids[i + 1].y - mids[i].y) / L, y: (mids[i + 1].x - mids[i].x) / L };
+    const across = (k: number) => Math.abs((v[k].x - v[k + 1].x) * n.x + (v[k].y - v[k + 1].y) * n.y);
+    const w0 = across(2 * i);
+    const w1 = across(2 * i + 2);
+    // coordinates are rounded to 0.06 mm, which shows on short pieces of a curve
+    if (Math.abs(w0 - w1) > 0.17 * unit + 0.1 * Math.max(w0, w1)) return null;
+    if (i && Math.abs(w0 - width) > 0.17 * unit + 0.15 * width) return null;
+    width = Math.max(width, w0, w1);
+    length += L;
+  }
+  return width > MAX_WIDTH * unit || length < 2 * width ? null : { mids, width };
+}
+
 /** Turn strips of triangles that are thick lines into their centre line; other strips lose their hairline outlines. */
-export function stripsToLines(paths: VPath[], unit: number): VPath[] {
+export function stripsToLines(paths: VPath[], unit: number, edges?: Map<VPath, number>): VPath[] {
   const eps = 0.002 * unit;
   const out: VPath[] = [];
   for (const p of paths) {
@@ -158,47 +183,196 @@ export function stripsToLines(paths: VPath[], unit: number): VPath[] {
       out.push(p);
       continue;
     }
-    const fill: VPath = { ...p, subs: distinctTriangles(p.subs, unit), stroke: null };
-    if (v.length < 4 || v.length % 2) {
-      out.push(fill);
-      continue;
-    }
-    const mids: Vec2[] = [];
-    for (let i = 0; i < v.length; i += 2) mids.push({ x: (v[i].x + v[i + 1].x) / 2, y: (v[i].y + v[i + 1].y) / 2 });
-    // width square to each piece, the same all along
-    let ok = true;
-    let width = 0;
-    let length = 0;
-    for (let i = 0; ok && i + 1 < mids.length; i++) {
-      const L = dist(mids[i], mids[i + 1]);
-      if (L < eps) {
-        ok = false;
-        break;
+    let line = middleLine(v, unit);
+    if (!line && edges) {
+      // two triangles whose first side runs along the line instead of across it, or one too many at a corner
+      if (v.length === 4) line = middleLine([v[0], v[2], v[1], v[3]], unit);
+      for (const [extra, rest] of v.length % 2 && v.length > 4 ? ([[v[0], v.slice(1)], [v[v.length - 1], v.slice(0, -1)]] as const) : []) {
+        const l = line ? null : middleLine(rest, unit);
+        if (l && rest.some((q) => dist(q, extra) <= 2 * l.width)) line = l;
       }
-      const n = { x: -(mids[i + 1].y - mids[i].y) / L, y: (mids[i + 1].x - mids[i].x) / L };
-      const across = (k: number) => Math.abs((v[k].x - v[k + 1].x) * n.x + (v[k].y - v[k + 1].y) * n.y);
-      const w0 = across(2 * i);
-      const w1 = across(2 * i + 2);
-      // coordinates are rounded to 0.06 mm, which shows on short pieces of a curve
-      if (Math.abs(w0 - w1) > 0.17 * unit + 0.1 * Math.max(w0, w1)) ok = false;
-      if (i && Math.abs(w0 - width) > 0.17 * unit + 0.15 * width) ok = false;
-      width = Math.max(width, w0, w1);
-      length += L;
     }
-    if (!ok || width > MAX_WIDTH * unit || length < 2 * width) {
-      out.push(fill);
+    if (!line) {
+      out.push({ ...p, subs: distinctTriangles(p.subs, unit), stroke: null });
       continue;
     }
+    const { mids, width } = line;
     const closed = mids.length > 3 && dist(mids[0], mids[mids.length - 1]) <= eps;
     if (closed) mids.pop();
     out.push({
       subs: [{ start: mids[0], segs: closed ? mids.slice(1).map((q) => ({ k: 0 as const, p: q })) : fitArcs(mids, 0.07 * unit), closed }],
-      stroke: { color: p.fill.color, width: width / unit, dash: null },
+      stroke: { color: p.fill.color, width: width / unit + (edges?.get(p) ?? 0), dash: null },
       fill: null,
       ocg: p.ocg,
     });
   }
   return out;
+}
+
+/** Strips plotted as one path for each triangle become one path again, so that they can be seen as lines. */
+export function joinStrips(paths: VPath[], unit: number): VPath[] {
+  const eps = 0.03 * unit;
+  const triangle = (p: VPath): Vec2[] | null => {
+    if (!p.fill || p.stroke || p.subs.length !== 1 || p.subs[0].segs.some((g) => g.k !== 0)) return null;
+    const v = subPoints(p.subs[0]);
+    if (v.length === 4 && dist(v[0], v[3]) <= eps) v.pop();
+    return v.length === 3 ? v : null;
+  };
+  const out: VPath[] = [];
+  for (let i = 0; i < paths.length; i++) {
+    const p = paths[i];
+    const first = triangle(p);
+    if (!first) {
+      out.push(p);
+      continue;
+    }
+    const strip = [...first];
+    for (; i + 1 < paths.length; i++) {
+      const q = paths[i + 1];
+      const v = q.ocg === p.ocg && q.fill?.color === p.fill!.color ? triangle(q) : null;
+      if (!v || dist(v[0], strip[strip.length - 2]) > eps || dist(v[1], strip[strip.length - 1]) > eps) break;
+      strip.push(v[2]);
+    }
+    if (strip.length === 3) out.push(p);
+    else out.push({ ...p, subs: strip.slice(2).map((c, k) => ({ start: strip[k], segs: [strip[k + 1], c].map((q) => ({ k: 0 as const, p: q })), closed: true })) });
+  }
+  return out;
+}
+
+/**
+ * Some plots draw every fill twice: the triangles, then the outline of each one as a stroke. The outlines go;
+ * `edges` keeps their width (paper mm), which a thick line gains from them.
+ */
+export function dropOutlines(paths: VPath[], unit: number): { paths: VPath[]; edges: Map<VPath, number> } {
+  const eps = 0.002 * unit;
+  const edges = new Map<VPath, number>();
+  const out: VPath[] = [];
+  const corners = (s: VSubpath): Vec2[] | null => {
+    if (s.segs.some((g) => g.k !== 0)) return null;
+    const v = subPoints(s);
+    if (v.length > 3 && dist(v[0], v[v.length - 1]) <= eps) v.pop();
+    else if (!s.closed) return null;
+    return v;
+  };
+  for (let i = 0; i < paths.length; i++) {
+    const p = paths[i];
+    out.push(p);
+    if (!p.fill || p.stroke || !p.subs.length || i + p.subs.length >= paths.length) continue;
+    const same = p.subs.every((s, k) => {
+      const q = paths[i + 1 + k];
+      if (q.fill || !q.stroke || q.stroke.dash || q.stroke.color !== p.fill!.color || q.ocg !== p.ocg || q.subs.length !== 1) return false;
+      const a = corners(s);
+      const b = corners(q.subs[0]);
+      return !!a && !!b && a.length === 3 && b.length === 3 && a.every((v, n) => dist(v, b[n]) <= eps);
+    });
+    if (!same) continue;
+    edges.set(p, paths[i + 1].stroke!.width);
+    i += p.subs.length;
+  }
+  return { paths: out, edges };
+}
+
+/** Points along a path: the corners, and three on each curved piece. */
+function pointsAlong(s: VSubpath): Vec2[] {
+  const pts = [s.start];
+  for (const g of s.segs) {
+    const a = pts[pts.length - 1];
+    if (g.k === 1) for (const t of [0.25, 0.5, 0.75]) pts.push(bezier([a, g.c1, g.c2, g.p], t));
+    pts.push(g.p);
+  }
+  if (s.closed && dist(s.start, pts[pts.length - 1]) > 1e-9) pts.push(s.start);
+  return pts;
+}
+
+/** The angle a row of points goes round a centre, or null when it turns back or takes corners (an octagon). */
+function goesRound(pts: Vec2[], c: Vec2): number | null {
+  let sum = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const t = ((normAngle(Math.atan2(pts[i].y - c.y, pts[i].x - c.x) - Math.atan2(pts[i - 1].y - c.y, pts[i - 1].x - c.x)) + TAU / 2) % TAU) - TAU / 2;
+    if (Math.abs(t) > 0.75 || t * sum < -0.02) return null;
+    sum += t;
+  }
+  return sum;
+}
+
+/**
+ * Round shapes whose points were rounded in the plot, or that were plotted as chords, become true arcs and
+ * circles again, also circles in several paths one after the other (instrument bubbles).
+ */
+export function joinCircles(paths: VPath[], unit: number): VPath[] {
+  const out: VPath[] = [];
+  const thin = (p: VPath) => !!p.stroke && !p.fill && !p.stroke.dash && p.subs.length === 1 && p.subs[0].segs.length > 0;
+  for (let i = 0; i < paths.length; i++) {
+    const p = paths[i];
+    out.push(p);
+    if (!thin(p) || (p.subs[0].segs.length === 1 && p.subs[0].segs[0].k === 0)) continue;
+    const arc = roundArc(pointsAlong(p.subs[0]), unit);
+    if (arc) out[out.length - 1] = { ...p, subs: [{ start: p.subs[0].start, segs: arc, closed: false }] };
+    const runs: Vec2[][] = [];
+    for (let j = i; j < paths.length && j < i + 16; j++) {
+      const q = paths[j];
+      if (!thin(q) || q.ocg !== p.ocg || q.stroke!.color !== p.stroke!.color || q.stroke!.width !== p.stroke!.width) break;
+      runs.push(pointsAlong(q.subs[0]));
+      const pts = runs.flat();
+      const xs = pts.map((v) => v.x);
+      const ys = pts.map((v) => v.y);
+      const [w, h] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+      const tol = Math.min(0.1 * unit, 0.07 * w);
+      if (pts.length < 10 || Math.abs(w - h) > 4 * tol || w < 0.8 * unit) continue;
+      const c = centre(pts, { x: Math.min(...xs) + w / 2, y: Math.min(...ys) + h / 2 });
+      const r = pts.reduce((s, v) => s + dist(v, c), 0) / pts.length;
+      if (pts.some((v) => Math.abs(dist(v, c) - r) > tol)) continue;
+      const round = runs.map((run) => goesRound(run, c));
+      if (round.includes(null) || Math.abs(round.reduce((s: number, a) => s + Math.abs(a!), 0) - TAU) > 0.04 * TAU) continue;
+      const cs = arcToCubics(c, r, 0, TAU);
+      out[out.length - 1] = { ...p, subs: [{ start: cs[0][0], segs: cs.map((q) => ({ k: 1 as const, c1: q[1], c2: q[2], p: q[3] })), closed: true }] };
+      i = j;
+      break;
+    }
+  }
+  return out;
+}
+
+/** The arc from the first to the last of these points, when all of them lie on one (a cloud's scallop, a vessel's head). */
+function roundArc(pts: Vec2[], unit: number): Seg[] | null {
+  const [a, b] = [pts[0], pts[pts.length - 1]];
+  const chord = dist(a, b);
+  if (pts.length < 5 || chord < 0.3 * unit) return null;
+  const sweep = goesRound(pts, centre(pts, pts[pts.length >> 1]));
+  if (sweep === null || Math.abs(sweep) < 0.8 || Math.abs(sweep) > 0.95 * TAU) return null;
+  // the ends stay where they are
+  const h = chord / 2 / Math.tan(sweep / 2);
+  const c = { x: (a.x + b.x) / 2 - ((b.y - a.y) / chord) * h, y: (a.y + b.y) / 2 + ((b.x - a.x) / chord) * h };
+  const r = dist(a, c);
+  if (pts.some((v) => Math.abs(dist(v, c) - r) > Math.min(0.12 * unit, 0.12 * r))) return null;
+  const cs = arcToCubics(c, r, Math.atan2(a.y - c.y, a.x - c.x), sweep);
+  return cs.map((q, k) => ({ k: 1, c1: q[1], c2: q[2], p: k === cs.length - 1 ? b : q[3] }));
+}
+
+/** Centre of the circle through points on it (least squares), measured from a point near it. */
+function centre(pts: Vec2[], o: Vec2): Vec2 {
+  let [xx, yy, xy, xz, yz, sx, sy, sz] = [0, 0, 0, 0, 0, 0, 0, 0];
+  for (const p of pts) {
+    const x = p.x - o.x;
+    const y = p.y - o.y;
+    const z = x * x + y * y;
+    xx += x * x;
+    yy += y * y;
+    xy += x * y;
+    xz += x * z;
+    yz += y * z;
+    sx += x;
+    sy += y;
+    sz += z;
+  }
+  const n = pts.length;
+  const a = xx - (sx * sx) / n;
+  const b = xy - (sx * sy) / n;
+  const c = yy - (sy * sy) / n;
+  const d = (xz - (sx * sz) / n) / 2;
+  const e = (yz - (sy * sz) / n) / 2;
+  const det = a * c - b * b;
+  return Math.abs(det) < 1e-12 ? o : { x: o.x + (d * c - e * b) / det, y: o.y + (a * e - b * d) / det };
 }
 
 /** Runs of short chords lying on one circle (a curve plotted as a strip) become arcs again. */
@@ -494,8 +668,19 @@ export function strokesToText(paths: VPath[], shx: ShxText[], W: Mat, unit: numb
   return { paths: paths.filter((_, i) => !gone.has(i)), frags };
 }
 
-/** All clean-up passes. unit = world units per paper mm. */
-export function cleanCadPlot(paths: VPath[], shx: ShxText[], W: Mat, unit: number): { paths: VPath[]; frags: TextFrag[] } {
-  const t = strokesToText(dropDoubles(paths, unit), shx, W, unit);
-  return { paths: stripsToLines(scanFills(t.paths, unit), unit), frags: t.frags };
+/** Only the lettering of a plot that is drawn as lines. */
+export const letteringOf = (paths: VPath[], unit: number): TextFrag[] => readStrokeText(dropDoubles(paths, unit), unit).frags;
+
+/**
+ * All clean-up passes. unit = world units per paper mm. A plot that names its SHX strings names all of them. With
+ * none, `lettering` says whether to read the lettering itself; such plots also draw their fills with outlines and
+ * their round shapes in pieces. `lettering` undefined: a drawing imported before any of that, which must come out
+ * as it did.
+ */
+export function cleanCadPlot(paths: VPath[], shx: ShxText[], W: Mat, unit: number, lettering?: boolean): { paths: VPath[]; frags: TextFrag[] } {
+  const once = dropDoubles(paths, unit);
+  const t = shx.length || !lettering ? strokesToText(once, shx, W, unit) : readStrokeText(once, unit);
+  if (lettering === undefined || shx.length) return { paths: stripsToLines(scanFills(t.paths, unit), unit), frags: t.frags };
+  const bare = dropOutlines(t.paths, unit);
+  return { paths: stripsToLines(scanFills(joinCircles(joinStrips(bare.paths, unit), unit), unit), unit, bare.edges), frags: t.frags };
 }

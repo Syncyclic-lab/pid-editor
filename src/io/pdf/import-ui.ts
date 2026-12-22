@@ -124,6 +124,7 @@ export function importOptionFields(prefs: PdfImportOptions, scale: number, auto 
     { key: 'arcs', label: 'Detect circles & arcs from Bézier curves', type: 'checkbox', value: prefs.arcs },
     { key: 'mergeLines', label: 'Merge collinear touching segments', type: 'checkbox', value: prefs.mergeLines },
     { key: 'cadCleanup', label: 'Clean up CAD plots (SHX strokes to text, thick fills to lines, drop doubles)', type: 'checkbox', value: prefs.cadCleanup !== false },
+    { key: 'readLettering', label: 'Read lettering that is drawn as lines (plots without text)', type: 'checkbox', value: prefs.readLettering !== false },
     { key: 'fills', label: 'Import filled areas as solid hatches', type: 'checkbox', value: prefs.fills },
     {
       key: 'whiteFills',
@@ -172,6 +173,7 @@ export function readImportOptions(r: Record<string, any>): PdfImportOptions {
     layering: r.layering,
     annotations: !!r.annotations,
     cadCleanup: !!r.cadCleanup,
+    readLettering: !!r.readLettering,
   };
 }
 

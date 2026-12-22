@@ -76,6 +76,12 @@ describe('title block indexing', () => {
     await closePdfDocument(pdf);
   });
 
+  it('takes neither the owner for the title nor REVISIONS for a revision', () => {
+    const at = (str: string, x: number, y: number, h: number) => ({ str, x, y, h, w: str.length * h * 0.6 });
+    const t = extractSheetText([at('EXAMPLE CHEMICAL COMPANY', 900, 60, 12), at('COOLING LOOP', 900, 90, 9), at('DRAWING NO.', 900, 40, 4), at('11-204', 960, 40, 9), at('REVISIONS', 650, 20, 4), at('NONE', 900, 20, 4)], 1224, 792);
+    expect(t).toMatchObject({ drawingNo: '11-204', title: 'COOLING LOOP', rev: '' });
+  });
+
   it('classifies drawing numbers, tags and series', () => {
     expect(looksLikeDrawingNo('PID-101-001')).toBe(true);
     expect(looksLikeDrawingNo('10-P-2001-A')).toBe(true);

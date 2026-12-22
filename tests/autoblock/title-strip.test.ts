@@ -68,6 +68,30 @@ describe('title strip across the sheet', () => {
   });
 });
 
+describe('title block in steps', () => {
+  // the table is an L: low on the left, higher on the right; its column lines run from one part into the next, and
+  // the approvals beside the revisions have dates and names of their own
+  const ents: Entity[] = [rect(0, 0, W, H), line([180, 30], [W, 30]), line([180, 0], [180, 30]), line([340, 30], [340, 70]), line([340, 70], [W, 70]), line([340, 50], [W, 50])];
+  for (const x of [190, 210, 260]) ents.push(line([x, 5], [x, 30]));
+  for (const y of [5, 10, 15, 20, 25]) ents.push(line([180, y], [280, y]));
+  for (const x of [280, 295, 310]) ents.push(line([x, 0], [x, 30]));
+  ents.push(text(185, 7.5, 'NO.'), text(200, 7.5, 'DATE'), text(235, 7.5, 'DESCRIPTION'), text(270, 7.5, 'DRN BY'), text(230, 2.5, 'REVISIONS'));
+  ents.push(text(287, 7.5, 'NAME'), text(302, 7.5, 'DATE'), text(295, 2.5, 'APPROVALS'));
+  ents.push(text(185, 12.5, '1'), text(200, 12.5, '1/2/03'), text(235, 12.5, 'ISSUED'), text(185, 17.5, '2'), text(200, 17.5, '4/5/06'), text(235, 17.5, 'VALVE ADDED'));
+  ents.push(line([310, 10], [W, 10]), line([380, 0], [380, 10]), text(320, 8, 'DRAWING NO.', 1), text(345, 4, '100-M-305', 2.2), text(384, 8, 'REV.', 1), text(390, 4, '2', 2.2), text(355, 20, 'COOLING LOOP', 2.2));
+  // process lines in the notch of the L stay out of it
+  const pipe = [line([200, 60], [330, 60]), line([200, 60], [200, 120])];
+  ents.push(...pipe);
+  const str = new Map(ents.map((e) => [e.id, (e as { text?: string }).text]));
+  const r = detect(ents, { unit: 1 });
+  const f = Object.fromEntries((r.frame?.fields ?? []).map((x) => [x.tag, str.get(x.id)]));
+
+  it('reads its revisions and leaves the drawing in the notch alone', () => {
+    expect(f).toMatchObject({ R1_REV: '1', R1_DATE: '1/2/03', R1_DESC: 'ISSUED', R2_REV: '2', R2_DATE: '4/5/06', R2_DESC: 'VALVE ADDED', DWG_NO: '100-M-305', REV: '2' });
+    expect(r.frame!.regions.some((b) => b.minX < 200 && b.maxY > 60)).toBe(false);
+  });
+});
+
 describe('scale of a reopened project', () => {
   it('a PDF drawing saved as a project keeps its scale of 1', () => {
     // small lettering on a full-size sheet: judged by its text the scale would come out below 1

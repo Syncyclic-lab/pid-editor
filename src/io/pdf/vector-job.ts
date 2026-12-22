@@ -6,9 +6,9 @@
 import type { BBox, Mat } from '../../core/geom';
 import type { Layer, NewEntity } from '../../core/types';
 import { type BuildStats, type OcgInfo, buildEntities } from './build';
-import { type ShxText, cleanCadPlot } from './cad-plot';
+import { type ShxText, cleanCadPlot, letteringOf } from './cad-plot';
 import type { PdfImportOptions } from './options';
-import { itemsToFrags, mergeFrags } from './text';
+import { type TextFrag, itemsToFrags, mergeFrags } from './text';
 import { type OperatorListLike, type OpsTable, type VectorizeStats, vectorizeOperatorList } from './vectorize';
 
 export interface VectorJob {
@@ -23,6 +23,8 @@ export interface VectorJob {
   opts: PdfImportOptions;
   page: BBox;
   ocgs: [string, OcgInfo][];
+  /** Only read the lettering drawn as lines (for the sheet index); builds nothing. */
+  readOnly?: boolean;
 }
 
 export interface VectorJobResult {
@@ -31,6 +33,8 @@ export interface VectorJobResult {
   stats: BuildStats;
   vstats: VectorizeStats;
   textItems: number;
+  /** The lettering, when that was all that was asked for. */
+  lettering?: TextFrag[];
 }
 
 export type VectorJobRunner = (job: VectorJob, progress?: (t: string) => void) => Promise<VectorJobResult>;
@@ -43,20 +47,27 @@ export const runVectorJobInline: VectorJobRunner = async (job, progress) => {
     ops: job.ops,
     progress: (f) => progress?.(`Vectorizing… ${Math.round(f * 100)}%`),
   });
-  let frags: ReturnType<typeof itemsToFrags> = [];
+  const unit = job.opts.scale > 0 ? job.opts.scale : 1;
+  if (job.readOnly) {
+    const lettering = letteringOf(v.paths, unit);
+    return { entities: [], layers: [], stats: {} as BuildStats, vstats: v.stats, textItems: lettering.length, lettering };
+  }
+  let frags: TextFrag[] = [];
   if (job.text) {
     frags = itemsToFrags(job.text.items, job.W, v.textOrigins, job.text.styles);
     if (job.opts.mergeText) frags = mergeFrags(frags);
   }
   let paths = v.paths;
+  let read = 0;
   if (job.opts.cadCleanup) {
-    const c = cleanCadPlot(paths, job.shx ?? [], job.W, job.opts.scale > 0 ? job.opts.scale : 1);
+    const c = cleanCadPlot(paths, job.shx ?? [], job.W, unit, job.opts.readLettering === undefined ? undefined : job.opts.text && job.opts.readLettering);
     paths = c.paths;
     frags = [...frags, ...c.frags];
+    read = job.shx?.length || c.frags.length;
   }
   progress?.(`Building ${paths.length.toLocaleString()} paths…`);
   const b = buildEntities({ paths, frags, opts: job.opts, page: job.page, ocgs: new Map(job.ocgs) });
-  return { entities: b.entities, layers: b.layers, stats: b.stats, vstats: v.stats, textItems: (job.text?.items.length ?? 0) + (job.shx?.length ?? 0) };
+  return { entities: b.entities, layers: b.layers, stats: b.stats, vstats: v.stats, textItems: (job.text?.items.length ?? 0) + read };
 };
 
 /** Content statistics of an operator list, used to tell scanned (raster) sheets from vector ones. */
