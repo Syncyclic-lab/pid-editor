@@ -24,6 +24,7 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 
 **Drawing sets (50–100+ sheet PDF packages)**
 - Opening a multi-page PDF opens it as a drawing set: the first sheet is editable in about 0.2 s, and the rest are indexed in the background (bookmarks, page labels, title-block drawing number / title / revision, equipment and line tags).
+- PDFs plotted by AutoCAD: SHX (stroke font) lettering comes in as editable text and thick pipes as lines; the sheet index reads drawing numbers from it.
 - The source PDF is kept once in browser storage (IndexedDB). Sheets are vectorized on demand in a Web Worker; only recently used sheets stay in memory, with their undo history.
 - **Sheets** panel: search by drawing number, title or tag (`P-205A`, `p205a`, line numbers), list or thumbnail grid, groups from the PDF bookmarks or drawing-number series, and All / Edited / Flagged filters.
 - Sheet tabs under the canvas; Ctrl+PageUp / Ctrl+PageDown move between sheets. Double-click an off-page connector to jump to the sheet it references.
@@ -57,7 +58,7 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 - PDF, DWG and DXF uploads are grouped into one block per object: the title block (drawing number, title, revision and every revision-table cell as attributes, blank rows included), valves, instruments (function and loop as attributes), equipment, off-page connectors and other symbols. Every text of an object is an attribute (double-click to edit); pipe runs, line ends and skid boxes stay loose. Revision clouds become cloud polylines. Scanned pages are left as they are.
 - Objects are named from the built-in symbol library, or from a client's legend sheet (`ABLEGEND`: symbols with their descriptions). `ABTEMPLATE` learns a client's sheet frame so every sheet gets the same title-block fields. Both are kept in a client profile (`ABSETTINGS`).
 - `AUTOBLOCK` runs it on demand (on the selection or the whole drawing); `BEDIT` edits a block in place with the rest of the drawing faded, `BCLOSE` saves or discards. `EXPLODE` turns an object back into loose geometry.
-- Auto-block only changes drawing geometry; PHA nodes, redlines and the register are not touched. A large sheet (about 7,000 entities) takes under 0.2 s.
+- Auto-block only changes drawing geometry; PHA nodes, redlines and the register are not touched. A large sheet takes well under a second.
 
 ## Performance
 

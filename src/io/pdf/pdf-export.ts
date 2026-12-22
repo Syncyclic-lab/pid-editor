@@ -90,6 +90,15 @@ const n3 = (v: number) => {
 /** Import tracking written by the PDF importer (null when the drawing did not come from a PDF). */
 type ColorFn = (c: string, e: Entity | null) => string;
 
+/** White-out box of a text: a little larger than the text, whose original letters may be of another font. */
+function maskCorners(t: TextPrim): Vec2[] {
+  const [a, b, c, d] = textCorners(t);
+  const cos = Math.cos(t.rot);
+  const sin = Math.sin(t.rot);
+  const by = (p: Vec2, x: number, y: number): Vec2 => ({ x: p.x + (x * cos - y * sin) * t.h, y: p.y + (x * sin + y * cos) * t.h });
+  return [by(a, -0.12, 0), by(b, 0.12, 0), by(c, 0.12, 0.35), by(d, -0.12, 0.35)];
+}
+
 /** Low-level content stream writer (world -> page points). */
 class Writer {
   parts: string[] = [];
@@ -245,7 +254,7 @@ class Writer {
         case 'text':
           if (mask) {
             this.fill(color(p.color));
-            this.pathPts(textCorners(p), true);
+            this.pathPts(maskCorners(p), true);
             this.parts.push('f');
           } else this.text(p, color(p.color));
           break;

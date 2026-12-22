@@ -2,15 +2,18 @@
 //  - SHX (stroke font) text as loose strokes, with the real string in a comment-like
 //    "AutoCAD SHX Text" annotation over it;
 //  - lines and polylines with a plotted width as filled strips of triangles;
+//  - small solid fills as dozens of hairlines side by side;
 //  - viewport / xref content twice, exactly on top of itself.
 // Left alone, text is not text, pipes are little closed shapes and every symbol is drawn double.
 // These passes give back one text per string, one centre line per pipe and one copy of everything.
 // Pure and deterministic: the overlay exporter re-runs the import and matches entities by index.
 
-import { type BBox, type Mat, type Vec2, dist } from '../../core/geom';
+import { type BBox, type Mat, type Vec2, TAU, dist, normAngle } from '../../core/geom';
+import { circle3P } from '../../features/draw/geometry';
+import { arcToCubics } from './curves';
 import { CAP_FROM_EM, type TextFrag } from './text';
 import { lightness } from './util';
-import type { VPath, VSubpath } from './vectorize';
+import type { Seg, VPath, VSubpath } from './vectorize';
 
 /** The string of one SHX text and the box around it (PDF user space). */
 export interface ShxText {
@@ -26,7 +29,7 @@ export function plainShx(s: string): string {
   return s
     .replace(/%%(\d{3})/g, (_, n) => String.fromCharCode(Number(n)))
     .replace(/%%([uokdpc%])/gi, (_, c: string) => ({ d: '°', p: '±', c: 'Ø', '%': '%' })[c.toLowerCase()] ?? '')
-    .replace(/\s+/g, ' ')
+    .replace(/\s/g, ' ')
     .trim();
 }
 
@@ -68,7 +71,7 @@ export function shxPageText(list: ShxText[], vpTransform: number[], vpHeight: nu
     const w = b.maxX - b.minX;
     const h = b.maxY - b.minY;
     const up = runsUp(t.str.length, w, h);
-    return { str: t.str, x: b.minX, y: vpHeight - b.maxY, h: up ? w : h, w: up ? h : w };
+    return { str: t.str.replace(/ +/g, ' '), x: b.minX, y: vpHeight - b.maxY, h: up ? w : h, w: up ? h : w };
   });
 }
 
@@ -176,8 +179,9 @@ export function stripsToLines(paths: VPath[], unit: number): VPath[] {
       const across = (k: number) => Math.abs((v[k].x - v[k + 1].x) * n.x + (v[k].y - v[k + 1].y) * n.y);
       const w0 = across(2 * i);
       const w1 = across(2 * i + 2);
-      if (Math.abs(w0 - w1) > 0.08 * unit + 0.1 * Math.max(w0, w1)) ok = false;
-      if (i && Math.abs(w0 - width) > 0.08 * unit + 0.15 * width) ok = false;
+      // coordinates are rounded to 0.06 mm, which shows on short pieces of a curve
+      if (Math.abs(w0 - w1) > 0.17 * unit + 0.1 * Math.max(w0, w1)) ok = false;
+      if (i && Math.abs(w0 - width) > 0.17 * unit + 0.15 * width) ok = false;
       width = Math.max(width, w0, w1);
       length += L;
     }
@@ -188,11 +192,94 @@ export function stripsToLines(paths: VPath[], unit: number): VPath[] {
     const closed = mids.length > 3 && dist(mids[0], mids[mids.length - 1]) <= eps;
     if (closed) mids.pop();
     out.push({
-      subs: [{ start: mids[0], segs: mids.slice(1).map((q) => ({ k: 0 as const, p: q })), closed }],
+      subs: [{ start: mids[0], segs: closed ? mids.slice(1).map((q) => ({ k: 0 as const, p: q })) : fitArcs(mids, 0.07 * unit), closed }],
       stroke: { color: p.fill.color, width: width / unit, dash: null },
       fill: null,
       ocg: p.ocg,
     });
+  }
+  return out;
+}
+
+/** Runs of short chords lying on one circle (a curve plotted as a strip) become arcs again. */
+function fitArcs(pts: Vec2[], tol: number): Seg[] {
+  const out: Seg[] = [];
+  let i = 0;
+  while (i < pts.length - 1) {
+    let best: { j: number; c: Vec2; r: number; sweep: number } | null = null;
+    for (let j = i + 3; j < pts.length; j++) {
+      const c = circle3P(pts[i], pts[(i + j) >> 1], pts[j]);
+      if (!c || !pts.slice(i, j + 1).every((p) => Math.abs(dist(p, c.c) - c.r) <= tol)) break;
+      const a = pts.slice(i, j + 1).map((p) => Math.atan2(p.y - c.c.y, p.x - c.c.x));
+      const turns = a.slice(1).map((v, k) => ((normAngle(v - a[k]) + TAU / 2) % TAU) - TAU / 2);
+      const sweep = turns.reduce((s, t) => s + t, 0);
+      if (!turns.every((t) => Math.sign(t) === Math.sign(sweep) && Math.abs(t) < 1.2)) break;
+      if (Math.abs(sweep) > TAU * 0.95) break;
+      best = { j, c: c.c, r: c.r, sweep };
+    }
+    if (best && Math.abs(best.sweep) > 0.8) {
+      const a0 = Math.atan2(pts[i].y - best.c.y, pts[i].x - best.c.x);
+      const cs = arcToCubics(best.c, best.r, a0, best.sweep);
+      cs.forEach((q, k) => out.push({ k: 1, c1: q[1], c2: q[2], p: k === cs.length - 1 ? pts[best!.j] : q[3] }));
+      i = best.j;
+    } else out.push({ k: 0, p: pts[++i] });
+  }
+  return out;
+}
+
+/** Solid fills plotted as hairlines drawn side by side (valve balls, dots) become one fill. */
+export function scanFills(paths: VPath[], unit: number): VPath[] {
+  const line = (p: VPath): [Vec2, Vec2] | null => {
+    if (p.fill || !p.stroke || p.stroke.dash || p.stroke.width > 0.1 || p.subs.length !== 1) return null;
+    const s = p.subs[0];
+    return !s.closed && s.segs.length === 1 && s.segs[0].k === 0 ? [s.start, s.segs[0].p] : null;
+  };
+  const out: VPath[] = [];
+  for (let i = 0; i < paths.length; i++) {
+    const first = line(paths[i]);
+    const p0 = paths[i];
+    const L = first ? dist(...first) : 0;
+    if (!first || L < 1e-9) {
+      out.push(p0);
+      continue;
+    }
+    // rows of the fill: parallel, a hair's breadth apart, always stepping the same way
+    let d: Vec2 | null = null;
+    const rows = [first];
+    let step = 0;
+    let j = i + 1;
+    for (; j < paths.length; j++) {
+      const q = line(paths[j]);
+      if (!q || paths[j].ocg !== p0.ocg || paths[j].stroke!.color !== p0.stroke!.color) break;
+      const len = dist(...q);
+      if (len < 1e-9) break;
+      let e = { x: (q[1].x - q[0].x) / len, y: (q[1].y - q[0].y) / len };
+      const prev = rows[rows.length - 1];
+      const e0 = { x: (prev[1].x - prev[0].x) / dist(...prev), y: (prev[1].y - prev[0].y) / dist(...prev) };
+      let row = q;
+      if (e.x * e0.x + e.y * e0.y < 0) {
+        e = { x: -e.x, y: -e.y };
+        row = [q[1], q[0]];
+      }
+      const slack = 0.1 + (0.13 * unit) / Math.min(len, dist(...prev));
+      if (Math.abs(e.x * e0.y - e.y * e0.x) > slack) break;
+      d ??= e0;
+      const m = (r: [Vec2, Vec2]) => ({ x: (r[0].x + r[1].x) / 2, y: (r[0].y + r[1].y) / 2 });
+      const a = m(prev);
+      const b = m(row);
+      const off = (b.y - a.y) * d.x - (b.x - a.x) * d.y;
+      const slide = Math.abs((b.x - a.x) * d.x + (b.y - a.y) * d.y);
+      if (Math.abs(off) > 0.12 * unit || slide > 0.35 * unit || (step && Math.abs(off) > 1e-6 * unit && Math.sign(off) !== Math.sign(step))) break;
+      if (Math.abs(off) > 1e-6 * unit) step = off;
+      rows.push(row);
+    }
+    if (rows.length < 10) {
+      out.push(p0);
+      continue;
+    }
+    const ring = [...rows.map((r) => r[0]), ...rows.map((r) => r[1]).reverse()];
+    out.push({ subs: [{ start: ring[0], segs: ring.slice(1).map((p) => ({ k: 0 as const, p })), closed: true }], stroke: null, fill: { color: p0.stroke!.color, evenOdd: false }, ocg: p0.ocg });
+    i = j - 1;
   }
   return out;
 }
@@ -240,7 +327,7 @@ function shortTextAngle(str: string, first: Vec2, last: Vec2, w: number, h: numb
 }
 
 /** Text placed on the strokes that draw it. */
-function fitText(str: string, strokes: VPath[], unit: number): TextFrag {
+function fitText(str: string, strokes: VPath[], box: BBox, unit: number): TextFrag {
   const pts = strokes.map((p) => p.subs.flatMap(subPoints));
   const all = pts.flat();
   const spread = (d: Vec2) => {
@@ -282,7 +369,7 @@ function fitText(str: string, strokes: VPath[], unit: number): TextFrag {
     const t = l.map((p) => p.x * u.x + p.y * u.y);
     return [Math.min(...t), Math.max(...t)];
   });
-  if (/[()[\]/|]/.test(str)) {
+  if (/[()[\]/|#]/.test(str)) {
     const letters = spans.filter(([lo, hi]) => hi - lo < 0.95 * H);
     if (letters.some(([lo, hi]) => hi - lo > 0.55 * H)) spans = letters;
   }
@@ -293,6 +380,15 @@ function fitText(str: string, strokes: VPath[], unit: number): TextFrag {
     // dashes, dots and quotes alone say nothing about the height
     base = up.lo;
     cap = up.lo + Math.max(H, 1.5 * unit);
+  }
+  if (rot % (Math.PI / 2) === 0) {
+    // strokes of the row above or below slipped in: the box, less its margins, gives the height
+    const [lo, hi] = [box.minX * u.x + box.minY * u.y, box.maxX * u.x + box.maxY * u.y].sort((p, q) => p - q);
+    const room = hi - lo - 2 * unit;
+    if (room > 0.5 * unit && cap - base > 1.4 * room) {
+      base = lo + 1.1 * unit;
+      cap = hi - 0.9 * unit;
+    }
   }
   let start = along.lo;
   let width = along.hi - along.lo;
@@ -313,11 +409,19 @@ function fitText(str: string, strokes: VPath[], unit: number): TextFrag {
   };
 }
 
+/** Clearance (mm) between the foot of the letters and the edge of an SHX box, and letters reaching below it. */
+const FOOT = 0.92;
+const DESCENDS = /[,;()_Qgjpqy]/;
+
 /** Replace the strokes inside each SHX box by the text they draw. Boxes without strokes are ignored. */
 export function strokesToText(paths: VPath[], shx: ShxText[], W: Mat, unit: number): { paths: VPath[]; frags: TextFrag[] } {
   if (!shx.length) return { paths, frags: [] };
-  // the boxes are drawn about 0.7 mm clear of the letters: what reaches into the margin is something else
-  const pad = -0.4 * unit;
+  const pad = 0.15 * unit;
+  // the boxes stand clear of the letters, most at the foot: what reaches into the margin is something else
+  const inside = (b: BBox, r: BBox, up: boolean, str: string) => {
+    const [x, top, foot] = up ? [0.5, 0.35, 0.35] : [0.35, 0.4, DESCENDS.test(str) ? 0.6 : FOOT];
+    return b.minX >= r.minX + x * unit && b.maxX <= r.maxX - x * unit && b.minY >= r.minY + foot * unit && b.maxY <= r.maxY - top * unit;
+  };
   const boxes = shx.map((t) => rectBox(t.rect, W));
   const cell = 10 * unit;
   const grid = new Map<string, number[]>();
@@ -332,6 +436,7 @@ export function strokesToText(paths: VPath[], shx: ShxText[], W: Mat, unit: numb
   });
   const thin: number[][] = shx.map(() => []);
   const filled: number[][] = shx.map(() => []);
+  const margin: number[][] = shx.map(() => []);
   paths.forEach((p, i) => {
     if (p.fill && lightness(p.fill.color) >= 0.9) return;
     // letters are plotted as straight strokes; curves are symbols the text sits in
@@ -340,6 +445,7 @@ export function strokesToText(paths: VPath[], shx: ShxText[], W: Mat, unit: numb
     const c = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
     let best = -1;
     let bd = Infinity;
+    let bup = false;
     for (const j of grid.get(Math.floor(c.x / cell) + ',' + Math.floor(c.y / cell)) ?? []) {
       const r = boxes[j];
       if (b.minX < r.minX - pad || b.maxX > r.maxX + pad || b.minY < r.minY - pad || b.maxY > r.maxY + pad) continue;
@@ -354,24 +460,29 @@ export function strokesToText(paths: VPath[], shx: ShxText[], W: Mat, unit: numb
       if (d < bd) {
         bd = d;
         best = j;
+        bup = up;
       }
     }
-    if (best >= 0) (p.fill ? filled : thin)[best].push(i);
+    if (best < 0) return;
+    if (inside(b, boxes[best], bup, shx[best].str)) (p.fill ? filled : thin)[best].push(i);
+    else if (!p.fill) margin[best].push(i);
   });
   const gone = new Set<number>();
   const frags: TextFrag[] = [];
   shx.forEach((t, j) => {
     // fills only draw letters when nothing else does (text with a plotted lineweight)
-    const idx = thin[j].length ? thin[j] : filled[j];
+    const idx = [thin[j], filled[j], margin[j]].find((l) => l.length) ?? [];
     if (!idx.length) return;
-    for (const i of idx) gone.add(i);
-    frags.push(
-      fitText(
-        t.str,
-        idx.map((i) => paths[i]),
-        unit,
-      ),
-    );
+    const fit = (l: number[]) => fitText(t.str, l.map((i) => paths[i]), boxes[j], unit);
+    let own = idx;
+    let f = fit(own);
+    if (f.rot === Math.PI / 2 && !DESCENDS.test(t.str)) {
+      // reading up the page, the foot of the letters is on the right
+      const clear = idx.filter((i) => pathBox(paths[i]).maxX <= boxes[j].maxX - FOOT * unit);
+      if (clear.length && clear.length < idx.length) f = fit((own = clear));
+    }
+    for (const i of own) gone.add(i);
+    frags.push(f);
   });
   return { paths: paths.filter((_, i) => !gone.has(i)), frags };
 }
@@ -379,5 +490,5 @@ export function strokesToText(paths: VPath[], shx: ShxText[], W: Mat, unit: numb
 /** All clean-up passes. unit = world units per paper mm. */
 export function cleanCadPlot(paths: VPath[], shx: ShxText[], W: Mat, unit: number): { paths: VPath[]; frags: TextFrag[] } {
   const t = strokesToText(dropDoubles(paths, unit), shx, W, unit);
-  return { paths: stripsToLines(t.paths, unit), frags: t.frags };
+  return { paths: stripsToLines(scanFills(t.paths, unit), unit), frags: t.frags };
 }

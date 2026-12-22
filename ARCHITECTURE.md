@@ -108,6 +108,10 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   with `tracking.sourceRef` and no embedded PDF). The classic single-page import is importer id `'pdf-page'` / `PDFIMPORT`.
 * One `Drawing` is active at a time. Switching sheets persists the current one, parks its live state
   (`doc.detachState()`, undo included, up to 4 parked) and attaches or builds the target (`attachState` / `load`).
+* `io/pdf/cad-plot.ts` undoes AutoCAD plotting before entities are built: SHX strokes become texts (strings from the
+  "AutoCAD SHX Text" annotations), strips of triangles become centre lines, linework drawn twice is dropped. It is
+  switched by the `cadCleanup` import option, which drawings imported earlier do not have: their overlay export
+  re-imports the page and matches entities by index, so an import option must never change what an old one yields.
 * Vectorizing runs in `io/pdf/vectorize.worker.ts` via `setVectorJobRunner`; when the worker is unavailable it runs inline.
 * `app.sheetScope` lets features (reports) iterate the edited sheets; `app.saveTransforms` lets modules adjust
   JSON on `.pidx` save (sheets embeds just the sheet's own source page).
