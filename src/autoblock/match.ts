@@ -5,7 +5,7 @@ import type { Curve } from '../core/entity-utils';
 import { toCurves } from '../core/entity-utils';
 import { type BBox, type Vec2, TAU } from '../core/geom';
 import type { BlockDef, PidKind } from '../core/types';
-import { samplePoints } from './geometry';
+import { curveLength, samplePoints } from './geometry';
 
 export interface MatchTarget {
   name: string;
@@ -39,6 +39,9 @@ const N = 48;
 const ACCEPT = 0.085;
 /** Share of a cluster's points that may lie off the symbol (a handwheel, flanges, a fail arrow). */
 const EXTRA = 0.12;
+/** A symbol may hold this much more linework than the cluster, and the cluster this much more than it. */
+const INK_MISSING = 1.35;
+const INK_EXTRA = 1.45;
 
 interface Sig {
   /** Normalised points per orientation (8: 4 rotations x mirror). */
@@ -47,6 +50,8 @@ interface Sig {
   size: number;
   circles: number;
   radial: number[];
+  /** Drawn length over size: how much linework the shape holds. */
+  ink: number;
 }
 
 const TRANSFORMS: ((p: Vec2) => Vec2)[] = [
@@ -123,6 +128,7 @@ function signature(curves: Curve[], scale = 1, rot = 0): Sig | null {
     size,
     circles: countCircles(curves),
     radial,
+    ink: curves.reduce((n, c) => n + curveLength(c), 0) / (size * scale),
   };
 }
 
@@ -192,13 +198,16 @@ export function buildMatcher(targets: MatchTarget[]): Matcher {
           if (ratio < 0.45 || ratio > 2.2) continue;
           const cc = Math.min(s.circles, 3);
           if (cc !== Math.min(ts.circles, 3)) continue;
+          // a plain outline is no trayed column
+          const ink = ts.ink / s.ink;
+          if (ink > INK_MISSING || ink < 1 / INK_EXTRA) continue;
           let rd = 0;
           for (let i = 0; i < 6; i++) rd += Math.abs(s.radial[i] - ts.radial[i]);
           if (rd > 0.7) continue;
           for (let k = 0; k < 8; k++) {
             const ta = SWAPS[k] ? 1 / ts.aspect : ts.aspect;
             if (Math.abs(Math.log(s.aspect / ta)) > 0.4) continue;
-            const d = chamfer(s.pts[0], ts.pts[k]) * (t.legend ? 0.85 : 1);
+            const d = chamfer(s.pts[0], ts.pts[k]) * (t.legend ? 0.85 : 1) + 0.04 * Math.abs(Math.log(ink));
             if (!best || d < best.d) best = { t, d };
           }
         }

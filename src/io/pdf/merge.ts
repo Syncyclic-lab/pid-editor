@@ -13,9 +13,10 @@ export interface SegLike {
 /**
  * Returns groups of input indices to merge, and the merged endpoints for each group.
  * Segments merge when collinear (angle within angTol, offset within tol) and their
- * extents overlap or touch (gap <= tol).
+ * extents overlap or touch (gap <= tol). `stop` keeps two pieces apart that only touch at a point
+ * where something else meets them (a bubble's divider and the line leaving the bubble).
  */
-export function mergeCollinear(segs: SegLike[], tol: number, angTol = 1e-4): { members: number[]; p1: Vec2; p2: Vec2 }[] {
+export function mergeCollinear(segs: SegLike[], tol: number, angTol = 1e-4, stop?: (p: Vec2, dir: Vec2) => boolean): { members: number[]; p1: Vec2; p2: Vec2 }[] {
   interface Row {
     i: number;
     s0: number;
@@ -49,7 +50,8 @@ export function mergeCollinear(segs: SegLike[], tol: number, angTol = 1e-4): { m
     let cur = { members: [rows[0].i], s1: rows[0].s1, p1: rows[0].a, p2: rows[0].b };
     for (let k = 1; k < rows.length; k++) {
       const r = rows[k];
-      if (r.s0 <= cur.s1 + tol) {
+      const L = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y);
+      if (r.s0 <= cur.s1 + tol && !(stop && r.s0 >= cur.s1 - tol && r.s1 > cur.s1 + tol && stop(r.a, { x: (r.b.x - r.a.x) / L, y: (r.b.y - r.a.y) / L }))) {
         cur.members.push(r.i);
         if (r.s1 > cur.s1) {
           cur.s1 = r.s1;

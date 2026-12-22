@@ -108,6 +108,10 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   with `tracking.sourceRef` and no embedded PDF). The classic single-page import is importer id `'pdf-page'` / `PDFIMPORT`.
 * One `Drawing` is active at a time. Switching sheets persists the current one, parks its live state
   (`doc.detachState()`, undo included, up to 4 parked) and attaches or builds the target (`attachState` / `load`).
+* `io/pdf/cad-plot.ts` undoes AutoCAD plotting before entities are built: SHX strokes become texts (strings from the
+  "AutoCAD SHX Text" annotations), strips of triangles become centre lines, linework drawn twice is dropped. It is
+  switched by the `cadCleanup` import option, which drawings imported earlier do not have: their overlay export
+  re-imports the page and matches entities by index, so an import option must never change what an old one yields.
 * Vectorizing runs in `io/pdf/vectorize.worker.ts` via `setVectorJobRunner`; when the worker is unavailable it runs inline.
 * `app.sheetScope` lets features (reports) iterate the edited sheets; `app.saveTransforms` lets modules adjust
   JSON on `.pidx` save (sheets embeds just the sheet's own source page).
@@ -145,6 +149,9 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   drawing's `unit`) → `frame.ts` (border, title-block regions, label/value fields, revision table rows incl.
   empty ones; `FrameTemplate` pins fields by position) → `match.ts` (chamfer distance over 8 orientations,
   legend targets preferred) → `apply.ts` (one block per object, texts → attributes, clouds → cloud polylines).
+* Pipes are never part of an object: outlines are followed corner to corner (`closedLoops`), short and elbowed pieces
+  that continue a run are set aside (`pipeStubs`), and boxes that hold valves or several bubbles are areas
+  (`areaOutlines`). Where a loose line ends on an object becomes a port of its block (`bindPorts` → `pid.ports`).
 * Auto objects carry `data['ab.src' | 'ab.kind' | 'ab.h' | 'ab.dh' | 'ab.match']`. `autoUnchanged(e, getBlock)`
   is true while the object and its definition are as imported; the PDF overlay export keeps those as
   the original page content instead of masking and redrawing them.

@@ -49,6 +49,8 @@ export interface Detection {
   cloud?: CloudPath;
   /** Matched library / legend symbol name. */
   match?: string;
+  /** Where loose pipes and signal lines end on the object (its connection points). */
+  ports?: Vec2[];
 }
 
 export interface Categories {
@@ -92,7 +94,20 @@ const GLYPH_MAX = 5;
 /** Tallest lettering a dash / dot may sit beside and still count as text. */
 const PUNCT_MAX = 3.5;
 const INST_R = [2.4, 9] as const;
-const TAG_RE = /^[A-Z]{1,5}\s*-?\s*\d{1,6}[A-Z]?$/i;
+/**
+ * Tags as clients write them: HV-101, P-101A/B, XV 12-101, with an area number in front (100-HV-1001,
+ * 10HV101). Line numbers (6"-CW-101-A1, 6-CW-101) are not tags.
+ */
+const TAG_RE = /^(?:\d{3,4}\s*-\s*|\d{1,4})?[A-Z]{1,5}\s*-?\s*\d{1,6}(?:-\d{1,6})?(?:-?[A-Z](?:\/[A-Z])*)?$/i;
+/** The two halves of a tag written on two lines: function letters above, loop number below. */
+const FUNC_RE = /^[A-Z]{1,5}$/i;
+const LOOP_RE = /^\d{1,6}[A-Z]?$/i;
+
+/** Words before a number that make a reference, not a tag; and one-letter codes (A2: a pipe class). */
+const NOT_TAG_RE = /^(?:(?:NOTE|UNIT|SHEET|SHT|DWG|REV|TYPE|LINE|AREA|ZONE|CLASS|CL|SCH|ITEM|PT|NO|PAGE)\s*-?\s*\d+[A-Z]?|[A-Z]\d)$/i;
+const isTagText = (s: string) => TAG_RE.test(s) && !NOT_TAG_RE.test(s);
+/** A nominal size: 6", 3/4", 1 1/2'', 6"x4". */
+const SIZE_RE = /^\d+(?:[ -]\d+\/\d+|\/\d+)?\s*(?:"|''|\u201d)(?:\s*x\s*\d+(?:[ -]\d+\/\d+|\/\d+)?\s*(?:"|''|\u201d))?$/i;
 
 /** Union-find over item indices. */
 class DSU {
@@ -254,7 +269,7 @@ function circleOf(it: Item): { c: Vec2; r: number } | null {
  * Circles drawn as several arcs sharing one centre and radius (PDF bubbles are 4–8 Bezier arcs):
  * marks every piece with the circle and one piece as its representative.
  */
-function markArcCircles(items: Item[], tol: number) {
+function markArcCircles(items: Item[], tol: number, unit: number) {
   const groups: { c: Vec2; r: number; sweep: number; its: Item[] }[] = [];
   const cell = Math.max(tol, 1e-9) * 2;
   const grid = new Map<string, number[]>();
@@ -303,7 +318,9 @@ function markArcCircles(items: Item[], tol: number) {
     groups[g].its.push(it);
   }
   for (const g of groups) {
-    if (g.sweep < TAU * 0.97 || g.sweep > TAU * 1.5) continue;
+    // a bubble may be broken where its lettering crosses the outline
+    const broken = g.its.length >= 3 && g.sweep >= TAU * 0.72 && g.r >= INST_R[0] * unit && g.r <= INST_R[1] * unit;
+    if ((g.sweep < TAU * 0.97 && !broken) || g.sweep > TAU * 1.5) continue;
     for (const it of g.its) it.circle = { c: g.c, r: g.r };
     g.its[0].circleRep = true;
   }
@@ -322,6 +339,8 @@ function insideShape(container: Item, p: Vec2): boolean {
 interface Tri {
   n: [number, number, number];
   e: [string, string, string];
+  /** Corner points, in the order of n. */
+  p: [Vec2, Vec2, Vec2];
 }
 
 /**
@@ -436,7 +455,7 @@ function triangles(its: Item[], tol: number): Tri[] {
         const longest = Math.max(Math.hypot(B.x - A.x, B.y - A.y), Math.hypot(C.x - B.x, C.y - B.y), Math.hypot(A.x - C.x, A.y - C.y));
         // twice the area = longest side x height: slivers of touching strokes are not triangles
         if (Math.abs((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x)) < 0.15 * longest * longest) continue;
-        out.push({ n: [u, v, w], e: [ek(u, v), ek(v, w), ek(u, w)] });
+        out.push({ n: [u, v, w], e: [ek(u, v), ek(v, w), ek(u, w)], p: [A, B, C] });
       }
     }
   return out;
@@ -448,12 +467,92 @@ function triangles(its: Item[], tol: number): Tri[] {
  */
 function valveBody(tris: Tri[]): boolean {
   if (tris.length < 2) return false;
+  // two slim arrowheads tip to tip mark a limit (above / below ground, a spec break), not a valve
+  const slim = (t: Tri, tip: number) => {
+    const [p, q] = t.n.map((n, i) => ({ n, p: t.p[i] })).filter((x) => x.n !== tip).map((x) => x.p);
+    const o = t.p[t.n.indexOf(tip)];
+    return Math.hypot((p.x + q.x) / 2 - o.x, (p.y + q.y) / 2 - o.y) > 1.6 * Math.hypot(p.x - q.x, p.y - q.y);
+  };
   const alone = tris.map((t) => !tris.some((o) => o !== t && o.e.some((e) => t.e.includes(e))));
   for (let i = 0; i < tris.length; i++) {
     if (!alone[i]) continue;
-    for (let j = i + 1; j < tris.length; j++) if (alone[j] && tris[i].n.filter((x) => tris[j].n.includes(x)).length === 1) return true;
+    for (let j = i + 1; j < tris.length; j++) {
+      if (!alone[j]) continue;
+      const tip = tris[i].n.filter((x) => tris[j].n.includes(x));
+      if (tip.length === 1 && !(slim(tris[i], tip[0]) && slim(tris[j], tip[0]))) return true;
+    }
   }
   return false;
+}
+
+/** A square instrument symbol: what it holds decides what it is. */
+interface Cell {
+  kind: 'bubble' | 'diamond' | 'tag';
+  items: Item[];
+}
+
+/**
+ * Square symbols: a bubble in a square (shared display), a diamond in a square (logic, PLC) and a
+ * square cut by a diagonal (specialty item tag). They are drawn side by side and stacked, sharing
+ * edges, with signal lines running into them, so each claims exactly the strokes inside its square.
+ */
+function squareCells(items: Item[], tol: number, unit: number): Cell[] {
+  const grid = new Grid(5 * unit);
+  items.forEach((it, i) => {
+    if (it.kind !== 'text' && it.curves.length) grid.add(i, it.box);
+  });
+  const claimed = new Set<Item>();
+  const out: Cell[] = [];
+  const near = (b: BBox) => [...grid.query(b, tol)].map((i) => items[i]);
+  const claim = (kind: Cell['kind'], b: BBox) => {
+    const its = near(b).filter((it) => !claimed.has(it) && boxInside(it.box, b, tol));
+    if (!its.length) return;
+    for (const it of its) claimed.add(it);
+    out.push({ kind, items: its });
+  };
+  /** Are all four sides of the box drawn? */
+  const sides = (b: BBox) => {
+    const segs = near(b).flatMap((it) => it.curves).filter((c) => c.k === 'seg') as Extract<Item['curves'][0], { k: 'seg' }>[];
+    const covered = (at: number, lo: number, hi: number, u: 'x' | 'y', v: 'x' | 'y') => {
+      const runs = segs.filter((s) => Math.abs(s.a[v] - at) <= tol && Math.abs(s.b[v] - at) <= tol).map((s) => [Math.min(s.a[u], s.b[u]), Math.max(s.a[u], s.b[u])]).sort((p, q) => p[0] - q[0]);
+      let end = lo;
+      for (const [a, z] of runs) if (a <= end + tol) end = Math.max(end, z);
+      return end >= hi - tol;
+    };
+    return covered(b.minY, b.minX, b.maxX, 'x', 'y') && covered(b.maxY, b.minX, b.maxX, 'x', 'y') && covered(b.minX, b.minY, b.maxY, 'y', 'x') && covered(b.maxX, b.minY, b.maxY, 'y', 'x');
+  };
+  for (const it of items) {
+    const c = it.circle && !it.circleRep ? null : bubbleCircle(it, unit);
+    if (c && sides(circleBox(c))) claim('bubble', circleBox(c));
+  }
+  // any horizontal stroke may be the top or the bottom of a square
+  const squares = items.flatMap((it) =>
+    it.kind === 'text' || claimed.has(it)
+      ? []
+      : it.curves.flatMap((s): BBox[] => {
+          if (s.k !== 'seg' || Math.abs(s.a.y - s.b.y) > 0.1 * tol) return [];
+          const w = Math.abs(s.b.x - s.a.x);
+          if (w < 3.8 * unit || w > 2 * INST_R[1] * unit) return [];
+          const x = Math.min(s.a.x, s.b.x);
+          return [s.a.y, s.a.y - w].map((y) => ({ minX: x, maxX: x + w, minY: y, maxY: y + w }));
+        }),
+  );
+  for (const b of squares) {
+    if (!sides(b)) continue;
+    const w = b.maxX - b.minX;
+    const segs = near(b).flatMap((x) => x.curves).filter((s) => s.k === 'seg') as Extract<Item['curves'][0], { k: 'seg' }>[];
+    const on = (p: Vec2, dir: number) => segs.some((s) => (s.b.x - s.a.x) * (s.b.y - s.a.y) * dir > 0 && Math.abs(Math.abs(s.b.x - s.a.x) - Math.abs(s.b.y - s.a.y)) <= 2 * tol && distPointSeg(p, s.a, s.b) <= tol);
+    const c = boxCenter(b);
+    const q = w / 4;
+    const at = (x: number, y: number) => ({ x: c.x + x * q, y: c.y + y * q });
+    if (on(at(-1, 1), 1) && on(at(1, 1), -1) && on(at(1, -1), 1) && on(at(-1, -1), -1)) claim('diamond', b);
+    else {
+      const up = on(at(-1, -1), 1) && on(at(1, 1), 1);
+      const down = on(at(-1, 1), -1) && on(at(1, -1), -1);
+      if (up !== down) claim('tag', b);
+    }
+  }
+  return out;
 }
 
 /** An instrument-bubble-sized circle (entity or arcs) of an item. */
@@ -507,7 +606,45 @@ function bubbleLink(a: Item, b: Item, tol: number, unit: number): boolean {
   return !tangent;
 }
 
+/**
+ * Two equal outlines side by side or stacked (off-page connectors at the end of parallel lines, table
+ * cells): they share an edge but are two objects.
+ */
+function twinOutlines(a: Item, b: Item, tol: number, unit: number): boolean {
+  if (a.kind !== 'closed' || b.kind !== 'closed' || a.e.type !== 'polyline' || b.e.type !== 'polyline') return false;
+  if (a.curves.length < 4 || a.curves.length !== b.curves.length || Math.min(a.size, b.size) < 8 * unit) return false;
+  const w = (it: Item) => it.box.maxX - it.box.minX;
+  const h = (it: Item) => it.box.maxY - it.box.minY;
+  if (Math.abs(w(a) - w(b)) > 2 * tol || Math.abs(h(a) - h(b)) > 2 * tol) return false;
+  const ox = Math.min(a.box.maxX, b.box.maxX) - Math.max(a.box.minX, b.box.minX);
+  const oy = Math.min(a.box.maxY, b.box.maxY) - Math.max(a.box.minY, b.box.minY);
+  return Math.min(ox, oy) <= tol;
+}
+
+/** The circle a straight stroke leaves tangentially (a pump casing), or null. */
+function tangentCircle(it: Item, near: Iterable<Item>, tol: number, unit: number): { c: Vec2; r: number } | null {
+  if (it.curves.length !== 1 || it.curves[0].k !== 'seg') return null;
+  for (const q of near) {
+    const c = q === it ? null : circleOf(q);
+    if (c && c.r >= INST_R[0] * unit && tangentLine([it], c) && [it.curves[0].a, it.curves[0].b].some((p) => Math.hypot(p.x - c.c.x, p.y - c.c.y) <= c.r + 2 * tol)) return c;
+  }
+  return null;
+}
+
 function components(idx: number[], items: Item[], tol: number, unit: number): number[][] {
+  // a pump's discharge line belongs to the pump, not to the valve at its far end
+  const discharge = new Map<number, { c: Vec2; r: number } | null>();
+  const dischargeOf = (i: number) => {
+    let c = discharge.get(i);
+    if (c === undefined) discharge.set(i, (c = tangentCircle(items[i], [...grid.query(items[i].box, tol)].map((j) => items[j]), tol, unit)));
+    return c;
+  };
+  const beyond = (a: number, b: number) => {
+    const c = dischargeOf(a);
+    if (!c) return false;
+    const x = items[b].box;
+    return Math.hypot(Math.max(x.minX - c.c.x, 0, c.c.x - x.maxX), Math.max(x.minY - c.c.y, 0, c.c.y - x.maxY)) > c.r * 1.05;
+  };
   const pos = new Map(idx.map((v, k) => [v, k]));
   const dsu = new DSU(idx.length);
   const grid = new Grid(5 * unit);
@@ -515,7 +652,7 @@ function components(idx: number[], items: Item[], tol: number, unit: number): nu
   for (const i of idx) {
     for (const j of grid.query(items[i].box, tol)) {
       if (j <= i || !pos.has(j)) continue;
-      if (itemsTouch(items[i], items[j], tol) && !bubbleLink(items[i], items[j], tol, unit)) {
+      if (itemsTouch(items[i], items[j], tol) && !bubbleLink(items[i], items[j], tol, unit) && !twinOutlines(items[i], items[j], tol, unit) && !beyond(i, j) && !beyond(j, i)) {
         dsu.union(pos.get(i)!, pos.get(j)!);
       }
     }
@@ -540,7 +677,7 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     const it = makeItem(e, i);
     if (it) items.push(it);
   });
-  markArcCircles(items, tol);
+  markArcCircles(items, tol, unit);
   const used = new Set<Item>();
   const detections: Detection[] = [];
 
@@ -576,12 +713,14 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   }
 
   // ---------------------------------------------------- symbol clusters
+  const cells = cat.instruments ? squareCells(items.filter((it) => !used.has(it)), tol, unit) : [];
+  const cellItems = new Set(cells.flatMap((c) => c.items));
   const geo: number[] = [];
   const texts: Item[] = [];
   items.forEach((it, k) => {
     if (used.has(it)) return;
     if (it.kind === 'text') texts.push(it);
-    else geo.push(k);
+    else if (!cellItems.has(it)) geo.push(k);
   });
   const isLong = (it: Item) => it.kind === 'open' && it.len > LONG * unit;
   const isContainer = (it: Item) => it.kind === 'closed' && it.size >= 3 * unit && it.size <= EQUIP_MAX * unit && it.e.type !== 'hatch' && !dashed(it.e);
@@ -598,9 +737,25 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     unit,
     isLong,
   );
+  // skid limits, battery limits and area boxes hold piping: their border is not equipment
+  const areas = areaOutlines(
+    geo.filter((k) => items[k].kind === 'closed' && items[k].e.type === 'polyline' && items[k].size > SYMBOL_MAX * unit),
+    loops,
+    shortAll,
+    items,
+    tol,
+    unit,
+    (it) => dashed(it.e),
+  );
+  for (const lp of areas.loops) loops.splice(loops.indexOf(lp), 1);
+  if (areas.items.size) {
+    for (const k of areas.items) geo.splice(geo.indexOf(k), 1);
+    shortAll = shortAll.filter((k) => !areas.items.has(k));
+    shortGroups = components(shortAll, items, tol, unit);
+  }
   const inLoop = new Set(loops.flat());
   // short pipe pieces would weld neighbouring symbols together: leave them loose like long pipes
-  const stubs = pipeStubs(geo, items, isLong, inLoop, tol, unit);
+  const stubs = pipeStubs(geo, items, isLong, (it) => dashed(it.e), inLoop, tol, unit);
   if (stubs.size) {
     shortAll = shortAll.filter((k) => !stubs.has(k));
     shortGroups = components(shortAll, items, tol, unit);
@@ -681,6 +836,12 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     else refined.push(...components(keep, items, tol, unit));
   }
 
+  const cellOf = new Map<number, Cell['kind']>();
+  if (cells.length) {
+    const at = new Map(items.map((it, k) => [it, k]));
+    for (const c of cells) cellOf.set(refined.push(c.items.map((it) => at.get(it)!)) - 1, c.kind);
+  }
+
   // texts go to the smallest cluster that contains them
   const groupBoxes = refined.map((g) => boxOfItems(g.map((k) => items[k])));
   const textsOf = refined.map(() => [] as Item[]);
@@ -707,19 +868,103 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   const glyph = glyphGroups(refined.map((g) => g.map((k) => items[k])), unit);
 
   const glyphBoxes = [...glyph.values()];
+  const maybe: Detection[] = [];
   refined.forEach((g, gi) => {
-    if (glyph.has(gi)) return;
+    if (glyph.has(gi) && !cellOf.has(gi)) return;
     const its = g.map((k) => items[k]);
-    const det = classify(its, textsOf[gi], unit, o.matcher ?? null, g.some((k) => inLoop.has(k)));
+    const det = classify(its, textsOf[gi], unit, o.matcher ?? null, g.some((k) => inLoop.has(k)), cellOf.get(gi));
     if (!det) return;
     // a rectangle around a note is lettering, not equipment
     if (det.kind === 'equipment' && !det.match && noteBox(its, textsOf[gi], glyphBoxes, boxOfItems(its), unit)) return;
     const on =
       det.kind === 'instrument' ? cat.instruments : det.kind === 'valve' ? cat.valves : det.kind === 'equipment' ? cat.equipment : det.kind === 'delta' ? cat.clouds : det.match ? cat.symbols : cat.unknown;
     if (on) detections.push(det);
+    else if (det.kind === 'symbol' && !det.match && its.length >= 6 && Math.max(det.box.maxX - det.box.minX, det.box.maxY - det.box.minY) >= 10 * unit && its.some((it) => it.kind === 'closed' || it.curves.some((c) => c.k === 'arc')))
+      maybe.push({ ...det, kind: 'equipment', name: 'EQUIPMENT', pid: { kind: 'equipment' } });
   });
-  bindTags(detections, texts, unit);
+  // a bare circle whose long discharge line stayed loose is a pump, not a bubble
+  if (cat.equipment) {
+    const lines = geo.map((k) => items[k]).filter((it) => it.straight && isLong(it));
+    for (const d of detections) {
+      if (d.kind !== 'instrument' || d.attrs.length || d.ids.length > 12) continue;
+      const own = new Set(d.ids);
+      const rep = items.filter((it) => own.has(it.e.id) && circleOf(it));
+      if (!rep.length || !lines.some((it) => tangentCircle(it, rep, tol, unit))) continue;
+      Object.assign(d, { kind: 'equipment', name: 'PUMP', pid: { kind: 'pump' }, match: undefined, description: undefined, category: undefined });
+    }
+  }
+  // unnamed larger shapes (pump sets, skids drawn in outline) count once an equipment tag stands by them
+  const all = cat.equipment ? [...detections, ...maybe] : detections;
+  bindTags(all, texts, unit);
+  for (const d of maybe) if (cat.equipment && d.attrs.some((a) => a.tag === 'TAG')) detections.push(d);
+  bindSizes(detections, texts, unit);
+  bindPorts(detections, items, tol, unit);
   return { detections, frame };
+}
+
+/**
+ * Outlines that surround piping instead of being an object: a dashed limit, or a box (closed, or drawn
+ * with lines) holding a valve, a pump, several bubbles or several outlines of their own. Returns the
+ * items of their borders, which stay loose.
+ */
+function areaOutlines(closed: number[], loops: number[][], short: number[], items: Item[], tol: number, unit: number, dashed: (it: Item) => boolean): { items: Set<number>; loops: number[][] } {
+  const out = { items: new Set<number>(), loops: [] as number[][] };
+  if (!closed.length && !loops.length) return out;
+  const grid = new Grid(10 * unit);
+  for (const k of short) grid.add(k, items[k].box);
+  const holdsPiping = (own: Set<number>, box: BBox, inShape: (p: Vec2) => boolean) => {
+    const inside = [...grid.query(box, tol)].filter((k) => !own.has(k) && boxInside(items[k].box, box, tol) && inShape(boxCenter(items[k].box)));
+    if (!inside.length) return false;
+    let bubbles = 0;
+    let outlines = 0;
+    for (const g of components(inside, items, tol, unit)) {
+      const its = g.map((k) => items[k]);
+      const b = boxOfItems(its);
+      const size = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+      const big = its.map(circleOf).filter(Boolean).sort((p, q) => q!.r - p!.r)[0] ?? undefined;
+      // valves and pumps may still be joined by short spools here
+      if (g.length <= 60 && valveBody(triangles(its, tol))) return true;
+      if (size <= SYMBOL_MAX * unit && tangentLine(its, big ?? undefined)) return true;
+      if (its.some((it) => bubbleCircle(it, unit))) bubbles++;
+      else if (size >= 8 * unit && its.some((it) => it.kind === 'closed' && it.size >= 0.5 * size)) outlines++;
+    }
+    return bubbles >= 2 || outlines >= 3;
+  };
+  for (const k of closed) if (dashed(items[k]) || holdsPiping(new Set([k]), items[k].box, (p) => insideShape(items[k], p))) out.items.add(k);
+  for (const lp of loops) {
+    const own = new Set(lp);
+    if (!holdsPiping(own, boxOfItems(lp.map((k) => items[k])), () => true)) continue;
+    out.loops.push(lp);
+    for (const k of lp) out.items.add(k);
+  }
+  return out;
+}
+
+/** Connection points: where a line that is not part of any object ends on an object's outline. */
+function bindPorts(dets: Detection[], items: Item[], tol: number, unit: number) {
+  const byId = new Map(items.map((it) => [it.e.id, it]));
+  const owned = new Set(dets.flatMap((d) => d.ids));
+  const grid = new Grid(10 * unit);
+  const targets: { d: Detection; it: Item }[] = [];
+  for (const d of dets) {
+    if (d.kind === 'frame' || d.kind === 'cloud' || d.kind === 'delta') continue;
+    for (const id of d.ids) {
+      const it = byId.get(id);
+      if (it?.curves.length) grid.add(targets.push({ d, it }) - 1, it.box);
+    }
+  }
+  if (!targets.length) return;
+  for (const it of items) {
+    if (it.kind !== 'open' || owned.has(it.e.id)) continue;
+    for (const p of endsOf(it) ?? []) {
+      for (const k of grid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol)) {
+        const { d, it: t } = targets[k];
+        if (!t.curves.some((c) => distPointCurve(p, c) <= tol)) continue;
+        const ports = (d.ports ??= []);
+        if (!ports.some((q) => Math.hypot(q.x - p.x, q.y - p.y) <= 2 * tol)) ports.push({ x: p.x, y: p.y });
+      }
+    }
+  }
 }
 
 /**
@@ -729,7 +974,23 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
  */
 function bindTags(dets: Detection[], texts: Item[], unit: number) {
   const taken = new Set(dets.flatMap((d) => d.ids));
-  const free = texts.filter((t) => !taken.has(t.e.id) && (t.e.type === 'text' || t.e.type === 'mtext') && TAG_RE.test(t.e.text.trim()));
+  const str = (t: Item) => (t.e.type === 'text' || t.e.type === 'mtext' ? t.e.text.trim() : '');
+  const rest = texts.filter((t) => !taken.has(t.e.id));
+  const free: { box: BBox; attrs: DetAttr[] }[] = rest.filter((t) => isTagText(str(t))).map((t) => ({ box: t.box, attrs: [{ id: t.e.id, tag: 'TAG' }] }));
+  // tags on two lines: letters centred right above a number of the same height
+  const loopsN = rest.filter((t) => LOOP_RE.test(str(t)));
+  for (const f of rest) {
+    if (!loopsN.length || !FUNC_RE.test(str(f))) continue;
+    const h = f.box.maxY - f.box.minY;
+    const num = loopsN.find((t) => {
+      const th = t.box.maxY - t.box.minY;
+      const gap = f.box.minY - t.box.maxY;
+      return Math.abs(th - h) <= 0.25 * h && gap >= -0.2 * h && gap <= 1.2 * h && (Math.abs(boxCenter(t.box).x - boxCenter(f.box).x) <= 0.6 * h || Math.abs(t.box.minX - f.box.minX) <= 0.3 * h);
+    });
+    if (!num) continue;
+    loopsN.splice(loopsN.indexOf(num), 1);
+    free.push({ box: bboxUnion(f.box, num.box), attrs: [{ id: f.e.id, tag: 'FUNC' }, { id: num.e.id, tag: 'LOOP' }] });
+  }
   if (!free.length) return;
   const grid = new Grid(10 * unit);
   free.forEach((t, k) => grid.add(k, t.box));
@@ -737,7 +998,7 @@ function bindTags(dets: Detection[], texts: Item[], unit: number) {
   const pairs: { d: Detection; k: number; gap: number; dist: number }[] = [];
   for (const d of dets) {
     const tagged = d.kind === 'valve' || d.kind === 'equipment' || (d.kind === 'symbol' && !!d.match);
-    if (!tagged || d.attrs.some((a) => a.tag === 'TAG')) continue;
+    if (!tagged || d.attrs.some((a) => a.tag === 'TAG' || a.tag === 'LOOP')) continue;
     const size = Math.max(d.box.maxX - d.box.minX, d.box.maxY - d.box.minY);
     const reach = d.kind === 'equipment' ? Math.min(Math.max(0.5 * size, 5 * unit), 25 * unit) : Math.min(Math.max(1.5 * size, 5 * unit), 15 * unit);
     const c = boxCenter(d.box);
@@ -756,87 +1017,200 @@ function bindTags(dets: Detection[], texts: Item[], unit: number) {
     usedText.add(p.k);
     done.add(p.d);
     const t = free[p.k];
-    p.d.ids.push(t.e.id);
-    p.d.attrs.push({ id: t.e.id, tag: 'TAG' });
+    p.d.ids.push(...t.attrs.map((a) => a.id));
+    p.d.attrs.push(...t.attrs);
     p.d.box = bboxUnion(p.d.box, t.box);
+    if (p.d.kind === 'equipment') bindService(p.d, t.box, rest, unit);
+  }
+}
+
+/** The size written beside a valve moves with it: the nearest free one within about a valve's length. */
+function bindSizes(dets: Detection[], texts: Item[], unit: number) {
+  const taken = new Set(dets.flatMap((d) => d.ids));
+  const free = texts.filter((t) => t.e.type === 'text' && !taken.has(t.e.id) && SIZE_RE.test(t.e.text.trim()));
+  const grid = new Grid(10 * unit);
+  free.forEach((t, k) => grid.add(k, t.box));
+  const pairs: { d: Detection; t: Item; gap: number; off: number }[] = [];
+  for (const d of dets) {
+    if (d.kind !== 'valve' || d.attrs.some((a) => a.tag === 'SIZE')) continue;
+    const b = d.gbox ?? d.box;
+    const reach = 2.5 * unit;
+    const c = boxCenter(b);
+    for (const k of grid.query(b, reach)) {
+      const t = free[k];
+      const gap = Math.hypot(Math.max(0, t.box.minX - b.maxX, b.minX - t.box.maxX), Math.max(0, t.box.minY - b.maxY, b.minY - t.box.maxY));
+      const q = boxCenter(t.box);
+      if (gap <= reach) pairs.push({ d, t, gap, off: Math.hypot(q.x - c.x, q.y - c.y) });
+    }
+  }
+  const done = new Set<Detection | Item>();
+  for (const { d, t } of pairs.sort((a, b) => a.off - b.off || a.gap - b.gap)) {
+    if (done.has(d) || done.has(t)) continue;
+    done.add(d).add(t);
+    d.ids.push(t.e.id);
+    d.attrs.push({ id: t.e.id, tag: 'SIZE' });
+    d.box = bboxUnion(d.box, t.box);
+  }
+}
+
+/** The lines written straight under an equipment tag (FEED PUMP, 50 M3/H) belong to it too. */
+function bindService(d: Detection, tag: BBox, texts: Item[], unit: number) {
+  let above = tag;
+  let k = d.attrs.filter((a) => a.tag.startsWith('TEXT')).length;
+  for (let n = 0; n < 4; n++) {
+    const h = Math.min(above.maxY - above.minY, 5 * unit);
+    const next = texts.find((t) => {
+      if (d.ids.includes(t.e.id) || t.e.type !== 'text' || TAG_RE.test(t.e.text.trim()) || /["\u201d]/.test(t.e.text)) return false;
+      const gap = above.minY - t.box.maxY;
+      const c = Math.abs(boxCenter(t.box).x - boxCenter(tag).x) <= 0.6 * h || Math.abs(t.box.minX - tag.minX) <= 0.4 * h;
+      return c && gap >= -0.2 * h && gap <= 1.1 * h && t.box.maxY - t.box.minY <= 1.3 * h;
+    });
+    if (!next) return;
+    d.ids.push(next.e.id);
+    d.attrs.push({ id: next.e.id, tag: `TEXT${++k}` });
+    d.box = bboxUnion(d.box, next.box);
+    above = next.box;
   }
 }
 
 /**
- * Short pipe pieces (spools between valves, drains, vents, taps, elbows): straight horizontal or
- * vertical strokes that continue a pipe. Grown from the long pipes: a stroke joins when it lies on
- * a pipe's line within a symbol's length of it (the run carries on past a valve), when one of its
- * ends runs on in line with a pipe, or meets one (a branch or an elbow) where no symbol stroke
- * meets too. Symbol parts stay: a valve's end bar is met at its middle, a stem ends where the body
- * strokes cross, a pump's discharge runs along its casing.
+ * Short pipe pieces (spools between valves, drains, vents, taps, elbows): horizontal or vertical
+ * strokes, or a polyline of them, that continue a pipe. Grown from the long pipes and from short runs
+ * that carry on past a symbol: a piece joins when one of its ends lies on a pipe's line within a
+ * symbol's length of it (the run carries on past a valve), runs on in line with a pipe, or meets one
+ * (a branch or an elbow) where no symbol stroke meets too. Symbol parts stay: a valve's end bar is met
+ * at its middle, a stem ends where the body strokes cross, a pump's discharge runs along its casing.
  */
-function pipeStubs(geo: number[], items: Item[], isLong: (it: Item) => boolean, skip: Set<number>, tol: number, unit: number): Set<number> {
+function pipeStubs(geo: number[], items: Item[], isLong: (it: Item) => boolean, isDashed: (it: Item) => boolean, skip: Set<number>, tol: number, unit: number): Set<number> {
   const pipe = new Set<number>();
   const cand = new Set<number>();
   const queue: number[] = [];
+  /** An end of a run: where it is, and the direction ('h' / 'v') and length of its last piece. */
+  interface End {
+    p: Vec2;
+    q: Vec2;
+    dir: 'h' | 'v' | 'd';
+    len: number;
+  }
+  const endsMemo = new Map<number, End[]>();
+  const runEnds = (k: number): End[] => {
+    let r = endsMemo.get(k);
+    if (r) return r;
+    const cs = items[k].curves as Extract<Item['curves'][0], { k: 'seg' }>[];
+    const end = (p: Vec2, q: Vec2): End => {
+      const dx = Math.abs(p.x - q.x);
+      const dy = Math.abs(p.y - q.y);
+      return { p, q, dir: dy <= dx * 0.01 ? 'h' : dx <= dy * 0.01 ? 'v' : 'd', len: Math.hypot(dx, dy) };
+    };
+    r = [end(cs[0].a, cs[0].b), end(cs[cs.length - 1].b, cs[cs.length - 1].a)];
+    endsMemo.set(k, r);
+    return r;
+  };
+  const square = (it: Item) =>
+    it.kind === 'open' && it.curves.length <= 8 && it.curves.every((c) => c.k === 'seg' && (Math.abs(c.a.x - c.b.x) <= 0.01 * Math.abs(c.a.y - c.b.y) || Math.abs(c.a.y - c.b.y) <= 0.01 * Math.abs(c.a.x - c.b.x)));
   for (const k of geo) {
     if (skip.has(k)) continue;
     const it = items[k];
     if (isLong(it)) {
       if (it.curves.every((c) => c.k === 'seg')) (pipe.add(k), queue.push(k));
-    } else if ((it.straight === 'h' || it.straight === 'v') && it.len >= 1 * unit && !it.circle) cand.add(k);
+    } else if (it.len >= 1 * unit && !it.circle && square(it)) cand.add(k);
   }
-  if (!cand.size || !queue.length) return new Set();
+  if (!cand.size) return new Set();
   const grid = new Grid(5 * unit);
   for (const k of geo) grid.add(k, items[k].box);
-  const touching = (p: Vec2, j: number) => items[j].curves.some((c) => distPointCurve(p, c) <= tol);
-  const ends = (it: Item): [Vec2, Vec2] => {
-    const c = it.curves[0] as Extract<Item['curves'][0], { k: 'seg' }>;
-    return [c.a, c.b];
-  };
+  const at = (p: Vec2): BBox => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y });
+  // flow arrows sit on the pipe: they are neither symbols nor a reason to keep it
+  const arrow = (it: Item) => it.e.type === 'hatch' && it.curves.length === 3 && it.size <= 4 * unit;
+  const touching = (p: Vec2, j: number) => !arrow(items[j]) && items[j].curves.some((c) => distPointCurve(p, c) <= tol);
   // a stroke running along a circle (a pump discharge) is part of that symbol
   const tangentToCircle = (k: number) => {
-    const [a, b] = ends(items[k]);
     for (const j of grid.query(items[k].box, tol)) {
       const c = circleOf(items[j]);
       if (!c) continue;
-      const L = Math.hypot(b.x - a.x, b.y - a.y);
-      const off = Math.abs((b.y - a.y) * (c.c.x - a.x) - (b.x - a.x) * (c.c.y - a.y)) / L;
-      if (off >= 0.85 * c.r && distPointSeg(c.c, a, b) <= c.r + 2 * tol) return true;
+      for (const cv of items[k].curves) {
+        if (cv.k !== 'seg') continue;
+        const { a, b } = cv;
+        const L = Math.hypot(b.x - a.x, b.y - a.y);
+        if (L < 1e-9) continue;
+        const off = Math.abs((b.y - a.y) * (c.c.x - a.x) - (b.x - a.x) * (c.c.y - a.y)) / L;
+        if (off >= 0.85 * c.r && distPointSeg(c.c, a, b) <= c.r + 2 * tol) return true;
+      }
     }
     return false;
   };
-  // the line a straight piece runs on (y of a horizontal one, x of a vertical one)
-  const axis = (it: Item) => {
-    const [a, b] = ends(it);
-    return it.straight === 'h' ? (a.y + b.y) / 2 : (a.x + b.x) / 2;
+  // the line an end runs on (y of a horizontal one, x of a vertical one) and its place along it
+  const axis = (e: End) => (e.dir === 'h' ? e.p.y : e.p.x);
+  const along = (e: End, p: Vec2) => (e.dir === 'h' ? p.x : p.y);
+  const outward = (e: End) => Math.sign(along(e, e.p) - along(e, e.q));
+  /** Does the run leaving end e carry on at end f, facing it across a gap of at most `reach`? */
+  const facing = (e: End, f: End, reach: number) => {
+    if (e.dir === 'd' || e.dir !== f.dir || Math.abs(axis(e) - axis(f)) > tol) return false;
+    const gap = (along(f, f.p) - along(e, e.p)) * outward(e);
+    return gap >= -tol && gap <= reach && outward(f) === -outward(e);
   };
+  const ahead = (e: End, reach: number): BBox => {
+    const s = outward(e) * reach;
+    const o = e.dir === 'h' ? { x: e.p.x + s, y: e.p.y } : { x: e.p.x, y: e.p.y + s };
+    return { minX: Math.min(e.p.x, o.x), minY: Math.min(e.p.y, o.y), maxX: Math.max(e.p.x, o.x), maxY: Math.max(e.p.y, o.y) };
+  };
+  // an end landing on the middle of a symbol's stroke or on a circle (a valve's end bar, a bubble)
+  const landsOnSymbol = (e: End, self: number) => {
+    for (const j of grid.query(at(e.p), tol)) {
+      if (j === self || !touching(e.p, j)) continue;
+      const it = items[j];
+      if (it.curves.some((c) => (c.k === 'seg' ? [c.a, c.b] : c.full ? [] : arcEnds(c)).some((q) => Math.hypot(q.x - e.p.x, q.y - e.p.y) <= 2 * tol))) return false;
+      return true;
+    }
+    return false;
+  };
+  const take = (k: number) => {
+    if (pipe.has(k) || tangentToCircle(k)) return;
+    pipe.add(k);
+    queue.push(k);
+  };
+  // runs without any long pipe: two pieces in line facing each other across a symbol
+  for (const k of cand) {
+    if (pipe.has(k)) continue;
+    for (const e of runEnds(k)) {
+      if (e.dir === 'd' || e.len < 2 * unit || !landsOnSymbol(e, k)) continue;
+      for (const j of grid.query(ahead(e, 10 * unit), tol)) {
+        if (j === k || !cand.has(j)) continue;
+        if (runEnds(j).some((f) => f.len >= 2 * unit && facing(e, f, 10 * unit) && Math.abs(along(f, f.p) - along(e, e.p)) > 2 * tol && landsOnSymbol(f, j))) {
+          take(k);
+          take(j);
+        }
+      }
+    }
+  }
   const reach = SYMBOL_MAX * unit;
   while (queue.length) {
     const P = queue.pop()!;
     const pit = items[P];
-    // the run carries on past a symbol: a straight piece on the same line within a symbol's length
-    if (pit.straight === 'h' || pit.straight === 'v') {
-      const c = axis(pit);
-      const band = pit.straight === 'h' ? { minX: pit.box.minX - reach, maxX: pit.box.maxX + reach, minY: c, maxY: c } : { minX: c, maxX: c, minY: pit.box.minY - reach, maxY: pit.box.maxY + reach };
-      for (const k of grid.query(band, tol)) {
-        if (!cand.has(k) || pipe.has(k) || items[k].straight !== pit.straight || Math.abs(axis(items[k]) - c) > tol || items[k].len < 2 * unit) continue;
-        if (tangentToCircle(k)) continue;
-        pipe.add(k);
-        queue.push(k);
+    // a signal line ending on a valve's actuator does not run on into the stem
+    const same = isDashed(pit);
+    // the run carries on past a symbol: a piece on the same line within a symbol's length
+    for (const e of runEnds(P)) {
+      if (e.dir === 'd') continue;
+      for (const k of grid.query(ahead(e, reach), tol)) {
+        if (!cand.has(k) || pipe.has(k) || isDashed(items[k]) !== same) continue;
+        if (runEnds(k).some((f) => f.len >= 2 * unit && facing(e, f, reach))) take(k);
       }
     }
     for (const k of grid.query(pit.box, tol)) {
-      if (!cand.has(k) || pipe.has(k)) continue;
-      const it = items[k];
+      if (!cand.has(k) || pipe.has(k) || isDashed(items[k]) !== same) continue;
       let join = false;
-      for (const p of ends(it)) {
-        if (!touching(p, P)) continue;
-        // in line with a straight pipe of the same direction: a spool or the run continuing
-        if (pit.straight === it.straight) {
+      for (const f of runEnds(k)) {
+        if (!touching(f.p, P)) continue;
+        // in line with the end of a pipe: a spool or the run continuing
+        if (runEnds(P).some((e) => e.dir === f.dir && e.dir !== 'd' && Math.abs(axis(e) - axis(f)) <= tol)) {
           join = true;
           break;
         }
         // a branch or an elbow: only pipes meet there
         let clear = true;
-        for (const j of grid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol)) {
+        for (const j of grid.query(at(f.p), tol)) {
           if (j === k || j === P || pipe.has(j) || cand.has(j)) continue;
-          if (items[j].kind !== 'text' && touching(p, j)) {
+          if (items[j].kind !== 'text' && touching(f.p, j)) {
             clear = false;
             break;
           }
@@ -846,9 +1220,7 @@ function pipeStubs(geo: number[], items: Item[], isLong: (it: Item) => boolean, 
           break;
         }
       }
-      if (!join || tangentToCircle(k)) continue;
-      pipe.add(k);
-      queue.push(k);
+      if (join) take(k);
     }
   }
   for (const k of [...pipe]) if (!cand.has(k)) pipe.delete(k);
@@ -875,12 +1247,15 @@ function closedLoops(idx: number[], items: Item[], tol: number, unit: number, is
   // fine cells: dense hatching / text strokes must not make every end-point test scan hundreds of items
   const grid = new Grid(2 * unit, 6000);
   for (const k of idx) grid.add(k, items[k].box);
+  // an outline goes round corner by corner: each end meets another end. A line landing on the middle of
+  // a long line is a pipe on a vessel wall or a branch on a header, never part of the outline.
   const attached = (k: number, p: Vec2, other: Vec2) => {
     if (Math.hypot(p.x - other.x, p.y - other.y) <= tol) return true;
     const pb = { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y };
     for (const j of grid.query(pb, tol)) {
       if (j === k || !alive.has(j)) continue;
-      if (items[j].curves.some((c) => distPointCurve(p, c) <= tol)) return true;
+      if (!items[j].curves.some((c) => distPointCurve(p, c) <= tol)) continue;
+      if (!isLong(items[k]) || !isLong(items[j]) || (endsOf(items[j]) ?? []).some((q) => Math.hypot(p.x - q.x, p.y - q.y) <= 2 * tol)) return true;
     }
     return false;
   };
@@ -926,9 +1301,40 @@ function closedLoops(idx: number[], items: Item[], tol: number, unit: number, is
     // an outline, not a pipe grid: about as long as its box's perimeter
     const len = g.reduce((s, k) => s + items[k].len, 0) / unit;
     if (len > 3 * 2 * (w + hgt)) continue;
-    out.push(g);
+    const ring = dropBridges(g, items, tol, isLong);
+    if (ring.some((k) => isLong(items[k]))) out.push(ring);
   }
   return out;
+}
+
+/**
+ * Without the pipes that only join two small shapes: a long line whose two ends are not connected some
+ * other way is not part of an outline. Returns the largest piece left that still has a long line.
+ */
+function dropBridges(g: number[], items: Item[], tol: number, isLong: (it: Item) => boolean): number[] {
+  const near = new Map(g.map((k) => [k, g.filter((j) => j !== k && itemsTouch(items[k], items[j], tol))]));
+  let left = new Set(g);
+  const reach = (from: number[], not: number) => {
+    const seen = new Set(from);
+    const queue = [...from];
+    while (queue.length) for (const j of near.get(queue.pop()!)!) if (j !== not && left.has(j) && !seen.has(j)) (seen.add(j), queue.push(j));
+    return seen;
+  };
+  for (const k of g) {
+    const ends = isLong(items[k]) ? endsOf(items[k]) : null;
+    if (!ends || Math.hypot(ends[0].x - ends[1].x, ends[0].y - ends[1].y) <= tol) continue;
+    const at = ends.map((p) => near.get(k)!.filter((j) => left.has(j) && items[j].curves.some((c) => distPointCurve(p, c) <= tol)));
+    const seen = reach(at[0], k);
+    if (!at[1].some((j) => seen.has(j))) left.delete(k);
+  }
+  if (left.size === g.length) return g;
+  let best: number[] = [];
+  while (left.size) {
+    const part = reach([left.values().next().value!], -1);
+    if (part.size > best.length && [...part].some((k) => isLong(items[k]))) best = [...part];
+    left = new Set([...left].filter((k) => !part.has(k)));
+  }
+  return best;
 }
 
 /**
@@ -1062,7 +1468,25 @@ function tangentLine(its: Item[], c: { c: Vec2; r: number } | undefined): boolea
   return false;
 }
 
-function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | null, loop = false): Detection | null {
+/** An off-page / on-page connector: a long box with one pointed end (or two). */
+function connectorShape(it: Item | undefined): boolean {
+  if (!it || it.e.type !== 'polyline' || it.curves.some((c) => c.k !== 'seg') || it.curves.length < 5 || it.curves.length > 6) return false;
+  const b = it.box;
+  const w = b.maxX - b.minX;
+  const h = b.maxY - b.minY;
+  if (Math.max(w, h) < 1.8 * Math.min(w, h)) return false;
+  const segs = it.curves as Extract<Item['curves'][0], { k: 'seg' }>[];
+  const long = w > h ? 'x' : 'y';
+  const cross = w > h ? 'y' : 'x';
+  const mid = (cross === 'y' ? b.minY + b.maxY : b.minX + b.maxX) / 2;
+  const [lo, hi] = long === 'x' ? [b.minX, b.maxX] : [b.minY, b.maxY];
+  const near = (v: number, t: number) => Math.abs(v - t) <= 0.03 * Math.max(w, h);
+  const sides = segs.filter((s) => near(s.a[cross], s.b[cross]) && Math.abs(s.a[long] - s.b[long]) >= 0.5 * Math.max(w, h)).length;
+  const tips = segs.filter((s) => near(s.a[cross], mid) && (near(s.a[long], lo) || near(s.a[long], hi))).length;
+  return sides === 2 && tips === segs.length - 4;
+}
+
+function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | null, loop = false, cell?: Cell['kind']): Detection | null {
   const box = boxOfItems([...its, ...texts]);
   const gbox = boxOfItems(its);
   const size = Math.max(gbox.maxX - gbox.minX, gbox.maxY - gbox.minY) / unit;
@@ -1083,10 +1507,27 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
     if (!bubble && !(it.kind === 'closed' && texts.length) && !valve) return null;
   }
   if (!strokes.length) return null;
+  // a leader: a line or two with an arrowhead
+  if (!valve && its.length > strokes.length && strokes.length <= 2 && strokes.every((it) => it.kind === 'open' && it.curves.length <= 2 && it.curves.every((c) => c.k === 'seg'))) return null;
+
+  // a double circle round an arrow, without lettering: the round form of an off-page connector
+  if (!texts.length && big && big.r >= INST_R[0] * unit && big.r <= INST_R[1] * unit && size <= ((big.r * 2) / unit) * 1.2 && circles.some((c) => c.r < 0.95 * big.r && c.r > 0.6 * big.r && Math.hypot(c.c.x - big.c.x, c.c.y - big.c.y) < 0.1 * big.r)) {
+    const inner = its.filter((it) => !circleOf(it));
+    if (inner.length && inner.some((it) => it.curves.some((c) => c.k === 'seg' && Math.abs(c.a.x - c.b.x) > 0.1 * big.r && Math.abs(c.a.y - c.b.y) > 0.1 * big.r)))
+      return { kind: 'symbol', ids, box, gbox, attrs: [], name: 'OFF-PAGE CONNECTOR', match: 'OFF-PAGE CONNECTOR', description: 'Off-page connector', category: 'Lines & Connectors', pid: { kind: 'line' } };
+  }
 
   let kind: DetKind = 'symbol';
   const attrs: DetAttr[] = [];
-  if (loop) kind = 'equipment';
+  if (cell === 'diamond' || cell === 'tag') {
+    const inner = sortTop(texts);
+    inner.slice(0, 2).forEach((t, i) => attrs.push({ id: t.e.id, tag: inner.length === 1 ? 'TAG' : i ? 'LOOP' : 'FUNC' }));
+    if (cell === 'tag') {
+      if (!inner.length) return null;
+      return { kind: 'symbol', ids: [...its, ...inner.slice(0, 2)].map((it) => it.e.id), box, gbox, attrs, name: 'SPECIALTY ITEM', match: 'SPECIALTY ITEM', description: 'Specialty item tag', category: 'Annotation' };
+    }
+    kind = 'instrument';
+  } else if (loop) kind = 'equipment';
   else if (big && big.r / unit >= INST_R[0] && big.r / unit <= INST_R[1] && size <= ((big.r * 2) / unit) * 1.45 && !tangentLine(its, big)) {
     kind = 'instrument';
     const inner = sortTop(texts.filter((t) => Math.hypot(boxCenter(t.box).x - big.c.x, boxCenter(t.box).y - big.c.y) <= big.r));
@@ -1102,14 +1543,39 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
   } else if (tri === 1 && size <= 15 && its.length <= 3 && texts.length === 1 && texts[0].e.type === 'text' && texts[0].e.text.trim().length <= 3) {
     kind = 'delta';
     attrs.push({ id: texts[0].e.id, tag: 'REV' });
+  } else if (connectorShape(outline)) {
+    const attr = sortTop(texts).flatMap((t) => textLines(t).map((l, i, a): DetAttr & { s: string } => ({ id: t.e.id, tag: '', s: l.trim(), ...(a.length > 1 ? { line: i } : {}) }))).filter((a) => a.s);
+    // the sheet it refers to, and where the line goes
+    const ref = attr.find((a) => /\d/.test(a.s) && !/\b(TO|FROM)\b/i.test(a.s));
+    let k = 0;
+    return {
+      kind: 'symbol', ids, box, gbox, name: 'OFF-PAGE CONNECTOR', match: 'OFF-PAGE CONNECTOR', description: 'Off-page connector', category: 'Lines & Connectors', pid: { kind: 'line' },
+      attrs: attr.map(({ s: _s, ...a }) => (void _s, { ...a, tag: ref?.id === a.id && ref.line === a.line ? 'REF' : `TEXT${++k}` })),
+    };
+  } else if (big && big.r > INST_R[1] * unit && big.r * 2 >= 0.6 * size * unit && !valve) {
+    // larger than any bubble: an exchanger, a pump or a vessel seen from above
+    kind = 'equipment';
   } else if (size <= SYMBOL_MAX) {
     kind = valve ? 'valve' : 'symbol';
   } else if (outline) kind = 'equipment';
   else return null;
 
-  if (kind !== 'instrument' && kind !== 'delta') {
-    const tag = sortTop(texts).find((t) => (t.e.type === 'text' || t.e.type === 'mtext') && TAG_RE.test(t.e.text.trim()));
-    if (tag) attrs.push({ id: tag.e.id, tag: 'TAG' });
+  if (kind !== 'delta') {
+    // every text of the object is an attribute, line by line, so it can be edited without opening the block
+    const had = new Set(attrs.map((a) => a.id));
+    let k = 0;
+    let tagged = kind === 'instrument';
+    for (const t of sortTop(texts)) {
+      if (had.has(t.e.id)) continue;
+      const lines = textLines(t);
+      const many = lines.filter((l) => l.trim()).length > 1;
+      lines.forEach((l, i) => {
+        if (!l.trim()) return;
+        const isTag = !tagged && isTagText(l.trim());
+        if (isTag) tagged = true;
+        attrs.push({ id: t.e.id, tag: isTag ? 'TAG' : `TEXT${++k}`, ...(many ? { line: i } : {}) });
+      });
+    }
   }
 
   const det: Detection = { kind, ids, box, gbox, attrs, name: kind === 'delta' ? 'REV DELTA' : kind.toUpperCase() };
@@ -1123,7 +1589,9 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
     // and a circle with a tangent discharge line is a pump, not a bubble
     const want: PidKind | null = kind === 'valve' ? 'valve' : kind === 'instrument' ? 'instrument' : null;
     const pumpLike = !want && tangentLine(its, big);
-    const accept = want ? (t: MatchTarget) => !!t.legend || t.kind === want : pumpLike ? (t: MatchTarget) => !!t.legend || t.kind !== 'instrument' : undefined;
+    // a bare bow-tie is a gate valve; variants (pinch, plug, normally closed) add strokes of their own
+    const bare = valve && tris.length === 2 && strokes.every((it) => it.curves.every((c) => c.k === 'seg')) && strokes.reduce((n, it) => n + it.curves.length, 0) <= 6;
+    const accept = want ? (t: MatchTarget) => !!t.legend || (t.kind === want && (!bare || t.name === 'GATE VALVE')) : pumpLike || kind === 'equipment' ? (t: MatchTarget) => !!t.legend || t.kind === 'equipment' || t.kind === 'pump' || (kind !== 'equipment' && t.kind !== 'instrument') : undefined;
     // a bubble is matched on its outline and divider line, never on its lettering; a large mass of
     // strokes (thick lines drawn as fills, hatching) is no library symbol
     const shape = kind === 'instrument' && big ? bubbleShape(strokes, big) : strokes;

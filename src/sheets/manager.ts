@@ -15,6 +15,7 @@ import type { App } from '../app/app';
 import { Drawing, type DrawingState } from '../core/document';
 import type { DrawingJSON } from '../core/types';
 import { type PdfJsLike, closePdfDocument } from '../io/pdf/import';
+import { shxPageText, shxTexts } from '../io/pdf/cad-plot';
 import { DEFAULT_IMPORT_OPTIONS, type PdfImportOptions } from '../io/pdf/options';
 import { registerLiveSource } from '../io/pdf/tracking';
 import { resetFileHandle } from '../io/project';
@@ -598,6 +599,8 @@ export class SheetManager {
       const vp = pg.getViewport({ scale: 1 });
       const tc: any = await pg.getTextContent();
       const runs = toPageText(tc.items, vp.transform, vp.height);
+      // text plotted with an SHX font is strokes; its strings are in annotations
+      runs.push(...shxPageText(shxTexts(await pg.getAnnotations()), vp.transform, vp.height));
       const t = extractSheetText(runs, vp.width, vp.height);
       const s = set.sheets[page - 1];
       const { guessPaper } = await import('../io/pdf/import');

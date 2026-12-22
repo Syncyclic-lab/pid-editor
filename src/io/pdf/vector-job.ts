@@ -6,6 +6,7 @@
 import type { BBox, Mat } from '../../core/geom';
 import type { Layer, NewEntity } from '../../core/types';
 import { type BuildStats, type OcgInfo, buildEntities } from './build';
+import { type ShxText, cleanCadPlot } from './cad-plot';
 import type { PdfImportOptions } from './options';
 import { itemsToFrags, mergeFrags } from './text';
 import { type OperatorListLike, type OpsTable, type VectorizeStats, vectorizeOperatorList } from './vectorize';
@@ -17,6 +18,8 @@ export interface VectorJob {
   mmPerUser: number;
   /** pdf.js text content (items + styles); null when text import is off. */
   text: { items: any[]; styles: any } | null;
+  /** Strings of SHX (stroke font) texts, from the page's annotations. */
+  shx?: ShxText[];
   opts: PdfImportOptions;
   page: BBox;
   ocgs: [string, OcgInfo][];
@@ -45,9 +48,15 @@ export const runVectorJobInline: VectorJobRunner = async (job, progress) => {
     frags = itemsToFrags(job.text.items, job.W, v.textOrigins, job.text.styles);
     if (job.opts.mergeText) frags = mergeFrags(frags);
   }
-  progress?.(`Building ${v.paths.length.toLocaleString()} paths…`);
-  const b = buildEntities({ paths: v.paths, frags, opts: job.opts, page: job.page, ocgs: new Map(job.ocgs) });
-  return { entities: b.entities, layers: b.layers, stats: b.stats, vstats: v.stats, textItems: job.text?.items.length ?? 0 };
+  let paths = v.paths;
+  if (job.opts.cadCleanup) {
+    const c = cleanCadPlot(paths, job.shx ?? [], job.W, job.opts.scale > 0 ? job.opts.scale : 1);
+    paths = c.paths;
+    frags = [...frags, ...c.frags];
+  }
+  progress?.(`Building ${paths.length.toLocaleString()} paths…`);
+  const b = buildEntities({ paths, frags, opts: job.opts, page: job.page, ocgs: new Map(job.ocgs) });
+  return { entities: b.entities, layers: b.layers, stats: b.stats, vstats: v.stats, textItems: (job.text?.items.length ?? 0) + (job.shx?.length ?? 0) };
 };
 
 /** Content statistics of an operator list, used to tell scanned (raster) sheets from vector ones. */

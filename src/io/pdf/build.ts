@@ -2,7 +2,7 @@
 // lines / polylines (with arc bulges) / circles / arcs / solid hatches / wipeouts / text,
 // with layering, lineweight and linetype mapping.
 
-import { type BBox, type Vec2, TAU, bboxEmpty, dist } from '../../core/geom';
+import { type BBox, type Vec2, TAU, bboxEmpty, dist, distPointSeg, normAngle } from '../../core/geom';
 import { LINEWEIGHTS } from '../../core/colors';
 import type { Entity, Layer, NewEntity } from '../../core/types';
 import { cubicIsStraight, cubicToArc, flattenCubic, sweepToBulge } from './curves';
@@ -233,6 +233,46 @@ function loopsBBox(loops: Vec2[][]): BBox {
   return b;
 }
 
+/** Test for points where a line, polyline or arc running another way passes or ends. */
+function crossings(ents: (NewEntity | null)[], tol: number, cell: number): (p: Vec2, dir: Vec2) => boolean {
+  const segs: [Vec2, Vec2][] = [];
+  const arcs: { c: Vec2; r: number; a0: number; sweep: number }[] = [];
+  const grid = new Map<string, number[]>();
+  const put = (id: number, x0: number, y0: number, x1: number, y1: number) => {
+    for (let x = Math.floor((x0 - tol) / cell); x <= Math.floor((x1 + tol) / cell); x++)
+      for (let y = Math.floor((y0 - tol) / cell); y <= Math.floor((y1 + tol) / cell); y++) {
+        const k = x + ',' + y;
+        const l = grid.get(k);
+        if (l) l.push(id);
+        else grid.set(k, [id]);
+      }
+  };
+  const seg = (a: Vec2, b: Vec2) => put(segs.push([a, b]) - 1, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
+  for (const e of ents) {
+    if (!e) continue;
+    if (e.type === 'line') seg(e.p1, e.p2);
+    else if (e.type === 'polyline') for (let i = 0; i + (e.closed ? 0 : 1) < e.pts.length; i++) seg(e.pts[i], e.pts[(i + 1) % e.pts.length]);
+    else if (e.type === 'arc' || e.type === 'circle') {
+      const id = arcs.push({ c: e.c, r: e.r, a0: e.type === 'arc' ? e.a0 : 0, sweep: e.type === 'arc' ? normAngle(e.a1 - e.a0) || TAU : TAU });
+      put(-id, e.c.x - e.r, e.c.y - e.r, e.c.x + e.r, e.c.y + e.r);
+    }
+  }
+  return (p, dir) => {
+    for (const id of grid.get(Math.floor(p.x / cell) + ',' + Math.floor(p.y / cell)) ?? []) {
+      if (id >= 0) {
+        const [a, b] = segs[id];
+        const L = dist(a, b);
+        if (L < tol || Math.abs((b.x - a.x) * dir.y - (b.y - a.y) * dir.x) < 0.1 * L) continue;
+        if (distPointSeg(p, a, b) <= tol) return true;
+      } else {
+        const c = arcs[-id - 1];
+        if (Math.abs(dist(p, c.c) - c.r) <= tol && normAngle(Math.atan2(p.y - c.c.y, p.x - c.c.x) - c.a0) <= c.sweep + tol / c.r) return true;
+      }
+    }
+    return false;
+  };
+}
+
 /** Build entities (in paint order) and the layers they need. */
 export function buildEntities(inp: BuildInput): BuildResult {
   const { opts } = inp;
@@ -336,7 +376,7 @@ export function buildEntities(inp: BuildInput): BuildResult {
         segs.push({ p1: e.p1, p2: e.p2, key: `${e.layer}|${e.color}|${e.lineweight}|${e.linetype ?? ''}|${e.ltscale ?? ''}` });
       }
     });
-    for (const g of mergeCollinear(segs, tol)) {
+    for (const g of mergeCollinear(segs, tol, undefined, opts.cadCleanup ? crossings(ents, tol * 2, 5 * f) : undefined)) {
       const first = Math.min(...g.members.map((m) => idx[m]));
       for (const m of g.members) {
         const i = idx[m];
