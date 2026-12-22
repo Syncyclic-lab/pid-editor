@@ -407,6 +407,7 @@ export class InputManager {
     if (!p) {
       const g = this.gripAt(sp);
       if (g) {
+        this.cornerDown = sp;
         this.app.startGripEdit(g);
         return;
       }

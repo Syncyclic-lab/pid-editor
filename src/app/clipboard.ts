@@ -1,6 +1,6 @@
 // Copy / cut / paste of entities (with referenced blocks and layers).
 
-import { asNew, transformEntity } from '../core/entity-utils';
+import { asNew, regroup, transformEntity } from '../core/entity-utils';
 import { type Vec2, bboxEmpty, bboxUnion, matTranslate, sub } from '../core/geom';
 import type { BlockDef, Entity, Layer, NewEntity } from '../core/types';
 import type { App } from './app';
@@ -77,7 +77,7 @@ export async function paste(ctx: CommandContext, mode: 'normal' | 'orig' | 'bloc
     app.message('Clipboard is empty.', 'warn');
     return;
   }
-  const news: NewEntity[] = data.entities.map(asNew);
+  const news: NewEntity[] = data.entities.map(asNew).map(regroup());
   if (mode === 'orig') {
     app.doc.tx('Paste', () => {
       mergeDefs(app, data);
