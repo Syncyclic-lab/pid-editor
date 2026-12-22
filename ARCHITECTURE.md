@@ -145,6 +145,9 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   drawing's `unit`) → `frame.ts` (border, title-block regions, label/value fields, revision table rows incl.
   empty ones; `FrameTemplate` pins fields by position) → `match.ts` (chamfer distance over 8 orientations,
   legend targets preferred) → `apply.ts` (one block per object, texts → attributes, clouds → cloud polylines).
+* Pipes are never part of an object: outlines are followed corner to corner (`closedLoops`), short and elbowed pieces
+  that continue a run are set aside (`pipeStubs`), and boxes that hold valves or several bubbles are areas
+  (`areaOutlines`). Where a loose line ends on an object becomes a port of its block (`bindPorts` → `pid.ports`).
 * Auto objects carry `data['ab.src' | 'ab.kind' | 'ab.h' | 'ab.dh' | 'ab.match']`. `autoUnchanged(e, getBlock)`
   is true while the object and its definition are as imported; the PDF overlay export keeps those as
   the original page content instead of masking and redrawing them.

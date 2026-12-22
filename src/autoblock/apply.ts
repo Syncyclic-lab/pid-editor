@@ -5,7 +5,7 @@
 import type { Drawing } from '../core/document';
 import { transformEntity, translateEntity } from '../core/entity-utils';
 import { type BBox, type Vec2, TAU, matApply, matMul, matRotate, matTranslate } from '../core/geom';
-import type { AttDef, AttribVal, BlockDef, DrawingJSON, Entity, HAlign, InsertEnt, MTextEnt, PolylineEnt, TextEnt, VAlign } from '../core/types';
+import type { AttDef, AttribVal, BlockDef, DrawingJSON, Entity, HAlign, InsertEnt, MTextEnt, PidMeta, PolylineEnt, TextEnt, VAlign } from '../core/types';
 import { layoutMText } from '../render/flatten';
 import { hashString } from '../io/pdf/util';
 import { type DetKind, type Detection, detect, type DetectOpts } from './detect';
@@ -196,6 +196,16 @@ export function buildObjects(dets: Detection[], byId: Map<string, Entity>, usedN
       if (share) shared.set(shapeKey(geom, center, 0, unit) + '|' + tags, { def, center, base: p });
     }
     const ins: InsertEnt = { id: '', type: 'insert', layer, block: name, p, sx: 1, sy: 1, rot, attribs, data };
+    // connection points of the object in the definition's own coordinates (snap, line lists, HEAL)
+    const own = def ?? reuse!.sh.def;
+    if (det.ports?.length) {
+      const pid: PidMeta = (own.pid = { ...(own.pid ?? { kind: 'other' as const }) });
+      const ports = (pid.ports = [...(pid.ports ?? [])]);
+      for (const w of det.ports) {
+        const lp = matApply(toLocal, w);
+        if (!ports.some((o) => Math.hypot(o.x - lp.x, o.y - lp.y) <= 0.4 * unit)) ports.push(lp);
+      }
+    }
     data[AB_DEFHASH] = defHash(def ?? reuse!.sh.def);
     data[AB_HASH] = autoHash(ins);
     objects.push({ det, entity: ins, block: def });
