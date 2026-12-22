@@ -472,7 +472,14 @@ export function strokesToText(paths: VPath[], shx: ShxText[], W: Mat, unit: numb
   shx.forEach((t, j) => {
     // fills only draw letters when nothing else does (text with a plotted lineweight)
     const idx = [thin[j], filled[j], margin[j]].find((l) => l.length) ?? [];
-    if (!idx.length) return;
+    // a string that is not plotted (hidden, clipped) has at most a stray line in its box, not a stroke per letter
+    if (!idx.length || idx.length < 0.5 * t.str.replace(/\s/g, '').length) return;
+    // lettering turned edge-on to the sheet plots as a flat line: nobody can read it, so it is not text
+    if (t.str.length > 2) {
+      const b = idx.map((i) => pathBox(paths[i]));
+      const flat = (lo: 'minX' | 'minY', hi: 'maxX' | 'maxY') => Math.max(...b.map((q) => q[hi])) - Math.min(...b.map((q) => q[lo])) < 0.05 * unit;
+      if (flat('minX', 'maxX') || flat('minY', 'maxY')) return;
+    }
     const fit = (l: number[]) => fitText(t.str, l.map((i) => paths[i]), boxes[j], unit);
     let own = idx;
     let f = fit(own);

@@ -84,6 +84,15 @@ describe('AutoCAD plot clean-up', () => {
     expect(r.paths).toEqual([underline, box, bar]);
   });
 
+  it('ignores a string that is not plotted', () => {
+    const border = path([[20, 40.5], [24, 40.5]]);
+    const r = cleanCadPlot([border], [{ str: 'HIDDEN BORDER NOTE', rect: [10, 38, 40, 43] }], ID, 1);
+    expect(r).toEqual({ paths: [border], frags: [] });
+    // lettering turned edge-on: every stroke on one line
+    const edgeOn = Array.from({ length: 6 }, (_, i) => path([[20 + i, 40.5], [20.7 + i, 40.5]]));
+    expect(cleanCadPlot(edgeOn, [{ str: 'NOT 3D', rect: [18, 38, 28, 43] }], ID, 1).frags).toEqual([]);
+  });
+
   it('gives a thick pipe back as its centre line', () => {
     // an elbow, 0.4 wide, mitred at the corner
     const [p] = stripsToLines([strip([[0, 0.2], [0, -0.2], [30.2, 0.2], [29.8, -0.2], [30.2, -20], [29.8, -20]])], 1);
