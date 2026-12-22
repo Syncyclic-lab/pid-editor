@@ -60,6 +60,9 @@ describe('hints', () => {
     expect(plainPrompt('Specify insertion point for Gate valve (PID_VALVE_GATE) (rot 0°, scale 1, auto-align on)', 'Tap')).toBe('Tap where the Gate valve goes');
     expect(plainPrompt('Select objects (3 selected)', 'Tap')).toBe('3 picked. Tap more, or press Done');
   });
+  it('leaves no placeholders in the View hint', () => {
+    expect(plainPrompt('Drag to pan. Press Esc or Enter to exit', 'Tap')).toBe('Drag to move, double-tap to zoom. Nothing can be changed');
+  });
   it('names options without CAD spelling', () => {
     expect(plainOption('aLign')).toBe('Follow pipe');
     expect(plainOption('ELectric')).toBe('Electric');

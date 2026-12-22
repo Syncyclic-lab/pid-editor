@@ -260,6 +260,20 @@ textarea {
   background: var(--panel);
   box-shadow: var(--lift);
 }
+.overview {
+  position: absolute;
+  top: 12px;
+  right: calc(var(--free-right, 0px) + 12px);
+  z-index: 14;
+  overflow: hidden;
+  border-radius: 6px;
+  box-shadow: var(--lift);
+}
+.overview canvas {
+  display: block;
+  cursor: pointer;
+  touch-action: none;
+}
 .loupe {
   position: absolute;
   left: 0;
@@ -926,7 +940,7 @@ body.dragging .stage::after {
   margin: 2px 0 0;
   color: var(--muted);
 }
-body.starting :is(.belt-host, .zoom-ctl, .hint-host) {
+body.starting :is(.belt-host, .zoom-ctl, .overview, .hint-host) {
   visibility: hidden;
 }
 
@@ -1416,6 +1430,8 @@ body:has(.dlg-backdrop) .busy {
     min-width: 60px;
   }
   .zoom-ctl,
+  .overview,
+  .theme-btn,
   .ctx-btn .lbl {
     display: none;
   }

@@ -165,9 +165,9 @@ export function registerBuiltins(app: App) {
     {
       name: 'PAN',
       aliases: ['P'],
-      label: 'Pan',
+      label: 'View',
       icon: ICONS.pan,
-      description: 'Drag the sheet to move it. Two fingers or the space bar do it at any time.',
+      description: 'Look around without changing anything: drag to move, double-click to zoom in.',
       run: async (ctx) => {
         ctx.app.panMode = true;
         ctx.onCleanup(() => (ctx.app.panMode = false));
@@ -634,6 +634,7 @@ function showHelp(app: App) {
     { class: 'tbl help-moves' },
     h('tr', null, ['', 'Mouse', 'Trackpad', 'Touch', 'Keys'].map((t) => h('th', null, t))),
     row('Move the sheet', 'Drag with the wheel pressed, or space and drag', 'Two fingers', 'One finger, or two while drawing', 'Arrow keys'),
+    row('Only look around', 'View, then drag; double-click zooms', 'View, then drag', 'View, then drag; tap twice to zoom', 'H'),
     row('Zoom', 'Wheel', 'Pinch', 'Pinch', '+ and −, 0 shows all'),
     row('Pick', 'Click', 'Click', 'Tap', ''),
     row('Pick several', 'Shift and click, or drag a box', 'Shift and click, or drag a box', 'Hold still, then drag a box', 'Ctrl+A'),

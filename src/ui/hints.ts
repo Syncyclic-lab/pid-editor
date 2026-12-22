@@ -16,7 +16,7 @@ const SAY: [RegExp, string][] = [
   [/^Type the note.*$/, 'Type the note'],
   [/^Enter text.*$/, 'Type the text'],
   [/^Specify start point of text$/, '{Click} where the text goes'],
-  [/^Drag to pan.*$/, 'Drag to move around the sheet'],
+  [/^Drag to pan.*$/, 'Drag to move, double-{Click} to zoom. Nothing can be changed'],
   [/^Specify base point$/, '{Click} a point to hold it by'],
   [/^Specify second point.*$/, '{Click} where it goes'],
   [/^Specify first point$/, '{Click} the first point'],
