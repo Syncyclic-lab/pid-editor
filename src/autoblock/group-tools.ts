@@ -1,3 +1,4 @@
+// Create Group: what is picked becomes one group, its texts attributes that can be edited.
 // The Add and Remove buttons of a group. Add: pick things on the sheet, or make new ones, and they
 // become part of the group. Remove: the group opens, and what is picked in it comes loose again.
 // Other groups that look the same are never changed. Each is one undo step.
@@ -8,7 +9,9 @@ import type { BBox } from '../core/geom';
 import type { Entity, InsertEnt } from '../core/types';
 import type { Shell } from '../ui/shell';
 import { TOOL_ICONS } from '../ui/tool-icons';
-import { OPEN_GROUP, OPEN_PART, addToGroup, canJoin, closeOpenGroups, groupParts, isGroup, ownDefinition, removeFromGroup } from './group';
+import { bboxCenter, bboxUnion } from '../core/geom';
+import { ownDefinition } from '../pid/library/logic';
+import { OPEN_GROUP, OPEN_PART, addToGroup, canJoin, closeOpenGroups, groupParts, isGroup, makeGroup, removeFromGroup } from './group';
 
 /** What can be made on the spot, and which of the new objects are meant (a valve also cuts the pipe in two). */
 const MAKE: Record<string, { cmd: string; is: (e: Entity) => boolean }> = {
@@ -32,6 +35,26 @@ function outline(app: App, b: BBox): Entity[] {
   return [{ id: '_group', type: 'polyline', layer: '0', color: '#2f7bf6', linetype: 'DASHED', closed: true, pts: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }] }];
 }
 
+const colorIn = (app: App) => (e: Entity) => e.color ?? app.doc.layerOf(e).color;
+
+async function create(ctx: CommandContext) {
+  const { app, doc } = ctx;
+  const ids = await ctx.getSelection({ prompt: 'Select objects to put in the new group', filter: (e) => canJoin(e) });
+  const ents = ids.map((id) => doc.get(id)).filter((e): e is Entity => !!e);
+  if (!ents.length) return;
+  const at = bboxCenter(ents.map((e) => app.scene.bbox(e)).reduce((a, b) => bboxUnion(a, b)));
+  const r = makeGroup(doc, ents, at, colorIn(app));
+  let id = '';
+  doc.tx('Create group', () => {
+    doc.setBlock(r.def);
+    doc.removeMany(ents.map((e) => e.id));
+    id = doc.add({ ...r.ins, id: undefined }).id;
+  });
+  app.select([id], false);
+  const n = r.ins.attribs.length;
+  app.message(`Group made of ${ents.length}${n ? `, with ${n} text${n > 1 ? 's' : ''} you can edit` : ''}.`, 'success');
+}
+
 /** Things picked or made become part of the group. */
 function join(app: App, id: string, ids: string[]): number {
   const doc = app.doc;
@@ -40,8 +63,7 @@ function join(app: App, id: string, ids: string[]): number {
   if (!isGroup(ins) || !def) return 0;
   const ents = ids.map((x) => doc.get(x)).filter((e): e is Entity => !!e && canJoin(e, ins));
   if (!ents.length) return 0;
-  const colorOf = (e: Entity) => e.color ?? doc.layerOf(e).color;
-  const r = addToGroup(ins, ownDefinition(doc, ins, def), ents, colorOf);
+  const r = addToGroup(ins, ownDefinition(doc, ins, def), ents, colorIn(app));
   doc.tx('Add to group', () => {
     doc.setBlock(r.def);
     doc.update(r.ins);
@@ -146,6 +168,16 @@ async function remove(ctx: CommandContext) {
 
 export function registerGroupTools(app: App, shell: Shell) {
   app.register({
+    name: 'GROUP',
+    aliases: ['G'],
+    label: 'Create Group',
+    icon: TOOL_ICONS.group,
+    shortcut: 'Ctrl+G',
+    description: 'Make one group of what is picked. Its texts become attributes you can edit',
+    repeatable: false,
+    run: create,
+  });
+  app.register({
     name: 'GROUPADD',
     label: 'Add to Group',
     icon: TOOL_ICONS.groupAdd,
@@ -161,6 +193,9 @@ export function registerGroupTools(app: App, shell: Shell) {
     repeatable: false,
     run: remove,
   });
+  shell.addButton('insert', 'block', { cmd: 'GROUP', size: 'lg' });
+  shell.addButton('home', 'modify', { cmd: 'GROUP', size: 'sm' });
+  app.contextMenuProviders.push((a) => (a.selection.size > 1 && a.selectedEntities().every((e) => canJoin(e)) ? [{ label: 'Create group', cmd: 'GROUP' }] : []));
   shell.addButton('insert', 'block', { cmd: 'GROUPADD', size: 'sm' });
   shell.addButton('insert', 'block', { cmd: 'GROUPREMOVE', size: 'sm' });
   app.openTransforms.push(closeOpenGroups);

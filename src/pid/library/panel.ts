@@ -123,7 +123,7 @@ export class LibraryPanel {
       { label: 'Insert dialog… (INSERT)', action: run('INSERT') },
       { label: 'Title block… (TITLEBLOCK)', action: run('TITLEBLOCK') },
       { separator: true, label: '' },
-      { label: 'Create group from selection (BLOCK)', action: run('BLOCK') },
+      { label: 'Create symbol from selection (BLOCK)', action: run('BLOCK') },
       { label: 'Save group to My Library (LIBSAVE)', action: run('LIBSAVE') },
       { label: 'Import library file… (LIBIMPORT)', action: run('LIBIMPORT') },
       { label: 'Add drawing groups to My Library (LIBIMPORTDWG)', action: run('LIBIMPORTDWG') },

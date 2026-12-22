@@ -20,6 +20,9 @@ import {
   mergeAttdefs,
   collectDeps,
   consumeValues,
+  hasAttribs,
+  innerAttribs,
+  setInnerAttribs,
   inlineMetaFromGeometry,
   insertMatrix,
   makeBlockDef,
@@ -109,7 +112,7 @@ async function blockCommand(ctx: CommandContext, redefine: boolean) {
     suggestion = `BLOCK${i}`;
   }
   const res = await blockDialog({
-    title: redefine ? `Redefine Group ${target}` : 'Create Group',
+    title: redefine ? `Redefine Group ${target}` : 'Create Symbol',
     count: ents.length,
     attdefCount,
     existing: drawingBlocks(app).map((b) => b.name),
@@ -212,7 +215,7 @@ function attdefsForInsert(def: BlockDef | undefined, ins: InsertEnt): AttDef[] {
 
 async function attEdit(ctx: CommandContext, enhanced: boolean) {
   const doc = ctx.doc;
-  const r = await pickInsert(ctx, 'Select group', (e) => e.attribs.length > 0);
+  const r = await pickInsert(ctx, 'Select group', (e) => hasAttribs((n) => doc.blocks.get(n), e));
   if (!r || typeof r === 'string') return;
   const ins = r;
   const def = doc.blocks.get(ins.block);
@@ -225,7 +228,13 @@ async function attEdit(ctx: CommandContext, enhanced: boolean) {
     heights[a.tag] = a.height;
     invisible[a.tag] = !!a.invisible;
   }
-  const res = await attributeDialog(fake, values, { title: enhanced ? `Enhanced Attribute Editor — ${ins.block}` : `Edit Attributes — ${ins.block}`, enhanced, heights, invisible });
+  // tags of the symbols that were put in the group
+  const inner = enhanced ? [] : innerAttribs((n) => doc.blocks.get(n), ins);
+  for (const { key, attrib, of } of inner) {
+    fake.attdefs.push({ ...attrib, tag: key, prompt: of.description || of.name });
+    values[key] = attrib.value;
+  }
+  const res = await attributeDialog(fake, values, { thumbDeps: def ? collectDeps((n) => doc.blocks.get(n), def) : [], title: enhanced ? `Enhanced Attribute Editor — ${ins.block}` : `Edit Attributes — ${ins.block}`, enhanced, heights, invisible });
   ctx.clearHighlight();
   if (!res) return;
   const cur = doc.get(ins.id);
@@ -239,8 +248,9 @@ async function attEdit(ctx: CommandContext, enhanced: boolean) {
     }
     return n;
   });
+  const changed = Object.fromEntries(inner.filter((x) => (res.values[x.key] ?? x.attrib.value) !== x.attrib.value).map((x) => [x.key, res.values[x.key]]));
   doc.tx('Edit attributes', () => {
-    doc.update({ ...cur, attribs });
+    doc.update({ ...setInnerAttribs(doc, cur, changed), attribs });
     if (def) {
       const vals: Record<string, string> = {};
       for (const a of attribs) vals[a.tag] = a.value;
@@ -328,9 +338,9 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
   app.register({
     name: 'BLOCK',
     aliases: ['B', 'BMAKE', 'BLOCKCREATE'],
-    label: 'Create Group',
+    label: 'Create Symbol',
     icon: icons.block,
-    description: 'Make a group (symbol) from selected objects: name, base point, P&ID type, {TAG} texts become attributes.',
+    description: 'Make a symbol to place again and again: name, base point, P&ID type, {TAG} texts become attributes.',
     run: (ctx) => blockCommand(ctx, false),
   });
   app.register({

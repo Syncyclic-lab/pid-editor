@@ -13,7 +13,7 @@ export interface KeyTargets {
   openTools(): void;
 }
 
-const CTRL: Record<string, string> = { y: 'REDO', c: 'COPYCLIP', v: 'PASTECLIP', x: 'CUTCLIP', d: 'DUPLICATE', a: 'SELECTALL', s: 'SAVE', o: 'OPEN', n: 'NEW', p: 'PLOT', '1': 'PROPERTIES' };
+const CTRL: Record<string, string> = { y: 'REDO', c: 'COPYCLIP', v: 'PASTECLIP', x: 'CUTCLIP', d: 'DUPLICATE', g: 'GROUP', a: 'SELECTALL', s: 'SAVE', o: 'OPEN', n: 'NEW', p: 'PLOT', '1': 'PROPERTIES' };
 const CTRL_SHIFT: Record<string, string> = { c: 'COPYBASE', v: 'PASTEBLOCK', s: 'SAVEAS', z: 'REDO' };
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 
