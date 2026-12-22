@@ -55,8 +55,8 @@ export function mtextToPlain(src: string): string {
         i += 2;
         continue;
       }
-      if (/\d/.test(k) && /^\d{3}$/.test(s.substr(i + 2, 3))) {
-        out += String.fromCharCode(parseInt(s.substr(i + 2, 3), 10));
+      if (/\d/.test(k) && /^\d{3}$/.test(s.slice(i + 2, i + 5))) {
+        out += String.fromCharCode(parseInt(s.slice(i + 2, i + 5), 10));
         i += 4;
         continue;
       }
