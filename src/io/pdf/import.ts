@@ -6,6 +6,7 @@ import { Drawing } from '../../core/document';
 import { type BBox, type Mat, matMul } from '../../core/geom';
 import type { DrawingJSON, Entity, ImageEnt, Layer, NewEntity } from '../../core/types';
 import type { BuildStats, OcgInfo } from './build';
+import { shxTexts } from './cad-plot';
 import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE, ASSET_UNDERLAY_PREFIX, PDF_LAYERS, type PdfImportOptions } from './options';
 import { MM_PER_PT, bytesToDataUrl, hashString, textToDataUrl, yieldToUI } from './util';
 import { type VectorJob, type VectorJobRunner, runVectorJobInline } from './vector-job';
@@ -220,6 +221,7 @@ export async function importPageVectors(pdfjs: PdfJsLike, pdf: PDFDocumentProxy,
     const tc: any = pre?.textContent ?? (await page.getTextContent());
     text = { items: tc.items, styles: tc.styles };
   }
+  const shx = opts.text && opts.cadCleanup ? shxTexts(await page.getAnnotations()) : [];
   const ocgs = await getOcgs(pdf);
   await yieldToUI();
   const job: VectorJob = {
@@ -228,6 +230,7 @@ export async function importPageVectors(pdfjs: PdfJsLike, pdf: PDFDocumentProxy,
     W: geom.W,
     mmPerUser: geom.mmPerUser,
     text,
+    shx,
     opts,
     page: geom.page,
     ocgs: [...ocgs],

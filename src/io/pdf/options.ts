@@ -24,6 +24,11 @@ export interface PdfImportOptions {
   linetypes: boolean;
   layering: Layering;
   annotations: boolean;
+  /**
+   * Undo what CAD plotting does to a drawing: SHX strokes back to text, thick-line fills back to lines,
+   * double linework dropped. Missing on drawings imported before it existed, which must re-import as they were.
+   */
+  cadCleanup?: boolean;
 }
 
 export const DEFAULT_IMPORT_OPTIONS: PdfImportOptions = {
@@ -42,6 +47,7 @@ export const DEFAULT_IMPORT_OPTIONS: PdfImportOptions = {
   linetypes: true,
   layering: 'ocg',
   annotations: true,
+  cadCleanup: true,
 };
 
 /** Standard layer names used by the importer. */
