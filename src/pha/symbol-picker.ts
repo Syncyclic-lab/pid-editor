@@ -1,5 +1,4 @@
-// The palette under the Valve / Equipment / Instrument buttons. It answers the command's prompt,
-// so typing a name in the command line does the same as clicking a tile.
+// The palette over the Valve / Equipment / Instrument buttons. It answers the command's prompt.
 
 import type { App } from '../app/app';
 import type { PidKind } from '../core/types';
@@ -56,16 +55,16 @@ const percent = (s: number) => `${Math.round(s * 100)}%`;
 /** Show the palette; returns what closes it. */
 export function openPicker(app: App, f: Family): () => void {
   const search = h('input', { type: 'search', class: 'rls-search', placeholder: 'Search all symbols', spellcheck: false });
-  const tag = h('input', { type: 'text', class: 'rls-tag', placeholder: 'e.g. HV-2205', value: pickerState.tag, spellcheck: false });
+  const tag = h('input', { type: 'text', class: 'rls-tag', placeholder: 'optional', value: pickerState.tag, spellcheck: false });
   const size = h('select', { class: 'rls-size' }, h('option', { value: '0' }, `Auto (${percent(drawingSize(app))})`), SIZES.map((s) => h('option', { value: String(s) }, percent(s))));
   size.value = String(pickerState.size);
   const grid = h('div', { class: 'rls-grid' });
   const el = h(
     'div',
-    { class: 'rls-picker', role: 'dialog', 'aria-label': `Pick a ${f.what}` },
+    { class: 'rls-picker' + (f.cmd.startsWith('RL') ? ' red' : ''), role: 'dialog', 'aria-label': `Pick a ${f.what}` },
     search,
     grid,
-    h('div', { class: 'rls-foot' }, h('label', { title: 'Shown on the first symbol you place' }, 'Tag (optional)', tag), h('label', { title: 'Compared with the library symbols. Auto matches the instrument bubbles on this sheet.' }, 'Size', size)),
+    h('div', { class: 'rls-foot' }, h('label', { title: 'Shown on the first symbol you place' }, 'Tag', tag), h('label', { title: 'Compared with the library symbols. Auto matches the instrument bubbles on this sheet.' }, 'Size', size)),
   );
   const pick = (key: string) => app.input.submitText(key);
   const fill = () => {
@@ -96,12 +95,14 @@ export function openPicker(app: App, f: Family): () => void {
   });
   fill();
   document.body.append(el);
-  const at = document.querySelector(`.pha-toolbar [data-cmd="${f.cmd}"]`)?.getBoundingClientRect();
+  // above its button in the tool bar
+  const at = document.querySelector(`.belt-host :is([data-cmd="${f.cmd}"], [data-tool="${f.cmd}"])`)?.getBoundingClientRect();
   const host = app.canvasHost.getBoundingClientRect();
   const shown = !!at?.width;
-  el.style.left = `${Math.max(8, Math.min(shown ? at.left : host.left + 12, window.innerWidth - el.offsetWidth - 8))}px`;
-  el.style.top = `${(shown ? at.bottom : host.top) + 6}px`;
-  search.focus();
+  el.style.left = `${Math.max(8, Math.min(shown ? at.left + at.width / 2 - el.offsetWidth / 2 : host.left + 12, window.innerWidth - el.offsetWidth - 8))}px`;
+  el.style.bottom = `${window.innerHeight - (shown ? at.top : host.bottom) + 12}px`;
+  // (a keyboard would cover the symbols on a tablet)
+  if (app.input.pointer !== 'touch') search.focus();
   return () => {
     el.remove();
     app.renderer.over.focus();

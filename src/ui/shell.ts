@@ -1,14 +1,17 @@
-// Application chrome: title bar, ribbon, side docks, status bar.
+// Application chrome. The drawing fills the window; everything else floats over it: a bar with
+// the file and sheet at the top, the tools at the bottom, drawers at the sides that stay closed
+// until they are asked for, and one place to find everything else (finder.ts).
 
 import type { App } from '../app/app';
 import { clear, h, svgIcon } from './dom';
 import { ICONS } from './icons';
 
-export interface RibbonButton {
+export interface ToolButton {
   cmd?: string;
   label?: string;
   icon?: string;
   title?: string;
+  /** Kept by the feature modules for the order of importance; tiles are all one size. */
   size?: 'lg' | 'sm';
   onClick?: () => void;
   /** Custom element instead of a button (combos etc). */
@@ -18,15 +21,12 @@ export interface RibbonButton {
 }
 
 interface Group {
-  id: string;
-  label: string;
   el: HTMLElement;
   items: HTMLElement;
 }
 
 interface Tab {
   id: string;
-  label: string;
   order: number;
   btn: HTMLButtonElement;
   panel: HTMLElement;
@@ -39,131 +39,114 @@ export interface PanelDef {
   side: 'left' | 'right';
   el: HTMLElement;
   order?: number;
-  icon?: string;
 }
 
-export interface StatusToggle {
-  id: string;
+export interface Aid {
   label: string;
-  title: string;
   get: () => boolean;
   toggle: () => void;
-  menu?: () => { label: string; checked?: boolean; action: () => void }[];
 }
+
+type Side = 'left' | 'right';
+const SIDES = ['left', 'right'] as const;
+
+/** Below this width a drawer covers most of the sheet, so it closes once something was chosen in it. */
+const ROOMY = 1280;
 
 export class Shell {
   root: HTMLElement;
+  topbar: HTMLElement;
+  /** Name of the drawing or sheet. */
   titleEl: HTMLElement;
-  quick: HTMLElement;
-  ribbonTabs: HTMLElement;
-  ribbonBody: HTMLElement;
+  /** Holds the title and, for a drawing set, the way to other sheets. */
+  where: HTMLElement;
+  topRight: HTMLElement;
   left: HTMLElement;
   right: HTMLElement;
   canvasHost: HTMLElement;
-  cmdHost: HTMLElement;
-  status: HTMLElement;
-  statusLeft: HTMLElement;
-  statusRight: HTMLElement;
-  coordsEl: HTMLElement;
+  /** Messages and what to do next, top centre. */
+  hintHost: HTMLElement;
+  /** Tool bars, bottom centre. */
+  beltHost: HTMLElement;
+  /** Modules put ways to continue earlier work here (start screen). */
+  startSlot = h('div', { class: 'start-recent' });
+  /** All tools by subject; shown in the finder. */
+  toolTabs: HTMLElement;
+  toolPanels: HTMLElement;
+  aids: Aid[] = [];
+  /** Name of the open sheet of a drawing set. */
+  sheetTitle: () => string | undefined = () => undefined;
   private tabs = new Map<string, Tab>();
-  private activeTab = '';
   private panels = new Map<string, { def: PanelDef; tab: HTMLButtonElement }>();
-  private activePanel: Record<'left' | 'right', string> = { left: '', right: '' };
+  private activePanel: Record<Side, string> = { left: '', right: '' };
   /** Panels available in this workspace (null = all), and what was showing before the limit. */
   private only: Set<string> | null = null;
   private unlimited = this.activePanel;
-  private toggles: { t: StatusToggle; el: HTMLElement }[] = [];
   private activeButtons: { el: HTMLElement; active: () => boolean }[] = [];
   app!: App;
 
   constructor(parent: HTMLElement) {
-    this.titleEl = h('div', { class: 'doc-title' }, 'Untitled');
-    this.quick = h('div', { class: 'quick' });
-    const brand = h(
-      'div',
-      { class: 'brand' },
-      h('span', {
-        class: 'logo',
-        html: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="12" r="4"/><path d="M11 12h3"/><path d="M14 8l6 4-6 4z"/></svg>',
-      }),
-      h('span', { class: 'brand-name' }, 'P&ID Studio'),
-    );
-    const topbar = h('header', { class: 'topbar' }, brand, this.quick, this.titleEl, h('div', { class: 'top-right', id: 'top-right' }));
-    this.ribbonTabs = h('div', { class: 'ribbon-tabs' });
-    this.ribbonBody = h('div', { class: 'ribbon-body' });
-    const ribbon = h('nav', { class: 'ribbon' }, this.ribbonTabs, this.ribbonBody);
-    this.left = h('aside', { class: 'dock left' }, h('div', { class: 'dock-tabs' }), h('div', { class: 'dock-body' }));
-    this.right = h('aside', { class: 'dock right' }, h('div', { class: 'dock-tabs' }), h('div', { class: 'dock-body' }));
+    this.titleEl = h('span', { class: 'doc-title' }, 'Untitled');
+    this.where = h('div', { class: 'where' }, this.titleEl);
+    this.topRight = h('div', { class: 'top-right' });
+    this.topbar = h('header', { class: 'topbar' }, this.where, this.topRight);
+    this.toolTabs = h('div', { class: 'tool-tabs' });
+    this.toolPanels = h('div', { class: 'tool-panels' });
     this.canvasHost = h('div', { class: 'canvas-host', id: 'canvas-host' });
-    const leftHandle = h('div', { class: 'dock-handle left', title: 'Drag to resize' });
-    const rightHandle = h('div', { class: 'dock-handle right', title: 'Drag to resize' });
-    const main = h('main', { class: 'workspace' }, this.left, leftHandle, h('section', { class: 'canvas-wrap' }, this.canvasHost), rightHandle, this.right);
-    this.cmdHost = h('div', { class: 'cmdline-host' });
-    this.coordsEl = h('div', { class: 'coords' }, '0, 0');
-    this.statusLeft = h('div', { class: 'status-left' }, this.coordsEl);
-    this.statusRight = h('div', { class: 'status-right' });
-    this.status = h('footer', { class: 'statusbar' }, this.statusLeft, this.statusRight);
-    this.root = h('div', { class: 'app-root' }, topbar, ribbon, main, this.cmdHost, this.status);
+    this.left = this.drawer('left');
+    this.right = this.drawer('right');
+    this.hintHost = h('div', { class: 'hint-host cmdline-host' });
+    this.beltHost = h('div', { class: 'belt-host' });
+    const stage = h('main', { class: 'stage' }, this.canvasHost, this.hintHost, this.beltHost, this.left, this.right);
+    this.root = h('div', { class: 'app-root' }, this.topbar, stage);
     parent.appendChild(this.root);
-    this.makeResizable(leftHandle, this.left, 'left');
-    this.makeResizable(rightHandle, this.right, 'right');
   }
 
   bind(app: App) {
     this.app = app;
-    app.on('cursor', (p: { x: number; y: number }) => {
-      this.coordsEl.textContent = `${fmtC(p.x)}, ${fmtC(p.y)}`;
-    });
-    app.on('settings', () => this.refreshToggles());
+    app.on('settings', () => this.refreshActive());
     app.on('selection', () => this.refreshActive());
     app.on('command-end', () => this.refreshActive());
     app.doc.on('history', () => this.refreshActive());
-    app.doc.on('change', (ch) => {
-      if (ch.info || ch.full) this.updateTitle();
-      this.updateTitle();
-    });
+    app.doc.on('change', () => this.updateTitle());
     app.on('show-panel', (id: string) => this.showPanel(id));
+    new ResizeObserver(() => this.updateInsets()).observe(this.canvasHost);
     this.updateTitle();
   }
 
   updateTitle() {
     const d = this.app.doc;
-    const name = d.info.fileName || d.info.title || 'Untitled';
-    this.titleEl.textContent = (d.dirty ? '● ' : '') + name;
-    document.title = `${name} — P&ID Studio`;
+    const name = this.sheetTitle() || d.info.fileName || d.info.title || 'Untitled';
+    this.titleEl.textContent = name.replace(/\.pidx$/i, '');
+    this.where.classList.toggle('unsaved', d.dirty && d.entities.size > 0);
+    this.titleEl.title = d.dirty ? `${name} (changed since it was saved)` : name;
+    document.title = `${d.dirty ? '● ' : ''}${name} — P&ID Studio`;
   }
 
-  // ------------------------------------------------------------ quick access
-  addQuick(cmd: string, icon: string, title: string) {
-    const b = h('button', { class: 'qbtn', title, html: svgIcon(ICONS[icon] ?? icon, 18), onclick: () => this.app.run(cmd) });
-    this.quick.appendChild(b);
-    if (cmd === 'UNDO') this.activeButtons.push({ el: b, active: () => false });
-    return b;
+  /** A square button for the top bar. */
+  iconButton(icon: string, title: string, action: () => void, cls = ''): HTMLButtonElement {
+    return h('button', { class: `tbtn ${cls}`, title, 'aria-label': title, html: svgIcon(ICONS[icon] ?? icon, 20), onclick: action });
   }
 
-  // ------------------------------------------------------------ ribbon
+  // ------------------------------------------------------------ all tools, by subject
   addTab(id: string, label: string, order = 50): Tab {
     let t = this.tabs.get(id);
     if (t) return t;
     const btn = h('button', { class: 'rtab', onclick: () => this.selectTab(id) }, label);
-    const panel = h('div', { class: 'rpanel', 'data-tab': id });
-    t = { id, label, order, btn, panel, groups: new Map() };
+    t = { id, order, btn, panel: h('div', { class: 'rpanel', 'data-tab': id }), groups: new Map() };
     this.tabs.set(id, t);
-    const sorted = [...this.tabs.values()].sort((a, b) => a.order - b.order);
-    clear(this.ribbonTabs);
-    sorted.forEach((x) => this.ribbonTabs.appendChild(x.btn));
-    this.ribbonBody.appendChild(panel);
-    if (!this.activeTab) this.selectTab(id);
-    else panel.style.display = 'none';
+    this.toolTabs.replaceChildren(...[...this.tabs.values()].sort((a, b) => a.order - b.order).map((x) => x.btn));
+    this.toolPanels.appendChild(t.panel);
+    this.selectTab(this.tabs.keys().next().value!);
     return t;
   }
 
   selectTab(id: string) {
-    this.activeTab = id;
     for (const t of this.tabs.values()) {
       t.btn.classList.toggle('active', t.id === id);
-      t.panel.style.display = t.id === id ? '' : 'none';
+      t.panel.hidden = t.id !== id;
     }
+    this.toolPanels.scrollTop = 0;
   }
 
   addGroup(tabId: string, groupId: string, label: string): Group {
@@ -171,15 +154,15 @@ export class Shell {
     let g = t.groups.get(groupId);
     if (g) return g;
     const items = h('div', { class: 'rgroup-items' });
-    const el = h('div', { class: 'rgroup' }, items, h('div', { class: 'rgroup-label' }, label));
-    g = { id: groupId, label, el, items };
+    const el = h('section', { class: 'rgroup' }, h('h3', { class: 'rgroup-label' }, label), items);
+    g = { el, items };
     t.groups.set(groupId, g);
     t.panel.appendChild(el);
     return g;
   }
 
-  /** Add a ribbon button. Missing label/icon/title come from the command definition. */
-  addButton(tabId: string, groupId: string, b: RibbonButton): HTMLElement {
+  /** Add a tool. Missing label/icon/title come from the command definition. */
+  addButton(tabId: string, groupId: string, b: ToolButton): HTMLElement {
     const g = this.addGroup(tabId, groupId, groupId);
     if (b.el) {
       g.items.appendChild(b.el);
@@ -187,30 +170,22 @@ export class Shell {
     }
     const def = b.cmd ? this.app.commands.get(b.cmd) : undefined;
     const label = b.label ?? def?.label ?? b.cmd ?? '';
-    const icon = b.icon ? ICONS[b.icon] ?? b.icon : def?.icon;
-    const title =
-      b.title ??
-      (def ? `${def.label} (${def.name}${def.aliases?.length ? ', ' + def.aliases.join(', ') : ''})${def.shortcut ? ' — ' + def.shortcut : ''}${def.description ? '\n' + def.description : ''}` : label);
-    const size = b.size ?? 'sm';
     const el = h(
       'button',
       {
-        class: 'rbtn ' + size,
-        title,
-        onclick: () => (b.onClick ? b.onClick() : b.cmd && this.app.run(b.cmd)),
+        class: 'rbtn',
+        title: b.title ?? [def?.description ?? label, def?.shortcut && `(${def.shortcut})`].filter(Boolean).join(' '),
+        'data-cmd': b.cmd,
+        onclick: () => {
+          this.app.emit('tool-chosen');
+          if (b.onClick) b.onClick();
+          else if (b.cmd) void this.app.run(b.cmd);
+        },
       },
-      h('span', { class: 'ico', html: svgIcon(icon, size === 'lg' ? 26 : 18) }),
+      h('span', { class: 'ico', html: svgIcon(b.icon ? ICONS[b.icon] ?? b.icon : def?.icon, 22) }),
       h('span', { class: 'lbl' }, label),
     );
-    if (size === 'sm') {
-      // small buttons stack in columns of 3
-      let col = g.items.lastElementChild as HTMLElement | null;
-      if (!col || !col.classList.contains('rcol') || col.childElementCount >= 3) {
-        col = h('div', { class: 'rcol' });
-        g.items.appendChild(col);
-      }
-      col.appendChild(el);
-    } else g.items.appendChild(el);
+    g.items.appendChild(el);
     if (b.active) this.activeButtons.push({ el, active: b.active });
     return el;
   }
@@ -219,40 +194,81 @@ export class Shell {
     for (const { el, active } of this.activeButtons) el.classList.toggle('on', !!active());
   }
 
-  // ------------------------------------------------------------ docks
+  // ------------------------------------------------------------ drawers
+  private drawer(side: Side): HTMLElement {
+    const close = h('button', { class: 'dock-x', title: 'Close', 'aria-label': 'Close panel', onclick: () => this.closeDock(side) }, '×');
+    const handle = h('div', { class: 'dock-handle', title: 'Drag to resize' });
+    const el = h('aside', { class: `dock ${side} collapsed` }, h('div', { class: 'dock-head' }, h('div', { class: 'dock-tabs' }), close), h('div', { class: 'dock-body' }), handle);
+    this.makeResizable(handle, el, side);
+    return el;
+  }
+
+  private dock(side: Side) {
+    return side === 'left' ? this.left : this.right;
+  }
+
   addPanel(def: PanelDef) {
-    const dock = def.side === 'left' ? this.left : this.right;
-    const tabs = dock.querySelector('.dock-tabs')!;
-    const body = dock.querySelector('.dock-body')!;
+    const dock = this.dock(def.side);
     const tab = h('button', { class: 'dtab', onclick: () => this.showPanel(def.id) }, def.title);
     def.el.classList.add('panel');
     def.el.dataset.panel = def.id;
     this.panels.set(def.id, { def, tab });
-    const ordered = [...this.panels.values()].filter((p) => p.def.side === def.side).sort((a, b) => (a.def.order ?? 50) - (b.def.order ?? 50));
+    const ordered = this.panelsAt(def.side);
+    const tabs = dock.querySelector('.dock-tabs')!;
     clear(tabs);
     ordered.forEach((p) => tabs.appendChild(p.tab));
-    body.appendChild(def.el);
-    if (!this.activePanel[def.side] || (def.order ?? 50) < (this.panels.get(this.activePanel[def.side])?.def.order ?? 50)) this.showPanel(def.id);
-    else def.el.style.display = 'none';
+    dock.querySelector('.dock-body')!.appendChild(def.el);
+    this.activatePanel(def.side, ordered[0].def.id);
+  }
+
+  private panelsAt(side: Side) {
+    return [...this.panels.values()].filter((p) => p.def.side === side).sort((a, b) => (a.def.order ?? 50) - (b.def.order ?? 50));
+  }
+
+  /** The panels that can be opened now. */
+  availablePanels(): PanelDef[] {
+    return SIDES.flatMap((s) => this.panelsAt(s)).map((p) => p.def).filter((d) => !this.only || this.only.has(d.id));
+  }
+
+  panelOpen(id: string): boolean {
+    const p = this.panels.get(id);
+    return !!p && this.activePanel[p.def.side] === id && !this.dock(p.def.side).classList.contains('collapsed');
+  }
+
+  get roomy(): boolean {
+    return window.innerWidth >= ROOMY;
   }
 
   showPanel(id: string) {
     const p = this.panels.get(id);
     if (!p || (this.only && !this.only.has(id))) return;
-    const side = p.def.side;
-    const dock = side === 'left' ? this.left : this.right;
-    if (dock.classList.contains('collapsed')) {
-      dock.classList.remove('collapsed');
-      // the canvas shrinks to make room for the reopened dock
-      this.app?.renderer?.resize();
-    }
-    this.activatePanel(side, id);
+    if (!this.roomy) this.closeDock(p.def.side === 'left' ? 'right' : 'left');
+    this.activatePanel(p.def.side, id);
+    this.dock(p.def.side).classList.remove('collapsed');
+    this.updateInsets();
+    this.app?.emit('panel', id);
   }
 
-  private activatePanel(side: 'left' | 'right', id: string) {
+  togglePanel(id: string) {
+    const p = this.panels.get(id);
+    if (p && this.panelOpen(id)) this.closeDock(p.def.side);
+    else this.showPanel(id);
+  }
+
+  closeDock(side: Side) {
+    this.dock(side).classList.add('collapsed');
+    this.updateInsets();
+    this.app?.emit('panel', null);
+  }
+
+  /** Something was chosen in a drawer: get it out of the way where it hides the sheet. */
+  closeIfNarrow(side: Side) {
+    if (!this.roomy) this.closeDock(side);
+  }
+
+  private activatePanel(side: Side, id: string) {
     this.activePanel[side] = id;
-    for (const q of this.panels.values()) {
-      if (q.def.side !== side) continue;
+    for (const q of this.panelsAt(side)) {
       q.tab.classList.toggle('active', q.def.id === id);
       q.def.el.style.display = q.def.id === id ? '' : 'none';
     }
@@ -263,24 +279,28 @@ export class Shell {
     if (!ids && !this.only) return;
     if (!this.only) this.unlimited = { ...this.activePanel };
     this.only = ids && new Set(ids);
-    for (const side of ['left', 'right'] as const) {
-      const all = [...this.panels.values()].filter((p) => p.def.side === side);
+    for (const side of SIDES) {
+      const all = this.panelsAt(side);
       const shown = all.filter((p) => !this.only || this.only.has(p.def.id)).map((p) => p.def.id);
       for (const p of all) p.tab.style.display = shown.includes(p.def.id) ? '' : 'none';
       const want = (ids ? this.activePanel : this.unlimited)[side];
       this.activatePanel(side, shown.includes(want) ? want : shown[0] ?? '');
-      (side === 'left' ? this.left : this.right).classList.toggle('empty', !shown.length);
+      this.dock(side).classList.toggle('empty', !shown.length);
     }
-    this.app.renderer.resize();
+    this.updateInsets();
   }
 
-  toggleDock(side: 'left' | 'right') {
-    const dock = side === 'left' ? this.left : this.right;
-    dock.classList.toggle('collapsed');
-    this.app.renderer.resize();
+  /** What covers the edges of the sheet, so that zooming to fit shows all of it. */
+  updateInsets() {
+    if (!this.app) return;
+    const wide = (d: HTMLElement) => (this.roomy && d.offsetWidth ? d.offsetWidth + 12 : 0);
+    this.app.view.insets = { left: wide(this.left), right: wide(this.right), top: 60, bottom: this.beltHost.offsetHeight + 16 };
+    // the bars are centred on the part of the sheet that is free
+    this.root.style.setProperty('--free-left', `${this.app.view.insets.left}px`);
+    this.root.style.setProperty('--free-right', `${this.app.view.insets.right}px`);
   }
 
-  private makeResizable(handle: HTMLElement, dock: HTMLElement, side: 'left' | 'right') {
+  private makeResizable(handle: HTMLElement, dock: HTMLElement, side: Side) {
     handle.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const startX = e.clientX;
@@ -288,52 +308,20 @@ export class Shell {
       handle.setPointerCapture(e.pointerId);
       const move = (ev: PointerEvent) => {
         const dx = ev.clientX - startX;
-        const w = Math.max(160, Math.min(560, side === 'left' ? startW + dx : startW - dx));
-        dock.style.width = w + 'px';
+        dock.style.width = Math.max(240, Math.min(620, side === 'left' ? startW + dx : startW - dx)) + 'px';
       };
       const up = () => {
         handle.removeEventListener('pointermove', move);
         handle.removeEventListener('pointerup', up);
+        this.updateInsets();
       };
       handle.addEventListener('pointermove', move);
       handle.addEventListener('pointerup', up);
     });
-    handle.addEventListener('dblclick', () => this.toggleDock(side));
   }
 
-  // ------------------------------------------------------------ status bar
-  addToggle(t: StatusToggle) {
-    const el = h('button', {
-      class: 'stoggle',
-      title: t.title,
-      onclick: () => {
-        t.toggle();
-        this.refreshToggles();
-      },
-    }, t.label);
-    if (t.menu) {
-      el.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        this.app.emit('menu', { x: e.clientX, y: e.clientY, items: t.menu!().map((m) => ({ label: (m.checked ? '✓ ' : ' ') + m.label, action: m.action })) });
-      });
-    }
-    this.statusRight.appendChild(el);
-    this.toggles.push({ t, el });
-    this.refreshToggles();
-    return el;
+  /** Something small that is always in sight while it matters (the live badge). */
+  addStatusItem(el: HTMLElement) {
+    this.topRight.prepend(el);
   }
-
-  addStatusItem(el: HTMLElement, side: 'left' | 'right' = 'right') {
-    (side === 'left' ? this.statusLeft : this.statusRight).appendChild(el);
-  }
-
-  refreshToggles() {
-    for (const { t, el } of this.toggles) el.classList.toggle('on', t.get());
-  }
-}
-
-function fmtC(n: number) {
-  const a = Math.abs(n);
-  const d = a >= 10000 ? 1 : a >= 100 ? 2 : 3;
-  return n.toFixed(d);
 }

@@ -2,9 +2,30 @@
 
 A browser-based editor for **piping & instrumentation diagrams**. Open a client's AutoCAD drawing (DWG/DXF) or a PDF, mark it up with CAD-grade tools and an ISA 5.1 / ISO 10628 symbol library, and export it back to PDF or DXF. Everything runs locally in the browser; no files are uploaded anywhere.
 
-It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D P&ID work (command line with aliases, object snaps, ortho/polar, grips, layers, blocks and attributes) and adds P&ID-specific tools on top.
+You need no CAD experience to use it: the tools you reach for most sit in one bar at the bottom, a hint at the top says what to do next, and things are moved by dragging them. It works the same with a mouse, a laptop trackpad, a finger or a pen. The AutoCAD LT features that matter for 2D P&ID work are still there (object snaps, ortho/polar, grips, layers, blocks and attributes, command names in the search box), with P&ID-specific tools on top.
 
 **Live app:** https://syncyclic-lab.github.io/pid-editor/
+
+![A valve picked, with its buttons beside it](docs/images/editor.png)
+
+![The same on a tablet](docs/images/tablet.png)
+
+## Getting around
+
+| | Mouse | Trackpad | Touch |
+|---|---|---|---|
+| Move the sheet | hold the wheel, or the space bar, and drag | slide two fingers | drag blank space, or two fingers |
+| Zoom | wheel | pinch | pinch |
+| Pick | click; Shift adds | click; Shift adds | tap; **Pick more** adds |
+| Pick with a box | drag | drag | hold, then drag |
+| Move something | drag it | drag it | tap it, then drag it |
+| More about it | right click | two-finger click | hold |
+
+- The bar at the bottom has Select, Move sheet, Line, Valve, Instrument, Equipment, Text, Markup and Eraser. A tool with variants shows them just above the bar. **All tools** has the rest, by subject.
+- **Find a tool, tag or sheet** (`/` or Ctrl+K) searches everything at once: tools by name or by AutoCAD command (`TR`, `OFFSET`), tags and text on the sheet, and sheets in the set.
+- What you pick gets its own buttons (edit the tag, turn, flip, copy, delete), corner handles to resize it and a round handle to turn it. Pipes stay connected to a symbol that you move and stay square.
+- While you place a point with a finger, a magnifier shows what is under it. A pen draws while the hand rests on the screen.
+- To draw to an exact length, just type it. Library, Sheets, Details, Layers and PHA are panels that you open when you need them, from the menu or the tools that use them.
 
 ## Features
 
@@ -15,9 +36,9 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 - Native `.pidx` project files, with autosave and crash recovery in the browser.
 
 **Drafting**
-- Command line with AutoCAD-style commands and aliases (`L`, `PL`, `C`, `M`, `CO`, `TR`, `O`, …), typed coordinates (`x,y`, `@dx,dy`, `@dist<angle`) and direct distance entry.
+- AutoCAD-style commands and aliases (`L`, `PL`, `C`, `M`, `CO`, `TR`, `O`, …) in the search box, typed coordinates (`x,y`, `@dx,dy`, `@dist<angle`) and direct distance entry.
 - Object snaps (endpoint, midpoint, center, quadrant, intersection, perpendicular, nearest, insertion, node, symbol port), ortho, polar tracking, grid and snap.
-- Selection by pick, window and crossing; grips with grip-stretch; Properties and Layers panels.
+- Selection by pick, window and crossing; dragging, resizing and turning by handles; Details and Layers panels.
 - Draw: line, polyline, rectangle, polygon, circle, arc, ellipse, spline, hatch, wipeout, revision cloud, text, multiline text, dimensions and leaders.
 - Modify: move, copy, rotate, scale, mirror, offset, trim, extend, break, join, explode, stretch, array, fillet, chamfer, lengthen, align, match properties, PEDIT, overkill.
 - Copy and paste between drawings and browser tabs, including paste-to-original-coordinates and paste-as-block.
@@ -27,7 +48,7 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 - PDFs plotted by AutoCAD: SHX (stroke font) lettering comes in as editable text and thick pipes as lines; the sheet index reads drawing numbers from it.
 - The source PDF is kept once in browser storage (IndexedDB). Sheets are vectorized on demand in a Web Worker; only recently used sheets stay in memory, with their undo history.
 - **Sheets** panel: search by drawing number, title or tag (`P-205A`, `p205a`, line numbers), list or thumbnail grid, groups from the PDF bookmarks or drawing-number series, and All / Edited / Flagged filters.
-- Sheet tabs under the canvas; Ctrl+PageUp / Ctrl+PageDown move between sheets. Double-click an off-page connector to jump to the sheet it references.
+- The sheet name in the top bar switches sheets, as do its arrows and PageUp / PageDown. Double-click an off-page connector to jump to the sheet it references.
 - Scanned sheets are detected and placed as underlays automatically. Import options are under the panel's settings button; `PDFIMPORT` still imports a single page with the full options dialog.
 - Export the current sheet, only the edited sheets, or the full package. Untouched pages are copied from the original PDF unchanged, and edited sheets carry their editable data, so a re-opened package resumes where you left off.
 - Equipment, instrument, valve and line lists can cover the current sheet or all edited sheets.
@@ -41,17 +62,17 @@ It is not an AutoCAD clone. It keeps the AutoCAD LT features that matter for 2D 
 - Equipment, instrument, valve and line lists, exportable as CSV.
 
 **PHA workspaces**
-- A switch at the top picks the workspace: **Edit** (the full ribbon), **PHA Prep** (noding) or **PHA Update** (live redlining during the review). The choice is kept with the drawing set.
+- A switch at the top picks the workspace: **Edit** (drafting), **PHA Prep** (noding) or **PHA Update** (live redlining during the review). The choice is kept with the drawing set.
 - **Nodes** hold a number and a name, up to 60 per study. Each node has its own color; after 15 nodes the colors repeat with a different line type (dashed, dotted, dash-dot), so all 60 are distinct. Highlight lines (`NODELINE`), areas (`NODEAREA`) and mark node boundaries with a flag (`NODEFLAG`) or, on crowded sheets, with just the numbered box (`NODELABEL`); `NODEERASE` removes one.
 - A tool in **PHA Prep** stays on until you pick another one, click **Select** or press Esc (while drawing, Esc only drops the current highlight). It also stays on through undo, node changes and sheet switches.
 - The drawing is locked in PHA Prep: only highlights and boundaries can be clicked, selected, moved, reshaped or erased. In Edit and PHA Update it is the other way round, so drafting and redlining never pick up a highlight.
-- **Redlines** in PHA Update go on a `REDLINE` layer: cloud, new line, delete (X) and note with leader. After each markup a card ties it to a **recommendation** (`R-n`) or a **clarification** (`C-n`), or leaves it untagged; Enter re-uses the last reference. A bubble with the reference is drawn on the sheet. A note is typed on the sheet, right where you put it (Enter finishes, Shift+Enter starts a new line). Click a note and drag a corner to resize it, its middle to move it or the arrow to point it elsewhere; double-click it to change the text.
+- **Redlines** in PHA Update go on a `REDLINE` layer: red pen, cloud, new line, delete (X) and note with leader. After each markup a card ties it to a **recommendation** (`R-n`) or a **clarification** (`C-n`), or leaves it untagged; Enter re-uses the last reference. A bubble with the reference is drawn on the sheet. A note is typed on the sheet, right where you put it (Enter finishes, Shift+Enter starts a new line). Click a note and drag a corner to resize it, its middle to move it or the arrow to point it elsewhere; double-click it to change the text.
 - **Valve**, **Equipment** and **Instrument** in PHA Update add proposed symbols in red: pick one from the palette (or type its name), then click where it goes. Valves turn onto the pipe under the cursor and hide it behind their body (not on scans); the drawing itself is not cut or changed, so erasing the markup leaves it as it was. Keep clicking to place more, R rotates, Enter finishes and asks for the recommendation once. Symbols are sized to match the instrument bubbles on the sheet, or pick a size in the palette, which also takes a tag number. Symbols placed from the Library panel in PHA Update are redlines too. Proposed symbols are left out of the equipment, instrument and valve lists and the tag check.
 - The **PHA** panel lists recommendations, clarifications and untagged markups (filter by node) and the nodes with the sheets they appear on; click an entry to jump to its markup. Both lists export as CSV.
 - The register is saved with the drawing set (and in exported packages as `pha.json`) or inside a single drawing.
 
 **Live view (peer to peer)**
-- `LIVESHARE` (Share live, in PHA Update and Output) gives a link. Anyone who opens it watches the drawing as you work: redlines, node highlights, sheet changes, the PHA register and, if they choose, your view. Viewers cannot edit.
+- `LIVESHARE` (**Share** in the top bar) gives a link. Anyone who opens it watches the drawing as you work: redlines, node highlights, sheet changes, the PHA register and, if they choose, your view. Viewers cannot edit.
 - Browsers connect directly (WebRTC). Public Nostr relays are only used to find each other, and that exchange is encrypted with the secret key in the link. Nothing is uploaded to a server; closing the host tab ends the session.
 
 **Smart auto-block**

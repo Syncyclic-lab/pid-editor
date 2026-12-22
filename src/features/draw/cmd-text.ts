@@ -2,6 +2,7 @@
 
 import type { App } from '../../app/app';
 import type { CommandContext, CommandDef } from '../../app/commands';
+import type { Drawing } from '../../core/document';
 import { type Vec2, add, deg, dist, fmt, rad, rotate, sub } from '../../core/geom';
 import { textWidth } from '../../core/text-metrics';
 import type { DimensionEnt, Entity, MTextEnt, NewEntity, TextEnt } from '../../core/types';
@@ -82,6 +83,34 @@ async function cmdDtext(ctx: CommandContext) {
     doc.tx('Text', () => doc.add(e));
     count++;
   }
+}
+
+// ------------------------------------------------------------------ WRITE
+
+/** The text height used most in the drawing, so that new text looks like it belongs there. */
+function usualHeight(doc: Drawing): number {
+  const count = new Map<number, number>();
+  for (const e of doc.entities.values()) if (e.type === 'text' || e.type === 'mtext') count.set(e.height, (count.get(e.height) ?? 0) + 1);
+  const [most] = [...count].sort((a, b) => b[1] - a[1]);
+  return most && most[1] > 2 ? most[0] : textHeightDefault(doc);
+}
+
+/** Click a spot and type. Size and place are changed afterwards, with the handles. */
+async function cmdWrite(ctx: CommandContext) {
+  const { app, doc } = ctx;
+  const r = await ctx.getPoint({ prompt: 'Specify start point of text', noSnap: true });
+  if (r.kind !== 'point') return;
+  const props = curProps(doc);
+  const height = usualHeight(doc);
+  const ed = new InlineEditor(app, { p: r.p, height, rot: 0, width: 0, attach: 7, color: cssColor(app, props), placeholder: 'Type here', minPx: 16, enterFinishes: true, opaque: true }, 'block');
+  ctx.onCleanup(() => ed.destroy());
+  const done = await readEditor(ctx, ed, 'Enter text', { clickAway: true });
+  const text = done.kind === 'text' ? done.value.trimEnd() : '';
+  if (!text.trim()) return;
+  const e: NewEntity = text.includes('\n') ? { type: 'mtext', ...props, p: r.p, text, height, rot: 0, width: 0, attach: 7 } : { type: 'text', ...props, p: r.p, text, height, rot: 0, align: 'left', valign: 'baseline' };
+  let id = '';
+  doc.tx('Text', () => (id = doc.add(e).id));
+  app.select([id], false);
 }
 
 // ------------------------------------------------------------------ MTEXT
@@ -338,6 +367,7 @@ async function cmdJustifytext(ctx: CommandContext) {
 }
 
 export const TEXT_COMMANDS: CommandDef[] = [
+  { name: 'WRITE', label: 'Write', icon: DRAW_ICONS.text, description: 'Click a spot and type. Enter finishes, Shift+Enter starts a new line.', repeatable: false, run: cmdWrite },
   {
     name: 'TEXT',
     aliases: ['DTEXT', 'DT'],

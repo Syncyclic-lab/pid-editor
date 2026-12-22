@@ -10,17 +10,20 @@ src/
              scene.ts    prim cache + R-tree: query, hitTest, windowSelect, near
              canvas-draw.ts / renderer.ts / view.ts  canvas output, overlay (cursor, grips, preview)
   app/       app.ts (App controller), commands.ts (CommandDef / CommandContext), input.ts,
-             snap.ts (osnap/ortho/polar), clipboard.ts, builtin.ts (core commands)
-  ui/        shell.ts (ribbon, docks, status bar), commandline.ts, dialog.ts (forms, toasts, menus),
-             properties.ts, layers.ts, dom.ts (h() helper), icons.ts
+             snap.ts (osnap/ortho/polar), clipboard.ts, builtin.ts (core commands),
+             drag-move.ts (pipes follow what is dragged), box-grips.ts (resize/turn handles), wheel.ts (trackpad or wheel)
+  ui/        shell.ts (top bar, drawers, tools by subject), toolbelt.ts (bar at the bottom), hintbar.ts + hints.ts
+             (prompts in plain words), context-bar.ts (buttons beside the selection), finder.ts (all tools + search),
+             keyboard.ts, menu.ts, start.ts, loupe.ts, dialog.ts (forms, toasts, menus),
+             properties.ts, layers.ts, dom.ts (h() helper), icons.ts, tool-icons.ts
   io/        project.ts (.pidx save/open/autosave), cad/ (DXF/DWG), pdf/ (PDF/SVG/PNG)
   features/  draw/, modify/
   pid/       layers.ts (standard P&ID layers), library/ (symbols + panel), smart/ (P&ID tools)
   pha/       PHA workspaces: register.ts (PhaStore: nodes, R-/C- items), styles.ts (60 node styles),
-             tools.ts (node + redline commands), prep.ts (PHA Prep mode), tag-card.ts, panel.ts, workspace.ts, persistence.ts
+             tools.ts (node + redline commands), prep.ts (PHA Prep mode), ink.ts (red pen, eraser), tag-card.ts, panel.ts, workspace.ts, persistence.ts
   live/      live view: protocol.ts (messages, ChangeTracker), transport.ts (Trystero / local),
              host.ts (LIVESHARE), viewer.ts (#live= boot path)
-  sheets/    drawing sets: store.ts (IndexedDB), manager.ts (SheetManager), navigator.ts, tabs.ts,
+  sheets/    drawing sets: store.ts (IndexedDB), manager.ts (SheetManager), navigator.ts, switch.ts (top bar),
              titleblock.ts (DN/title/rev/tag extraction), export.ts (package splicing)
 ```
 
@@ -65,6 +68,15 @@ world units. `entityVisible(doc, e)` honours layer on/frozen. Layer `plot` flag 
 exporters. `renderer.requestRender()` after non-document visual changes; document changes redraw
 automatically.
 
+## Input (`app/input.ts`)
+* One state machine turns mouse, pen and touch into the same few things: a point, a pick, a dragged object, a box, a stroke,
+  or moving the sheet. A drag from the first point to the second counts as both (`dragStart` in the point options).
+* With no command running, dragging an object moves it (`App.dragged`): pipes that end on it follow, using `app.anchorsOf`.
+  A `PickScope` may refuse (`grabs`) or do the move itself (`drag`).
+* `view.insets` is how much of the canvas the bars and drawers cover; `zoomExtents` keeps clear of it.
+* The hint bar rewords prompts through `plainPrompt`. Commands keep precise prompts (they go to the log): add a line to
+  `ui/hints.ts` when a new one reads badly. Options become buttons (`plainOption`).
+
 ## Commands
 ```ts
 app.register({
@@ -84,7 +96,7 @@ app.register({
 ```
 * `ctx.getPoint`, `ctx.point`, `ctx.getSelection({prompt, filter, single})` (uses preselection),
   `ctx.getEntity({prompt, filter, options, allowEnter})`, `ctx.getString({prompt, default, spaces})`,
-  `ctx.getKeyword(prompt, options, def)`, `ctx.getNumber({prompt, default, base, mode})`.
+  `ctx.getStroke({prompt, preview, move})` (freehand), `ctx.getKeyword(prompt, options, def)`, `ctx.getNumber({prompt, default, base, mode})`.
 * Esc throws `CancelError` (the runner handles it). The whole command is one undo group.
 * `ctx.print(msg)` writes to the command history; `app.message(msg, 'success'|'warn'|'error')` also toasts.
 * Preview entities need an `id` (any string) and `layer`.
@@ -121,7 +133,7 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   `SetMeta.pha` for a drawing set (and `pha.json` in exported packages) or `doc.info.props.pha` for a single drawing.
 * Node graphics carry `data['pha.node' | 'pha.kind' | 'pha.id']` on the `PHA-NODES` layer; redline markups carry
   `data['rl.id' | 'rl.kind' | 'rl.type' | 'rl.ref' | 'rl.node']` on `REDLINE`. The panel indexes these per sheet.
-* Workspaces set `body.dataset.workspace`; Prep / Update hide the ribbon and show `.pha-toolbar`.
+* Workspaces set `body.dataset.workspace`; Prep / Update hide `.edit-belt` and show their own belt (`.pha-toolbar`).
 * `prep.ts` sets the app's `PickScope` (`App.setScope`): what can be picked (node graphics in Prep, everything else in the
   other workspaces; applied in `Scene.isSelectable` and `App.pickable`), which objects are picked together, how a grip moves a
   group, and which commands are refused. A new command that only looks or exports must be added to `PREP_COMMANDS`.

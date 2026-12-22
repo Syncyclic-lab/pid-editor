@@ -8,8 +8,11 @@ import { type Grip, Renderer } from '../render/renderer';
 import { Scene } from '../render/scene';
 import { View } from '../render/view';
 import { CancelError, CommandContext, type CommandDef, CommandRegistry } from './commands';
+import { movedBy } from './drag-move';
 import { InputManager } from './input';
 import { ALL_SNAPS, type SnapKind, SnapEngine } from './snap';
+import { boxGrips } from './box-grips';
+import type { WheelMode } from './wheel';
 
 export interface AppSettings {
   osnap: boolean;
@@ -28,22 +31,25 @@ export interface AppSettings {
   pickAdd: boolean;
   dynInput: boolean;
   autosave: boolean;
+  /** What scrolling over the drawing does ('auto' tells a trackpad from a wheel). */
+  wheel: WheelMode;
 }
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
   osnap: true,
-  osnapModes: ['endpoint', 'midpoint', 'center', 'intersection', 'insertion', 'perpendicular', 'quadrant', 'node', 'port'],
+  osnapModes: ['endpoint', 'midpoint', 'center', 'intersection', 'insertion', 'perpendicular', 'quadrant', 'node', 'port', 'nearest'],
   ortho: false,
   polar: true,
   polarAngle: 45,
   grid: false,
   snapMode: false,
   lwDisplay: false,
-  theme: 'dark',
+  theme: 'light',
   aperture: 10,
-  pickAdd: true,
-  dynInput: true,
+  pickAdd: false,
+  dynInput: false,
   autosave: true,
+  wheel: 'auto',
 };
 
 export interface Importer {
@@ -94,6 +100,10 @@ export interface PickScope {
   moveGrip(e: Entity, index: number, p: Vec2): Entity[] | undefined;
   /** A click that hits nothing does nothing: selection windows have to be dragged. */
   dragOnly(): boolean;
+  /** Can be dragged with the mouse or a finger here. */
+  grabs?(e: Entity): boolean;
+  /** Everything that changes when e is dragged by d (undefined: the whole selection moves). */
+  drag?(e: Entity, d: Vec2): Entity[] | undefined;
   /** Why a command cannot run here (undefined: it can). */
   refuses(def: CommandDef): string | undefined;
 }
@@ -112,6 +122,15 @@ export interface PromptState {
   text: string;
   options: string[];
   def?: string;
+  kind: 'point' | 'stroke' | 'select' | 'entity' | 'string' | 'number';
+  /** The user can say that this is all (Enter, the Done button). */
+  done: boolean;
+  /** Offer a field to type the answer in. */
+  typed?: 'number' | 'text';
+  /** There is a previous point, so a typed length makes sense. */
+  base: boolean;
+  /** Things picked so far. */
+  count: number;
 }
 
 export type MessageKind = 'info' | 'warn' | 'error' | 'success';
@@ -137,6 +156,10 @@ export class App {
   discardConfirmed = -1;
   /** Ids preselected when the active command started. */
   panMode = false;
+  /** Taps add to the selection (the Pick more button). */
+  addMode = false;
+  /** Where pipes connect to an object (set by the P&ID module). */
+  anchorsOf: ((e: Entity) => Vec2[]) | null = null;
   editors: EntityEditor[] = [];
   importers: Importer[] = [];
   /** Applied to the drawing JSON when it is saved as a project file. */
@@ -226,7 +249,7 @@ export class App {
   toggle(k: 'osnap' | 'ortho' | 'polar' | 'grid' | 'snapMode' | 'lwDisplay' | 'dynInput') {
     this.setSetting(k, !this.settings[k]);
     const labels: Record<string, string> = { osnap: 'Object snap', ortho: 'Ortho', polar: 'Polar tracking', grid: 'Grid', snapMode: 'Snap', lwDisplay: 'Lineweight display', dynInput: 'Dynamic input' };
-    this.message(`<${labels[k]} ${this.settings[k] ? 'on' : 'off'}>`);
+    this.message(`${labels[k]} ${this.settings[k] ? 'on' : 'off'}`);
   }
 
   private applySettings(forceRender = false) {
@@ -252,7 +275,7 @@ export class App {
   run(name: string): Promise<void> {
     const def = this.commands.get(name);
     if (!def) {
-      this.message(`Unknown command "${name.toUpperCase()}". Press F1 or type HELP for a list of commands.`, 'warn');
+      this.message(`Unknown command "${name.toUpperCase()}".`, 'warn');
       return Promise.resolve();
     }
     const why = this.scope?.refuses(def);
@@ -297,14 +320,14 @@ export class App {
     // Hide grips but keep the selection so getSelection() can use it (noun-verb).
     this.renderer.grips = [];
     this.renderer.requestOverlay();
-    this.doc.beginGroup(def.label);
+    if (!def.ownSteps) this.doc.beginGroup(def.label);
     try {
       await def.run(ctx);
     } catch (e) {
       if (e instanceof CancelError) this.message('*Cancel*');
       else this.reportError(e);
     } finally {
-      this.doc.endGroup();
+      if (!def.ownSteps) this.doc.endGroup();
       if (this.input.pending) this.input.cancelPending();
       ctx.cleanup();
       this.active = null;
@@ -314,6 +337,14 @@ export class App {
       this.renderer.requestOverlay();
       this.emit('command-end', def);
     }
+  }
+
+  /** The Undo button: takes back the last point or stroke of what is being drawn, else the last step. */
+  undo() {
+    const req = this.input.pending?.req;
+    if (req && 'options' in req.opts && req.opts.options?.includes('Undo')) this.input.submitText('Undo');
+    else if (this.active?.def.ownSteps) this.doc.undo();
+    else void this.run('UNDO');
   }
 
   reportError(e: unknown) {
@@ -350,6 +381,30 @@ export class App {
   setScope(scope: PickScope) {
     this.scope = scope;
     this.scene.pickable = (e) => scope.picks(e);
+  }
+
+  /** Why a command cannot run in this workspace (undefined: it can). */
+  refuses(name: string): string | undefined {
+    const def = this.commands.get(name);
+    return def ? this.scope?.refuses(def) : `Unknown command ${name}`;
+  }
+
+  /** Dragging e moves it. Not a sheet frame: that would get in the way of everything inside it. */
+  canGrab(e: Entity): boolean {
+    if (this.doc.readOnly || this.scope?.grabs?.(e) === false) return false;
+    if (e.type !== 'insert' && e.type !== 'image') return true;
+    const b = this.scene.bbox(e);
+    const all = this.scene.getExtents();
+    return (b.maxX - b.minX) * (b.maxY - b.minY) < 0.3 * (all.maxX - all.minX) * (all.maxY - all.minY) || this.doc.entities.size < 4;
+  }
+
+  /** The selection after dragging its part e by d: pipes that end on it stay connected. */
+  dragged(e: Entity, d: Vec2): Entity[] {
+    const own = this.scope?.drag?.(e, d);
+    if (own) return own;
+    const moving = this.selectedEntities();
+    const anchors = this.anchorsOf ? moving.flatMap((m) => this.anchorsOf!(m)) : [];
+    return movedBy(this.doc, moving, d, anchors, 0.6 * (this.doc.settings.symbolScale || 1));
   }
 
   /** Those of the ids that can be picked, each with the objects it is grouped with. */
@@ -396,6 +451,7 @@ export class App {
 
   selectionChanged() {
     if (this.selection.size) this.previousSelection = [...this.selection];
+    else this.addMode = false;
     this.renderer.selection = this.selection;
     this.renderer.invalidateSelection();
     this.updateGrips();
@@ -404,13 +460,21 @@ export class App {
 
   updateGrips() {
     const grips: Grip[] = [];
+    // a symbol or text by itself gets handles around it; its middle is dragged directly
+    const boxed: Entity[] = [];
     if (!this.active && this.selection.size && this.selection.size <= 200) {
       for (const id of this.selection) {
         const e = this.doc.entities.get(id);
         if (!e) continue;
-        (this.scope?.grips(e) ?? entityGrips(e)).forEach((p, index) => grips.push({ id, index, p }));
+        const own = this.scope?.grips(e);
+        if (own) own.forEach((p, index) => grips.push({ id, index, p }));
+        else if (e.type === 'insert' || e.type === 'text' || e.type === 'mtext') boxed.push(e);
+        else entityGrips(e).forEach((p, index) => grips.push({ id, index, p }));
       }
     }
+    const symbols = boxed.filter((e) => e.type === 'insert');
+    const one = boxed.length === 1 ? boxed[0] : symbols.length === 1 ? symbols[0] : null;
+    if (one && !grips.length && this.canGrab(one)) grips.push(...boxGrips(one, this.scene.bbox(one), this.renderer.coarse ? 20 : 9));
     this.renderer.grips = grips;
     this.renderer.requestOverlay();
   }
@@ -425,6 +489,7 @@ export class App {
     // collected now: grips are hidden while a command runs
     const targets = this.renderer.grips.filter((og) => eq(og.p, g.p, 1e-9));
     const edited = (p: Vec2): Entity[] => {
+      if (g.edit) return [g.edit(p)];
       const out = new Map<string, Entity>();
       for (const t of targets) {
         const e = this.doc.entities.get(t.id);
@@ -445,8 +510,9 @@ export class App {
       run: async (ctx) => {
         const keep = [...this.selection];
         const r = await ctx.getPoint({
-          prompt: '** STRETCH ** Specify stretch point',
-          ...(free ? { noSnap: true, drag: true } : { base: g.p }),
+          prompt: g.hint ?? 'Drag to where it goes',
+          drag: true,
+          ...(free || g.edit ? { noSnap: true } : { base: g.p }),
           excludeSnap: edited(g.p).map((e) => e.id),
           preview: edited,
         });
@@ -473,32 +539,31 @@ export class App {
 
   showContextMenu(x: number, y: number) {
     const items: ContextMenuItem[] = [];
-    if (this.lastCommand) items.push({ label: `Repeat ${this.lastCommand}`, cmd: this.lastCommand });
     if (this.selection.size) {
       items.push(
         { separator: true, label: '' },
         { label: 'Move', cmd: 'MOVE' },
-        { label: 'Copy Selection', cmd: 'COPY' },
+        { label: 'Duplicate', cmd: 'DUPLICATE' },
         { label: 'Rotate', cmd: 'ROTATE' },
         { label: 'Scale', cmd: 'SCALE' },
         { label: 'Mirror', cmd: 'MIRROR' },
-        { label: 'Erase', cmd: 'ERASE' },
+        { label: 'Delete', cmd: 'ERASE' },
         { separator: true, label: '' },
-        { label: 'Copy (Ctrl+C)', cmd: 'COPYCLIP' },
-        { label: 'Cut (Ctrl+X)', cmd: 'CUTCLIP' },
-        { label: 'Bring to Front', cmd: 'BRINGTOFRONT' },
-        { label: 'Send to Back', cmd: 'SENDTOBACK' },
-        { label: 'Select Similar', cmd: 'SELECTSIMILAR' },
-        { label: 'Deselect All', action: () => this.clearSelection() },
-        { label: 'Properties', cmd: 'PROPERTIES' },
+        { label: 'Copy', cmd: 'COPYCLIP' },
+        { label: 'Cut', cmd: 'CUTCLIP' },
+        { label: 'Bring to front', cmd: 'BRINGTOFRONT' },
+        { label: 'Send to back', cmd: 'SENDTOBACK' },
+        { label: 'Select all like this', cmd: 'SELECTSIMILAR' },
+        { label: 'Deselect', action: () => this.clearSelection() },
+        { label: 'Details', cmd: 'PROPERTIES' },
       );
     }
-    items.push({ separator: true, label: '' }, { label: 'Paste (Ctrl+V)', cmd: 'PASTECLIP' }, { label: 'Undo', cmd: 'UNDO', disabled: !this.doc.canUndo() }, { label: 'Redo', cmd: 'REDO', disabled: !this.doc.canRedo() });
+    items.push({ separator: true, label: '' }, { label: 'Paste', cmd: 'PASTECLIP' }, { label: 'Undo', cmd: 'UNDO', disabled: !this.doc.canUndo() }, { label: 'Redo', cmd: 'REDO', disabled: !this.doc.canRedo() });
     for (const prov of this.contextMenuProviders) {
       const extra = prov(this);
       if (extra.length) items.push({ separator: true, label: '' }, ...extra);
     }
-    items.push({ separator: true, label: '' }, { label: 'Zoom Extents', cmd: 'ZOOMEXTENTS' }, { label: 'Quick Select…', cmd: 'QSELECT' });
+    items.push({ separator: true, label: '' }, { label: 'Show whole sheet', cmd: 'ZOOMEXTENTS' });
     // only what this workspace can run, without empty sections
     const usable = items.filter((i) => !i.cmd || !this.scope?.refuses(this.commands.get(i.cmd)!));
     this.emit('contextmenu', { x, y, items: usable.filter((i, n) => !i.separator || (n > 0 && n < usable.length - 1 && !usable[n + 1].separator)) });
@@ -604,7 +669,10 @@ function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
-      const s = { ...DEFAULT_APP_SETTINGS, ...JSON.parse(raw) };
+      const old = JSON.parse(raw);
+      const s = { ...DEFAULT_APP_SETTINGS, ...old };
+      // saved before the redesign: these were not choices, the old defaults were stored with any other one
+      if (!('wheel' in old)) for (const k of ['theme', 'pickAdd', 'dynInput', 'osnapModes'] as const) s[k] = structuredClone(DEFAULT_APP_SETTINGS[k]);
       s.osnapModes = (s.osnapModes as string[]).filter((m) => (ALL_SNAPS as string[]).includes(m)) as SnapKind[];
       return s;
     }

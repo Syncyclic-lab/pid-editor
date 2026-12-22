@@ -135,7 +135,7 @@ async function pdfText(bytes) {
   return { text: tc.items.map((i) => i.str).join('|'), attachments: att ? [...(att instanceof Map ? att.keys() : Object.keys(att))] : [], w: vp.width, h: vp.height };
 }
 
-const { browser, page, errors } = await openApp({ viewport: { width: 1500, height: 900 } });
+const { browser, page, errors } = await openApp();
 try {
   // importer checks count raw geometry: auto-block is tested at the end
   await page.evaluate(() => window.autoBlock.setSettings({ enabled: false }));
@@ -306,7 +306,7 @@ try {
   console.log('PDFATTACH / IMAGEATTACH');
   await page.evaluate(() => window.app.doc.newDrawing());
   const typeCmd = async (cmd) => {
-    await page.click('.cmd-input');
+    await page.keyboard.press('Control+k');
     await page.keyboard.type(cmd);
     await page.keyboard.press('Enter');
   };
@@ -348,8 +348,7 @@ try {
   chooser = page.waitForEvent('filechooser', { timeout: 10000 });
   await typeCmd('PDFI');
   await page.waitForFunction(() => window.app.prompt?.text?.startsWith('Import PDF as'), null, { timeout: 5000 });
-  await page.keyboard.type('I');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('i');
   (await chooser).setFiles(srcPath);
   await page.waitForSelector('.dlg', { timeout: 15000 });
   check((await page.locator('.dlg .dlg-head').innerText()).includes('Insert PDF'), 'insert dialog title');

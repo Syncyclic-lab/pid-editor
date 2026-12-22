@@ -194,6 +194,8 @@ export class PropertiesPanel {
   private body: HTMLElement;
   private header: HTMLElement;
   private pending = 0;
+  /** Sections the user opened or closed, and those that start closed. */
+  private shown = new Map<string, boolean>([['Geometry', false]]);
 
   constructor(private app: App) {
     this.header = h('div', { class: 'pp-head' });
@@ -252,25 +254,33 @@ export class PropertiesPanel {
       return;
     }
     const types = new Set(sel.map((e) => e.type));
-    const title = sel.length === 1 ? entityLabel(sel[0]) : `${sel.length} objects${types.size === 1 ? ' (' + entityLabel(sel[0]) + ')' : ''}`;
+    const block = sel[0].type === 'insert' ? app.doc.blocks.get(sel[0].block) : undefined;
+    const title = sel.length === 1 ? block?.description || entityLabel(sel[0]) : `${sel.length} objects${types.size === 1 ? ' (' + entityLabel(sel[0]) + ')' : ''}`;
     this.header.appendChild(h('div', { class: 'pp-title' }, title));
     if (types.size > 1) {
       const counts = new Map<string, number>();
       sel.forEach((e) => counts.set(entityLabel(e), (counts.get(entityLabel(e)) ?? 0) + 1));
       this.header.appendChild(h('div', { class: 'pp-sub' }, [...counts].map(([k, n]) => `${k}: ${n}`).join(' · ')));
     }
-    this.section('General', generalFields(), sel);
-    if (types.size === 1) {
-      const g = geometryFields(sel[0].type);
-      if (g.length) this.section(sel[0].type === 'text' || sel[0].type === 'mtext' ? 'Text' : 'Geometry', g, sel);
-      if (sel[0].type === 'insert') this.attributes(sel as any);
-    }
+    // what it says and is comes first, how it is drawn after that
+    const isText = sel[0].type === 'text' || sel[0].type === 'mtext';
+    const geometry = types.size === 1 ? geometryFields(sel[0].type) : [];
+    if (types.size === 1 && isText) this.section('Text', geometry, sel);
+    if (types.size === 1 && sel[0].type === 'insert') this.attributes(sel as any);
     this.dataSection(sel);
+    this.section('General', generalFields(), sel);
+    if (geometry.length && !isText) this.section('Geometry', geometry, sel);
+  }
+
+  /** A part of the panel that folds, and stays the way the user left it. */
+  private fold(title: string, open: boolean, ...content: HTMLElement[]) {
+    const el = h('details', { class: 'pp-sec', open: this.shown.get(title) ?? open }, h('summary', { onclick: () => this.shown.set(title, !(el as HTMLDetailsElement).open) }, title), ...content);
+    this.body.appendChild(el);
   }
 
   private section(title: string, fields: Field[], sel: Entity[]) {
     const rows = fields.map((f) => this.row(f, sel));
-    this.body.appendChild(h('details', { class: 'pp-sec', open: true }, h('summary', null, title), h('div', { class: 'pp-grid' }, rows)));
+    this.fold(title, true, h('div', { class: 'pp-grid' }, rows));
   }
 
   private apply(sel: Entity[], fn: (copy: any) => void) {
@@ -375,7 +385,7 @@ export class PropertiesPanel {
       );
       rows.push(h('label', { title: tag }, tag), i);
     }
-    this.body.appendChild(h('details', { class: 'pp-sec', open: true }, h('summary', null, 'Attributes'), h('div', { class: 'pp-grid' }, rows)));
+    this.fold('Attributes', true, h('div', { class: 'pp-grid' }, rows));
   }
 
   private dataSection(sel: Entity[]) {
@@ -406,9 +416,7 @@ export class PropertiesPanel {
         if (r && r.k) this.apply(sel, (c) => (c.data = { ...(c.data ?? {}), [r.k]: r.v }));
       },
     }, '+ Add field');
-    this.body.appendChild(
-      h('details', { class: 'pp-sec', open: keys.size > 0 }, h('summary', null, 'Engineering data'), h('div', { class: 'pp-grid' }, rows), h('div', { class: 'pp-actions' }, addBtn)),
-    );
+    this.fold('Engineering data', keys.size > 0, h('div', { class: 'pp-grid' }, rows), h('div', { class: 'pp-actions' }, addBtn));
   }
 
   private renderDrawingProps() {
@@ -441,7 +449,7 @@ export class PropertiesPanel {
       }
       rows.push(h('label', null, label), input);
     }
-    this.body.appendChild(h('details', { class: 'pp-sec', open: true }, h('summary', null, 'Drawing'), h('div', { class: 'pp-grid' }, rows)));
+    this.fold('Drawing', true, h('div', { class: 'pp-grid' }, rows));
     const counts = new Map<string, number>();
     for (const e of app.doc.entities.values()) counts.set(entityLabel(e).replace(/^Block: .*/, 'Block Reference'), (counts.get(entityLabel(e).replace(/^Block: .*/, 'Block Reference')) ?? 0) + 1);
     const stats = h(
@@ -453,7 +461,7 @@ export class PropertiesPanel {
       h('label', null, 'Block definitions'),
       h('div', { class: 'pp-ro' }, String(app.doc.blocks.size)),
     );
-    this.body.appendChild(h('details', { class: 'pp-sec', open: true }, h('summary', null, 'Statistics'), stats));
+    this.fold('Statistics', true, stats);
   }
 }
 

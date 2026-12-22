@@ -23,9 +23,11 @@ try {
   for (const g of ['Lines', 'Edit', 'Tagging', 'Revisions', 'Reports']) check(rib.groups.includes(g), `ribbon group ${g}`);
   for (const b of ['Process Pipe', 'Signal', 'Pneumatic', 'Break at Symbol', 'Line Jumps', 'Line Tag', 'Rev Cloud', 'Changes', 'P&ID Check', 'Line List', 'P&ID Layers'])
     check(rib.btns.includes(b), `ribbon button ${b}`);
+  await page.keyboard.press('/');
   await page.click('.rtab:has-text("P&ID")');
   await sleep(100);
   await shot(page, 'lines-00-ribbon.png');
+  await page.keyboard.press('Escape');
 
   console.log('NEW drawing keeps startup layers outside history');
   await page.evaluate(() => window.app.doc.tx('x', () => window.app.doc.add({ type: 'line', layer: '0', p1: { x: 0, y: 0 }, p2: { x: 1, y: 1 } })));

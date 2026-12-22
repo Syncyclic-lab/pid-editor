@@ -1,6 +1,7 @@
 import type { App } from '../../app/app';
 import type { Shell } from '../../ui/shell';
 import './smart.css';
+import { gapPointsOf, portsOf } from './common';
 import { registerInline } from './inline';
 import { registerJumps } from './jumps';
 import { installStartupLayers, registerLines, SIGNAL_TYPES } from './lines';
@@ -31,6 +32,8 @@ export function registerPidSmart(app: App, shell: Shell) {
       console.error(`pid-smart: ${name} failed`, e);
     }
   }
+  // pipes that end on these points stay connected when the symbol is dragged
+  app.anchorsOf = (e) => (e.type === 'insert' ? [...portsOf(app.doc, e), ...(gapPointsOf(app.doc, e) ?? []), e.p] : []);
   try {
     buildRibbon(app, shell);
   } catch (e) {

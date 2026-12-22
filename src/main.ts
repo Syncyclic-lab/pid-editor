@@ -1,14 +1,25 @@
+import '@fontsource/barlow/latin-400.css';
+import '@fontsource/barlow/latin-500.css';
+import '@fontsource/barlow/latin-600.css';
 import './styles.css';
 import { App } from './app/app';
 import { registerBuiltins } from './app/builtin';
 import { parseLiveHash } from './live/protocol';
 import { clearAutosave, getAutosave, installAutosave, registerProjectIO } from './io/project';
-import { CommandLine } from './ui/commandline';
 import { confirmDialog, setBusy, toast } from './ui/dialog';
-import { h } from './ui/dom';
+import { ContextBar } from './ui/context-bar';
+import { h, svgIcon } from './ui/dom';
+import { Finder } from './ui/finder';
+import { HintBar } from './ui/hintbar';
+import { installKeyboard } from './ui/keyboard';
 import { LayersPanel, layerCombo } from './ui/layers';
+import { installLoupe } from './ui/loupe';
+import { installMenu } from './ui/menu';
 import { PropertiesPanel } from './ui/properties';
 import { Shell } from './ui/shell';
+import { installStart } from './ui/start';
+import { TOOL_ICONS } from './ui/tool-icons';
+import { Toolbelt } from './ui/toolbelt';
 
 declare global {
   interface Window {
@@ -32,7 +43,7 @@ async function boot() {
     if (next ? next.room !== live?.room || next.key !== live?.key || next.host !== live?.host : live) location.reload();
   });
 
-  // Ribbon skeleton (tabs and groups in display order). Feature modules add buttons to these.
+  // All tools by subject, in display order. Feature modules add theirs to these.
   shell.addTab('home', 'Home', 10);
   shell.addTab('pid', 'P&ID', 20);
   shell.addTab('insert', 'Insert', 30);
@@ -63,15 +74,17 @@ async function boot() {
   registerBuiltins(app);
   registerProjectIO(app);
 
-  const cmdline = new CommandLine(shell.cmdHost, app);
+  const hint = new HintBar(shell.hintHost, app);
+  const finder = new Finder(app, shell);
+  const openTools = () => finder.open();
   const props = new PropertiesPanel(app);
   const layers = new LayersPanel(app);
-  shell.addPanel({ id: 'properties', title: 'Properties', side: 'right', el: props.el, order: 10 });
+  shell.addPanel({ id: 'properties', title: 'Details', side: 'right', el: props.el, order: 10 });
   shell.addPanel({ id: 'layers', title: 'Layers', side: 'right', el: layers.el, order: 20 });
 
-  // Feature modules (each owns its own commands, ribbon buttons and panels).
+  // Feature modules (each owns its own commands, tools and panels).
   // Loaded independently so a failure in one module does not take down the app.
-  const modules: [string, () => Promise<(a: App, s: Shell) => void | Promise<void>>][] = [
+  const modules: [string, () => Promise<(a: App, s: Shell, f: Finder) => void | Promise<void>>][] = [
     ['draw', async () => (await import('./features/draw')).registerDraw],
     ['modify', async () => (await import('./features/modify')).registerModify],
     ['cad-io', async () => (await import('./io/cad')).registerCadIO],
@@ -97,14 +110,14 @@ async function boot() {
       continue;
     }
     try {
-      await res.value.reg(app, shell);
+      await res.value.reg(app, shell, finder);
     } catch (e) {
       console.error(`Module ${name} failed to register`, e);
       toast(`Module "${name}" failed to load: ${(e as Error).message}`, 'error', 8000);
     }
   }
 
-  // Core ribbon buttons
+  // Core tools
   shell.addButton('home', 'layers', { el: layerCombo(app) });
   shell.addButton('home', 'layers', { cmd: 'LAYER', size: 'sm' });
   shell.addButton('home', 'layers', { cmd: 'LAYMCUR', label: 'Make Current' });
@@ -137,63 +150,48 @@ async function boot() {
   shell.addButton('view', 'display', { cmd: 'REGEN', label: 'Regen', icon: 'zoomext' });
   shell.addButton('view', 'display', { cmd: 'OSNAP', label: 'Drafting Settings' });
   shell.addButton('view', 'display', { cmd: 'UNITS', label: 'Drawing Settings' });
-  shell.addButton('view', 'panels', { label: 'Left Panel', icon: 'properties', onClick: () => shell.toggleDock('left') });
-  shell.addButton('view', 'panels', { label: 'Right Panel', icon: 'properties', onClick: () => shell.toggleDock('right') });
-  shell.addButton('view', 'panels', { label: 'Command History', icon: 'list', onClick: () => cmdline.toggleExpand() });
-  shell.addButton('view', 'panels', { cmd: 'HELP', size: 'lg' });
+  for (const p of [...shell.availablePanels()]) shell.addButton('view', 'panels', { label: p.title, icon: 'properties', onClick: () => shell.showPanel(p.id) });
+  shell.addButton('view', 'panels', { cmd: 'HELP' });
   shell.addButton('output', 'export', { cmd: 'EXPORT', size: 'lg' });
   shell.addButton('output', 'export', { cmd: 'SAVE', size: 'lg' });
   shell.addButton('output', 'plot', { cmd: 'PLOT', size: 'lg' });
 
-  for (const [cmd, icon, title] of [
-    ['NEW', 'new', 'New (Ctrl+N)'],
-    ['OPEN', 'open', 'Open DWG / DXF / PDF / project (Ctrl+O)'],
-    ['SAVE', 'save', 'Save project (Ctrl+S)'],
-    ['EXPORT', 'export', 'Export PDF / DXF / SVG / PNG'],
-    ['PLOT', 'print', 'Plot to PDF (Ctrl+P)'],
-    ['UNDO', 'undo', 'Undo (Ctrl+Z)'],
-    ['REDO', 'redo', 'Redo (Ctrl+Y)'],
-  ] as const)
-    shell.addQuick(cmd, icon, title);
-  document.getElementById('top-right')!.append(
-    h('button', { class: 'qbtn', title: 'Commands & help (F1)', onclick: () => app.run('HELP'), html: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 114 2c-1 .7-1.5 1.2-1.5 2.5M12 17v.5"/></svg>' }),
+  // Always on screen: what to find, undo, and getting the result out
+  const redo = shell.iconButton('redo', 'Redo (Ctrl+Y)', () => void app.run('REDO'), 'redo-btn');
+  const undo = shell.iconButton('undo', 'Undo (Ctrl+Z)', () => app.undo());
+  const canUndo = () => {
+    undo.disabled = !app.doc.canUndo() && !app.active;
+    redo.disabled = !app.doc.canRedo();
+  };
+  for (const ev of ['command-start', 'command-end']) app.on(ev, canUndo);
+  app.doc.on('history', canUndo);
+  canUndo();
+  shell.topRight.append(
+    h('button', { class: 'search-btn', title: 'Find a tool, a tag or a sheet ( / )', onclick: openTools }, h('span', { html: svgIcon(TOOL_ICONS.search, 18) }), h('span', null, 'Find a tool, tag or sheet')),
+    undo,
+    redo,
+    ...(app.commands.get('LIVESHARE') ? [h('button', { class: 'text-btn', title: 'Let others watch this drawing live', onclick: () => app.run('LIVESHARE') }, 'Share')] : []),
+    h('button', { class: 'text-btn primary', title: 'Export as PDF, DXF, SVG or PNG', onclick: () => app.run(app.sheetScope?.active() ? 'SHEETEXPORT' : 'EXPORT') }, 'Export'),
+  );
+  shell.hintHost.after(
+    h('div', { class: 'zoom-ctl' }, shell.iconButton('zoomout', 'Zoom out (−)', () => void app.run('ZOOMOUT')), shell.iconButton('zoomext', 'Show the whole sheet (0)', () => app.zoomExtents()), shell.iconButton('zoomin', 'Zoom in (+)', () => void app.run('ZOOMIN'))),
   );
 
-  // Status bar toggles
+  // Switches in the menu
   const st = app.settings;
-  shell.addToggle({ id: 'grid', label: 'GRID', title: 'Grid display (F7)', get: () => st.grid, toggle: () => app.toggle('grid') });
-  shell.addToggle({ id: 'snap', label: 'SNAP', title: 'Snap to grid (F9)', get: () => st.snapMode, toggle: () => app.toggle('snapMode') });
-  shell.addToggle({ id: 'ortho', label: 'ORTHO', title: 'Ortho mode (F8)', get: () => st.ortho, toggle: () => app.toggle('ortho') });
-  shell.addToggle({
-    id: 'polar',
-    label: 'POLAR',
-    title: 'Polar tracking (F10). Right-click for angle.',
-    get: () => st.polar,
-    toggle: () => app.toggle('polar'),
-    menu: () => [15, 30, 45, 90].map((a) => ({ label: `${a}°`, checked: st.polarAngle === a, action: () => app.setSetting('polarAngle', a) })),
-  });
-  shell.addToggle({
-    id: 'osnap',
-    label: 'OSNAP',
-    title: 'Object snap (F3). Right-click to choose snap modes.',
-    get: () => st.osnap,
-    toggle: () => app.toggle('osnap'),
-    menu: () => [
-      ...(['endpoint', 'midpoint', 'center', 'quadrant', 'intersection', 'perpendicular', 'nearest', 'insertion', 'node', 'port'] as const).map((m) => ({
-        label: m[0].toUpperCase() + m.slice(1),
-        checked: st.osnapModes.includes(m),
-        action: () => app.setSetting('osnapModes', st.osnapModes.includes(m) ? st.osnapModes.filter((x) => x !== m) : [...st.osnapModes, m]),
-      })),
-      { label: 'Settings…', action: () => app.run('OSNAP') },
-    ],
-  });
-  shell.addToggle({ id: 'dyn', label: 'DYN', title: 'Dynamic input tooltip (F12)', get: () => st.dynInput, toggle: () => app.toggle('dynInput') });
-  shell.addToggle({ id: 'lwt', label: 'LWT', title: 'Show lineweights', get: () => st.lwDisplay, toggle: () => app.toggle('lwDisplay') });
-  const scaleEl = h('button', { class: 'stoggle info', title: 'Drawing settings (units / symbol scale)', onclick: () => app.run('UNITS') });
-  const updScale = () => (scaleEl.textContent = `${app.doc.settings.units} · sym ${Number(app.doc.settings.symbolScale.toPrecision(4))}`);
-  app.doc.on('change', (ch) => (ch.settings || ch.full) && updScale());
-  updScale();
-  shell.addStatusItem(scaleEl);
+  shell.aids = [
+    { label: 'Snap to symbols and lines', get: () => st.osnap, toggle: () => app.toggle('osnap') },
+    { label: 'Straight lines only', get: () => st.ortho, toggle: () => app.toggle('ortho') },
+    { label: 'Show line thickness', get: () => st.lwDisplay, toggle: () => app.toggle('lwDisplay') },
+    { label: 'Show grid', get: () => st.grid, toggle: () => app.toggle('grid') },
+    { label: 'Snap to grid', get: () => st.snapMode, toggle: () => app.toggle('snapMode') },
+  ];
+  installMenu(app, shell, hint, openTools);
+  const belt = new Toolbelt(app, shell, openTools);
+  installKeyboard(app, { hint, openTools, tool: (k) => belt.key(k) });
+  new ContextBar(app);
+  installLoupe(app);
+  app.on('pointer', (p: string) => (app.renderer.coarse = p === 'touch'));
 
   app.on('busy', (t: string | null) => setBusy(t));
 
@@ -219,14 +217,14 @@ async function boot() {
 
   app.view.fit({ minX: 0, minY: 0, maxX: 841, maxY: 594 }, 0.04, false);
   if (viewer && live) {
-    app.message('Live view (read-only). You see the host’s changes as they happen.');
+    app.message('You are watching live. Changes appear as they are made.');
     await viewer.startViewer(app, shell, live);
     app.emit('ready');
     document.body.classList.add('ready');
     return;
   }
+  installStart(app, shell);
   installAutosave(app);
-  app.message('Welcome to P&ID Studio. Open a DWG/DXF/PDF (Ctrl+O), or start drawing. Type HELP or press F1 for commands.');
 
   const saved = await getAutosave();
   if (saved?.data?.entities?.length) {

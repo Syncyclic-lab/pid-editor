@@ -1,95 +1,64 @@
 /* ---------------------------------------------------------------- workspace switch */
 .ws-switch {
   display: flex;
-  margin-left: 6px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
   flex: none;
+  gap: 2px;
+  margin-left: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--panel2);
 }
 .ws-btn {
   display: flex;
   align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font: 12px var(--font);
+  white-space: nowrap;
   cursor: pointer;
 }
-.ws-btn + .ws-btn {
-  border-left: 1px solid var(--border);
+.ws-btn .ico {
+  display: grid;
 }
 .ws-btn:hover {
   color: var(--text);
-  background: var(--panel2);
 }
 .ws-btn.on {
-  color: #fff;
-  background: var(--accent2);
+  background: var(--panel);
+  box-shadow: 0 1px 3px rgb(12 30 38 / 0.2);
+  color: var(--text);
+  font-weight: 600;
 }
 .ws-btn[data-ws='update'].on {
-  background: #c0261f;
+  background: #c62a1f;
+  color: #fff;
 }
 .ws-btn[data-ws='prep'].on {
   background: #0f766e;
+  color: #fff;
 }
 
-/* ---------------------------------------------------------------- PHA toolbar */
-.pha-toolbar {
-  display: none;
-  align-items: center;
-  gap: 4px;
-  min-height: 46px;
-  padding: 4px 10px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-  flex: none;
-  overflow-x: auto;
-}
-body[data-workspace='prep'] .ribbon,
-body[data-workspace='update'] .ribbon {
+/* ---------------------------------------------------------------- PHA tools */
+.pha-toolbar,
+.pha-about {
   display: none;
 }
-body[data-workspace='prep'] .pha-toolbar,
-body[data-workspace='update'] .pha-toolbar {
+body:is([data-workspace='prep'], [data-workspace='update']) :is(.edit-belt, .edit-tray) {
+  display: none;
+}
+body:is([data-workspace='prep'], [data-workspace='update']) :is(.pha-toolbar, .pha-about) {
   display: flex;
-}
-body[data-workspace='update'] .pha-toolbar {
-  border-bottom: 2px solid #c0261f;
-}
-body[data-workspace='prep'] .pha-toolbar {
-  border-bottom: 2px solid #0f766e;
-}
-.pha-tool {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  min-width: 54px;
-  height: 40px;
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font: 11px var(--font);
-  cursor: pointer;
-}
-.pha-tool:hover {
-  background: var(--panel2);
-  border-color: var(--border);
-}
-.pha-tool.running {
-  background: var(--panel3);
-  border-color: var(--accent);
 }
 body[data-workspace='prep'] .pha-tool.running {
   background: #0f766e;
-  border-color: #0f766e;
+  color: #fff;
+}
+body[data-workspace='update'] .pha-tool.running {
+  background: #c62a1f;
   color: #fff;
 }
 /* the drawing is locked in PHA Prep: nothing that would change it */
@@ -98,47 +67,33 @@ body[data-workspace='prep'] .draw-find-row:has(.draw-find-repl),
 body[data-workspace='prep'] :is(.draw-find-replace, .draw-find-replace-all, .draw-find-select, .draw-find-select-all) {
   display: none;
 }
-body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
-  color: #ff6b61;
-}
-.pha-sep {
-  width: 1px;
-  height: 30px;
-  margin: 0 6px;
-  background: var(--border);
-}
-.pha-grow {
-  flex: 1;
-}
 .pha-node {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font: 12px var(--font);
+  gap: 8px;
+  padding-left: 10px;
   color: var(--muted);
 }
 .pha-node select {
-  min-width: 190px;
-  max-width: 280px;
-  height: 28px;
-  background: var(--input);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  min-width: 170px;
+  max-width: 260px;
+  height: 38px;
 }
 .pha-swatch {
   display: inline-flex;
   align-items: center;
 }
 .pha-next {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
   border-radius: 5px;
-  background: var(--input);
-  color: var(--text);
-  font: 12px var(--mono);
+  background: transparent;
+  white-space: nowrap;
   cursor: pointer;
+}
+.pha-next:hover {
+  background: var(--panel2);
 }
 
 /* ---------------------------------------------------------------- tag card */
@@ -155,11 +110,11 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
 }
 .pha-seg {
   flex: 1;
-  height: 30px;
+  height: 40px;
   border: 0;
   background: var(--input);
   color: var(--muted);
-  font: 13px var(--font);
+  font-size: 14px;
   cursor: pointer;
 }
 .pha-seg.on {
@@ -174,12 +129,12 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
 .pha-row > span {
   width: 62px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 .pha-row input,
 .pha-row select {
   flex: 1;
-  height: 28px;
+  height: 36px;
   background: var(--input);
   color: var(--text);
   border: 1px solid var(--border);
@@ -192,7 +147,7 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
 }
 .pha-card-status {
   min-height: 16px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
 }
 
@@ -201,7 +156,7 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
   display: flex;
   flex-direction: column;
   height: 100%;
-  font: 12px var(--font);
+  font-size: 14px;
 }
 .pha-tabs {
   display: flex;
@@ -210,14 +165,14 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
 }
 .pha-tab {
   flex: 1;
-  height: 26px;
+  height: 36px;
   border: 1px solid var(--border);
   border-bottom: 0;
   border-radius: 5px 5px 0 0;
   background: var(--panel2);
   color: var(--muted);
   cursor: pointer;
-  font: 12px var(--font);
+  font-size: 14px;
 }
 .pha-tab.on {
   background: var(--panel3);
@@ -231,7 +186,7 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
 }
 .pha-filter {
   flex: 1;
-  height: 26px;
+  height: 36px;
   background: var(--input);
   color: var(--text);
   border: 1px solid var(--border);
@@ -252,9 +207,7 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
   justify-content: space-between;
   margin: 10px 2px 4px;
   color: var(--muted);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 14px;
 }
 .pha-item {
   padding: 6px 8px;
@@ -293,7 +246,7 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
 .pha-count {
   margin-left: auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 14px;
   white-space: nowrap;
 }
 .pha-item-text {
@@ -303,19 +256,19 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
 .pha-item-sheets {
   margin-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 14px;
 }
 .pha-chip {
   padding: 0 5px;
   border: 1.5px solid;
   border-radius: 8px;
-  font-size: 10.5px;
+  font-size: 14px;
 }
 .pha-prio {
   padding: 0 5px;
   border-radius: 3px;
   color: #fff;
-  font-size: 10.5px;
+  font-size: 14px;
 }
 .pha-prio.pH {
   background: #c0261f;
@@ -339,20 +292,19 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 432px;
+  width: 480px;
   max-width: calc(100vw - 16px);
   padding: 10px;
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--border);
-  border-top: 2px solid #c0261f;
   border-radius: 8px;
   box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
-  font: 12px var(--font);
+  font-size: 14px;
 }
 .rls-picker input,
 .rls-picker select {
-  height: 28px;
+  height: 36px;
   padding: 0 8px;
   background: var(--input);
   color: var(--text);
@@ -361,7 +313,7 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
 }
 .rls-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
   gap: 4px;
   max-height: min(340px, 50vh);
   overflow-y: auto;
@@ -376,22 +328,25 @@ body[data-workspace='update'] .pha-tool[data-cmd^='RL'] {
   border-radius: 6px;
   background: transparent;
   color: var(--text);
-  font: 11px var(--font);
+  font-size: 14px;
   cursor: pointer;
 }
 .rls-tile:hover,
 .rls-tile:focus-visible {
   background: var(--panel2);
-  border-color: #c0261f;
+  border-color: var(--accent);
   outline: none;
 }
 .rls-thumb {
-  color: #ff6b61;
+  color: var(--text);
   line-height: 0;
 }
 .rls-thumb svg {
   width: 48px;
   height: 48px;
+}
+.rls-picker.red .rls-thumb {
+  color: var(--danger);
 }
 .rls-name {
   text-align: center;

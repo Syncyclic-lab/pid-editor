@@ -8,6 +8,7 @@ import { clearAutosave, resetFileHandle, saveProject } from '../io/project';
 import { confirmDialog, formDialog, openDialog, pickFile } from '../ui/dialog';
 import { h } from '../ui/dom';
 import { ICONS } from '../ui/icons';
+import { duplicate } from '../ui/keyboard';
 import type { App } from './app';
 import { copyToClipboard, paste } from './clipboard';
 import type { CommandDef } from './commands';
@@ -54,6 +55,8 @@ export function registerBuiltins(app: App) {
         ctx.print(`${ids.length} object(s) erased.`);
       },
     },
+    { name: 'POINTER', label: 'Select', icon: ICONS.select, description: 'Pick things, and drag them to move them', repeatable: false, run: () => undefined },
+    { name: 'DUPLICATE', aliases: ['DUP'], label: 'Duplicate', icon: ICONS.copy, shortcut: 'Ctrl+D', description: 'Copy what is picked, next to it', transparent: true, run: (ctx) => duplicate(ctx.app) },
     {
       name: 'OOPS',
       label: 'Restore erased',
@@ -164,11 +167,12 @@ export function registerBuiltins(app: App) {
       aliases: ['P'],
       label: 'Pan',
       icon: ICONS.pan,
-      description: 'Drag to pan (also: middle mouse button). Esc or Enter to exit.',
+      description: 'Drag the sheet to move it. Two fingers or the space bar do it at any time.',
       run: async (ctx) => {
         ctx.app.panMode = true;
         ctx.onCleanup(() => (ctx.app.panMode = false));
-        await ctx.getString({ prompt: 'Drag to pan. Press Esc or Enter to exit' });
+        ctx.app.input.updateCursorMode();
+        await ctx.getString({ prompt: 'Drag to pan. Press Esc or Enter to exit', quiet: true });
       },
     },
     { name: 'REGEN', aliases: ['RE', 'REGENALL'], label: 'Regenerate', transparent: true, run: (ctx) => (ctx.app.scene.rebuild(), ctx.app.renderer.requestRender()) },
@@ -624,13 +628,20 @@ function showHelp(app: App) {
   filter.addEventListener('input', render);
   filter.addEventListener('keydown', (e) => e.stopPropagation());
   render();
+  const row = (what: string, ...how: string[]) => h('tr', null, h('th', null, what), how.map((t) => h('td', null, t)));
   const tips = h(
-    'div',
-    { class: 'help-tips' },
-    h('p', null, 'Type a command name or alias anywhere and press Enter or Space. Enter on an empty line repeats the last command. Esc cancels. Right-click = Enter during commands.'),
-    h('p', null, 'Coordinates: x,y (absolute) · @dx,dy (relative) · @dist<angle (polar) · type a distance to go along the cursor direction.'),
-    h('p', null, 'Selection: click to pick, drag left→right for window (inside), right→left for crossing (touching). Shift+click removes.'),
-    h('p', null, 'F3 Osnap · F7 Grid · F8 Ortho · F9 Snap · F10 Polar · F12 Dynamic input · Ctrl+Z/Y Undo/Redo · Ctrl+C/V/X Clipboard · Wheel zoom · Middle-drag pan · Double-click middle = Zoom extents.'),
+    'table',
+    { class: 'tbl help-moves' },
+    h('tr', null, ['', 'Mouse', 'Trackpad', 'Touch', 'Keys'].map((t) => h('th', null, t))),
+    row('Move the sheet', 'Drag with the wheel pressed, or space and drag', 'Two fingers', 'One finger, or two while drawing', 'Arrow keys'),
+    row('Zoom', 'Wheel', 'Pinch', 'Pinch', '+ and −, 0 shows all'),
+    row('Pick', 'Click', 'Click', 'Tap', ''),
+    row('Pick several', 'Shift and click, or drag a box', 'Shift and click, or drag a box', 'Hold still, then drag a box', 'Ctrl+A'),
+    row('Move something', 'Drag it', 'Drag it', 'Tap it, then drag it', 'Arrow keys'),
+    row('Change its text', 'Double-click', 'Double-click', 'Tap twice', 'Enter'),
+    row('Finish, cancel', 'Done, or right click', 'Done', 'Done', 'Enter, Esc'),
+    row('Undo, redo', '', '', '', 'Ctrl+Z, Ctrl+Y'),
+    row('Find anything', '', '', '', '/ or Ctrl+K'),
   );
-  openDialog({ title: 'Commands & Help', width: 860, content: h('div', null, tips, filter, body) });
+  openDialog({ title: 'Getting around', width: 860, content: h('div', null, tips, h('details', { class: 'help-all' }, h('summary', null, 'All commands'), h('p', null, 'Type a command or its short form in the search ( / ). While drawing, type a length, x,y for a position, or @dx,dy from the last point.'), filter, body)) });
 }

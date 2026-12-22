@@ -6,7 +6,7 @@
 import { closeApp, openApp, runCommand } from '../../scripts/e2e-helpers.mjs';
 import { check, clickDialogButton, clickWorld, ents, near, select, setPrefs, shot, sleep, start, summary, type, waitDialog, waitDone, waitInput, worldToClient, zoom } from './helpers.mjs';
 
-const { browser, page, errors } = await openApp({ viewport: { width: 1600, height: 1000 } });
+const { browser, page, errors } = await openApp({ page: { viewport: { width: 1600, height: 1000 } } });
 
 /** Set dialog fields by their exact label text. */
 async function fillDlg(values) {
@@ -184,6 +184,7 @@ try {
     check(thumbs > 200, 'SVG thumbnails rendered', thumbs);
     await page.click('.pidlib-tile[data-key="builtin:PID_VALVE_PLUG"]');
     await waitInput(page);
+    await page.evaluate(() => window.app.view.fit({ minX: 0, minY: 0, maxX: 200, maxY: 120 }, 0.1)); // out from under the drawer
     await clickWorld(page, { x: 20, y: 40 });
     await sleep(80);
     await type(page, '');

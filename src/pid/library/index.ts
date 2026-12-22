@@ -22,7 +22,7 @@ export function registerPidLibrary(app: App, shell: Shell) {
     .then(() => panel.render())
     .catch((e) => console.warn('My Library could not be loaded', e));
 
-  const libVisible = () => panel.el.style.display !== 'none' && !shell.left.classList.contains('collapsed');
+  const libVisible = () => shell.panelOpen('library');
   app.register({
     name: 'LIBRARY',
     aliases: ['LIB', 'SYMBOLS', 'TOOLPALETTES', 'TP'],
@@ -32,10 +32,9 @@ export function registerPidLibrary(app: App, shell: Shell) {
     transparent: true,
     repeatable: false,
     run: () => {
-      if (libVisible()) shell.toggleDock('left');
+      if (libVisible()) shell.closeDock('left');
       else {
         shell.showPanel('library');
-        app.renderer.resize();
         panel.focusSearch();
       }
       shell.refreshActive();
@@ -61,7 +60,7 @@ export function registerPidLibrary(app: App, shell: Shell) {
     return items;
   });
 
-  // ---------------------------------------------------------------- ribbon
+  // ---------------------------------------------------------------- all tools
   shell.addGroup('pid', 'symbols', 'Symbols');
   shell.addButton('pid', 'symbols', { cmd: 'LIBRARY', size: 'lg', active: libVisible });
   shell.addButton('pid', 'symbols', { cmd: 'INSERT', size: 'lg' });

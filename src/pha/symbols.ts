@@ -54,6 +54,7 @@ async function placeRedlines(c: PhaCtx, ctx: CommandContext, sym: ResolvedSym, o
     throw e;
   }
   if (!ids.length) return 0;
+  if (c.store.reg.workspace !== 'update') return ids.length;
   const choice = await tagCard(c.store);
   if (choice) for (const id of ids) tagGroup(c, doc, id, choice);
   ctx.print(choice ? `${ids.length} symbol(s) tagged ${choice.ref}.` : `${ids.length} symbol(s) left untagged (RLTAG tags them later).`);
@@ -64,7 +65,16 @@ export function symbolCommands(c: PhaCtx): CommandDef[] {
   // the Library panel, INSERT and drag & drop: in PHA Update they propose, they do not edit
   setPlaceRedirect((ctx, sym, o) => (c.store.reg.workspace === 'update' ? placeRedlines(c, ctx, sym, o) : null));
 
-  const command = (f: Family, label: string, icon: string, description: string): CommandDef => ({
+  /** In Edit the same palette puts real symbols in the drawing: they cut the pipe and take the next tag number. */
+  const placeReal = (ctx: CommandContext, sym: ResolvedSym) =>
+    placeSymbol(ctx, sym, {
+      scale: sym.ref.source === 'drawing' ? 1 : pickerState.size || drawingSize(c.app),
+      promptAttrs: false,
+      values: () => (pickerState.tag ? tagValues(sym.def, pickerState.tag) : {}),
+      onPlaced: () => (pickerState.tag = ''),
+    });
+
+  const command = (f: Family, label: string, icon: string, description: string, place: (ctx: CommandContext, sym: ResolvedSym) => Promise<unknown> = (ctx, sym) => placeRedlines(c, ctx, sym)): CommandDef => ({
     name: f.cmd,
     label,
     icon,
@@ -73,22 +83,28 @@ export function symbolCommands(c: PhaCtx): CommandDef[] {
       const close = openPicker(c.app, f);
       ctx.onCleanup(close);
       for (;;) {
-        const text = await ctx.getString({ prompt: `Pick a ${f.what}, or type its name`, spaces: true });
+        const text = await ctx.getString({ prompt: `Pick a ${f.what}, or type its name`, spaces: true, quiet: true });
         if (!text.trim()) return;
         const item = findItem(c.app, f, text);
         const sym = item && resolveSym(c.app, item.ref);
         if (sym) {
           close();
-          await placeRedlines(c, ctx, sym);
+          await place(ctx, sym);
           return;
         }
         ctx.print(`No symbol matches "${text.trim()}".`);
       }
     },
   });
+  const valves = { what: 'valve or fitting', categories: ['Valves', 'Piping'], kinds: ['valve', 'fitting'] } satisfies Omit<Family, 'cmd'>;
+  const equipment = { what: 'piece of equipment', categories: ['Equipment'], kinds: ['equipment', 'pump'] } satisfies Omit<Family, 'cmd'>;
+  const instruments = { what: 'instrument', categories: ['Instruments'], kinds: ['instrument'] } satisfies Omit<Family, 'cmd'>;
   return [
-    command({ cmd: 'RLVALVE', what: 'valve or fitting', categories: ['Valves', 'Piping'], kinds: ['valve', 'fitting'] }, 'Valve', PHA_ICONS.valve, 'Redline a new valve or fitting: pick it, then click on the pipe. The pipe is not cut.'),
-    command({ cmd: 'RLEQUIP', what: 'piece of equipment', categories: ['Equipment'], kinds: ['equipment', 'pump'] }, 'Equipment', PHA_ICONS.equip, 'Redline new equipment: pick a pump, vessel, exchanger..., then click where it goes.'),
-    command({ cmd: 'RLINST', what: 'instrument', categories: ['Instruments'], kinds: ['instrument'] }, 'Instrument', PHA_ICONS.inst, 'Redline a new instrument: pick it, then click where it goes.'),
+    command({ cmd: 'RLVALVE', ...valves }, 'Valve', PHA_ICONS.valve, 'Redline a new valve or fitting: pick it, then click on the pipe. The pipe is not cut.'),
+    command({ cmd: 'RLEQUIP', ...equipment }, 'Equipment', PHA_ICONS.equip, 'Redline new equipment: pick a pump, vessel, exchanger..., then click where it goes.'),
+    command({ cmd: 'RLINST', ...instruments }, 'Instrument', PHA_ICONS.inst, 'Redline a new instrument: pick it, then click where it goes.'),
+    command({ cmd: 'ADDVALVE', ...valves }, 'Add valve', PHA_ICONS.valve, 'Add a valve or fitting: pick it, then click on the pipe, which is cut to fit.', placeReal),
+    command({ cmd: 'ADDEQUIP', ...equipment }, 'Add equipment', PHA_ICONS.equip, 'Add equipment: pick a pump, vessel, exchanger..., then click where it goes.', placeReal),
+    command({ cmd: 'ADDINST', ...instruments }, 'Add instrument', PHA_ICONS.inst, 'Add an instrument: pick it, then click where it goes.', placeReal),
   ];
 }

@@ -1,8 +1,9 @@
 // Pointer / keyboard input. Routes events either to the pending command
 // request (point, selection, entity, text, number) or to idle selection mode.
 
-import { type Vec2, angleOf, bboxFrom2, deg, dist, polar, rad } from '../core/geom';
+import { type BBox, type Vec2, angleOf, bboxContainsPt, bboxExpand, bboxFrom2, deg, dist, polar, rad } from '../core/geom';
 import type { Entity } from '../core/types';
+import type { Grip } from '../render/renderer';
 import type { App } from './app';
 import {
   CancelError,
@@ -11,16 +12,30 @@ import {
   type PointOpts,
   type SelectOpts,
   type StringOpts,
+  type StrokeOpts,
   matchKeyword,
 } from './commands';
+import { steady } from './drag-move';
 import type { SnapResult } from './snap';
+import { WheelReader } from './wheel';
 
 export type Req =
   | { kind: 'point'; opts: PointOpts }
+  | { kind: 'stroke'; opts: StrokeOpts }
   | { kind: 'select'; opts: SelectOpts }
   | { kind: 'entity'; opts: EntityOpts }
   | { kind: 'string'; opts: StringOpts }
   | { kind: 'number'; opts: NumberOpts };
+
+/** One finger, or the mouse on something it can drag, that is down and has not done anything yet. */
+interface Press {
+  sp: Vec2;
+  /** What it does when it moves. 'aim' places a point where it is released. */
+  mode: 'aim' | 'stroke' | 'pan' | 'grip' | 'grab' | 'window';
+  moved?: boolean;
+  grip?: Grip | null;
+  grab?: Entity | null;
+}
 
 interface Pending {
   req: Req;
@@ -47,7 +62,22 @@ export class InputManager {
 
   /** Where the mouse went down for the last point, until it is released. */
   private cornerDown: Vec2 | null = null;
-  private win: { start: Vec2; startScreen: Vec2; clickMode: boolean; shift: boolean; moved: boolean } | null = null;
+  private win: { start: Vec2; startScreen: Vec2; shift: boolean; moved: boolean; hit: Entity | null } | null = null;
+  private press: Press | null = null;
+  private stroke: Vec2[] | null = null;
+  private move: { hit: Entity; start: Vec2; next: Entity[] | null } | null = null;
+  private touches = new Map<number, Vec2>();
+  private pinch: { d: number; c: Vec2 } | null = null;
+  private lastTap: { t: number; sp: Vec2 } | null = null;
+  private wheel = new WheelReader();
+  /** What the drawing was last touched with. */
+  pointer: 'mouse' | 'pen' | 'touch' = 'mouse';
+  /** With a pen around, fingers only move the sheet while drawing freehand. */
+  private penSeen = false;
+  private lastPen = 0;
+  /** The space bar is down: the mouse moves the sheet. */
+  private spaceHeld = false;
+  private spacePanned = false;
   private pan: { x: number; y: number } | null = null;
   private lastMiddleDown = 0;
   private el: HTMLElement | null = null;
@@ -133,6 +163,10 @@ export class InputManager {
         text = r.opts.prompt;
         options = r.opts.options ?? [];
         break;
+      case 'stroke':
+        text = r.opts.prompt;
+        options = r.opts.options ?? [];
+        break;
       case 'select':
         text = p.picked.size ? `${r.opts.prompt ?? 'Select objects'} (${p.picked.size} found)` : r.opts.prompt ?? 'Select objects';
         options = r.opts.options ?? [];
@@ -152,15 +186,40 @@ export class InputManager {
         def = r.opts.default !== undefined ? String(r.opts.default) : undefined;
         break;
     }
-    this.app.setPrompt({ text, options, def });
+    // which answers make sense: Done, a typed value
+    const done = r.kind === 'point' ? r.opts.allowEnter !== false : r.kind === 'select' ? !r.opts.single : r.kind === 'entity' ? !!r.opts.allowEnter : r.kind === 'stroke';
+    const typed = r.kind === 'number' ? 'number' : r.kind === 'string' ? (r.opts.quiet || r.opts.options?.length ? undefined : 'text') : undefined;
+    this.app.setPrompt({ text, options, def, kind: r.kind, done, typed, base: !!this.currentBase(), count: p.picked.size });
   }
 
-  private updateCursorMode() {
+  get spaceDown(): boolean {
+    return this.spaceHeld;
+  }
+
+  /** Space bar down / up. Returns whether the sheet was moved with it. */
+  holdSpace(on: boolean): boolean {
+    if (on && !this.spaceHeld) this.spacePanned = false;
+    this.spaceHeld = on;
+    this.updateCursorMode();
+    return this.spacePanned;
+  }
+
+  /** The pointer over the drawing says what a press would do. */
+  private paintCursor() {
+    if (!this.el) return;
+    const o = this.app.renderer.overlay;
+    const c = this.pan ? 'grabbing' : this.app.panMode || this.spaceHeld ? 'grab' : this.move ? 'move' : o.cursorMode === 'point' ? 'none' : o.hotGrip ? o.hotGrip.cursor ?? 'move' : this.hoverGrab ? 'move' : o.cursorMode === 'pick' || o.hover ? 'pointer' : 'default';
+    if (this.el.style.cursor !== c) this.el.style.cursor = c;
+  }
+  private hoverGrab = false;
+
+  updateCursorMode() {
     const o = this.app.renderer.overlay;
     const p = this.pending;
     if (!p) o.cursorMode = 'select';
-    else if (p.req.kind === 'point' || p.req.kind === 'number' || p.req.kind === 'string') o.cursorMode = 'point';
-    else o.cursorMode = 'pick';
+    else if (p.req.kind === 'point' || p.req.kind === 'number' || p.req.kind === 'stroke') o.cursorMode = 'point';
+    else o.cursorMode = p.req.kind === 'string' ? 'select' : 'pick';
+    this.paintCursor();
     this.app.renderer.requestOverlay();
   }
 
@@ -213,6 +272,14 @@ export class InputManager {
           this.lastPoint = pt;
           this.settle({ kind: 'point', p: pt });
         } else app.message(`Invalid point or option: "${text}"`, 'warn');
+        return true;
+      }
+      case 'stroke': {
+        if (!text) this.settle({ kind: 'enter' });
+        else {
+          const kw = matchKeyword(text, r.opts.options);
+          if (kw) this.settle({ kind: 'keyword', value: kw });
+        }
         return true;
       }
       case 'select': {
@@ -305,7 +372,7 @@ export class InputManager {
     return null;
   }
 
-  // ------------------------------------------------------------ mouse
+  // ------------------------------------------------------------ mouse, pen and fingers
   attach(el: HTMLElement) {
     this.el = el;
     const invalidateRect = () => {
@@ -314,10 +381,12 @@ export class InputManager {
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(invalidateRect).observe(el);
     window.addEventListener('resize', invalidateRect, { passive: true });
     window.addEventListener('scroll', invalidateRect, { passive: true, capture: true });
-    el.addEventListener('pointermove', (e) => this.onMove(e));
-    el.addEventListener('pointerdown', (e) => this.onDown(e));
-    el.addEventListener('pointerup', (e) => this.onUp(e));
-    el.addEventListener('pointerleave', () => {
+    el.addEventListener('pointermove', (e) => (e.pointerType === 'touch' ? this.onTouchMove(e) : this.onMove(e)));
+    el.addEventListener('pointerdown', (e) => (e.pointerType === 'touch' ? this.onTouchDown(e) : this.onDown(e)));
+    el.addEventListener('pointerup', (e) => (e.pointerType === 'touch' ? this.onTouchUp(e) : this.onUp(e)));
+    el.addEventListener('pointercancel', (e) => (e.pointerType === 'touch' ? this.onTouchCancel(e) : this.dropGesture()));
+    el.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'touch') return;
       this.cursorScreen = null;
       this.app.renderer.overlay.cursor = null;
       this.app.renderer.requestOverlay();
@@ -325,10 +394,21 @@ export class InputManager {
     el.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      if (this.pointer === 'touch') return; // a long press selects (onTouchDown)
       if (this.pending) this.enter();
-      else this.app.showContextMenu(e.clientX, e.clientY);
+      else this.menuAt(this.screenPt(e), e.clientX, e.clientY);
     });
-    el.addEventListener('dblclick', (e) => this.onDblClick(e));
+    el.addEventListener('dblclick', (e) => {
+      if (this.pointer !== 'touch') void this.openAt(this.screenPt(e));
+    });
+  }
+
+  /** Right click or long press: what is under it is picked first, so the menu is about that. */
+  private menuAt(sp: Vec2, x: number, y: number) {
+    const app = this.app;
+    const hit = this.hitAt(sp);
+    if (hit && !app.selection.has(hit.id)) app.select([hit.id], false);
+    app.showContextMenu(x, y);
   }
 
   private screenPt(e: MouseEvent): Vec2 {
@@ -336,36 +416,198 @@ export class InputManager {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
+  /** How far (px) from a thing still counts as on it: a fingertip is less exact than a mouse. */
+  get reach(): number {
+    return this.pointer === 'touch' ? 16 : this.app.renderer.pickbox + 1;
+  }
+
   private tolWorld(): number {
-    return this.app.view.px(this.app.renderer.pickbox + 1);
+    return this.app.view.px(this.reach);
   }
 
   private onWheel(e: WheelEvent) {
     e.preventDefault();
+    this.setPointer('mouse');
     const sp = this.screenPt(e);
     const v = this.app.view;
     const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
-    if (!e.ctrlKey && Math.abs(e.deltaX) > 0.5 && Math.abs(e.deltaY) < 40) {
-      v.panBy(-e.deltaX * unit, -e.deltaY * unit);
-    } else {
-      const k = e.ctrlKey ? 0.01 : 0.0015;
-      v.zoomAt(sp, Math.exp(-e.deltaY * unit * k));
-    }
+    const as = this.wheel.read(e, this.app.settings.wheel);
+    if (as === 'pan') {
+      const sideways = e.shiftKey && !e.deltaX;
+      v.panBy(-(sideways ? e.deltaY : e.deltaX) * unit, sideways ? 0 : -e.deltaY * unit);
+    } else v.zoomAt(sp, Math.exp(-e.deltaY * unit * (as === 'pinch' ? 0.01 : 0.0015)));
     this.onMoveAt(sp, e.shiftKey);
   }
 
+  private setPointer(p: 'mouse' | 'pen' | 'touch') {
+    if (this.pointer === p) return;
+    this.pointer = p;
+    this.app.emit('pointer', p);
+    this.updateCursorMode();
+  }
+
+  // --- answers to a running command
+
+  /** A press at sp answers the point or number that is asked for. */
+  private givePoint(sp: Vec2) {
+    const p = this.pending;
+    if (!p || (p.req.kind !== 'point' && p.req.kind !== 'number')) return;
+    const snap = this.app.snap.snap(sp, this.currentBase(), { noSnap: p.req.kind === 'point' && p.req.opts.noSnap });
+    if (p.req.kind === 'point') {
+      this.lastPoint = snap.p;
+      this.settle({ kind: 'point', p: snap.p });
+      return;
+    }
+    const base = p.firstPt ?? p.req.opts.base;
+    if (base) this.settle(p.req.opts.mode === 'angle' ? deg(angleOf(base, snap.p)) : dist(base, snap.p));
+    else {
+      p.firstPt = snap.p;
+      this.updatePrompt();
+      this.updateCursorMode();
+    }
+  }
+
+  private giveEntity(w: Vec2) {
+    const p = this.pending;
+    if (p?.req.kind !== 'entity') return;
+    const hit = this.app.scene.hitTest(w, this.tolWorld(), p.req.opts.filter);
+    if (hit) this.settle({ kind: 'entity', entity: hit, p: w });
+    else this.app.message('Nothing there. Try closer to the line.', 'warn');
+  }
+
+  /** Released at sp after a drag that began with the press for the previous point. */
+  private giveDragEnd(sp: Vec2) {
+    const req = this.pending?.req;
+    if (this.cornerDown && req?.kind === 'point' && req.opts.drag && dist(sp, this.cornerDown) > 4) this.givePoint(sp);
+    this.cornerDown = null;
+  }
+
+  // --- freehand
+
+  private strokeTo(sp: Vec2) {
+    const p = this.pending;
+    if (!this.stroke || p?.req.kind !== 'stroke') return;
+    const w = this.app.view.toWorld(sp);
+    this.stroke.push(w);
+    p.req.opts.move?.(w);
+    this.app.renderer.overlay.preview = p.req.opts.preview?.(this.stroke) ?? [];
+    this.app.renderer.requestOverlay();
+  }
+
+  private strokeEnd() {
+    const pts = this.stroke;
+    this.stroke = null;
+    if (pts && this.pending?.req.kind === 'stroke') this.settle({ kind: 'stroke', pts });
+  }
+
+  // --- dragging things
+
+  /** What a click at sp means: the line or text it is on, else the small symbol it is inside of. */
+  private hitAt(sp: Vec2): Entity | null {
+    const app = this.app;
+    const w = app.view.toWorld(sp);
+    const tol = this.tolWorld();
+    const hit = app.scene.hitTest(w, tol);
+    if (hit) return hit;
+    const area = (b: BBox) => (b.maxX - b.minX) * (b.maxY - b.minY);
+    const inside = app.scene
+      .near(w, 0)
+      .filter((e) => e.type === 'insert' && app.scene.isSelectable(e) && app.canGrab(e) && area(app.scene.bbox(e)) < 0.04 * area(app.scene.getExtents()))
+      .sort((a, b) => area(app.scene.bbox(a)) - area(app.scene.bbox(b)));
+    return inside[0] ?? null;
+  }
+
+  /** The selected thing under sp, or one that can be dragged off without being selected first. */
+  private grabAt(sp: Vec2, unselected: boolean): Entity | null {
+    const app = this.app;
+    if (app.doc.readOnly) return null;
+    const w = app.view.toWorld(sp);
+    const tol = this.tolWorld();
+    const on = app.scene.hitTest(w, tol, (e) => app.selection.has(e.id) && app.canGrab(e));
+    if (on) return on;
+    // anywhere inside a selected symbol or text, not just on its lines
+    for (const id of app.selection) {
+      const e = app.doc.entities.get(id);
+      if (!e || (e.type !== 'insert' && e.type !== 'text' && e.type !== 'mtext') || !app.canGrab(e)) continue;
+      if (bboxContainsPt(bboxExpand(app.scene.bbox(e), tol * 0.5), w)) return e;
+    }
+    if (!unselected) return null;
+    const hit = this.hitAt(sp);
+    return hit && hit.type !== 'line' && hit.type !== 'polyline' && hit.type !== 'hatch' && hit.type !== 'image' && app.canGrab(hit) ? hit : null;
+  }
+
+  private startMove(hit: Entity, sp: Vec2) {
+    const app = this.app;
+    if (!app.selection.has(hit.id)) app.select([hit.id], false);
+    this.move = { hit, start: app.view.toWorld(sp), next: null };
+    app.renderer.hidden = new Set(app.selection);
+    app.renderer.grips = [];
+    app.renderer.overlay.hover = null;
+    app.emit('dragging', true);
+    app.renderer.requestRender();
+  }
+
+  private moveTo(sp: Vec2, shift: boolean) {
+    const m = this.move;
+    if (!m) return;
+    const app = this.app;
+    const w = app.view.toWorld(sp);
+    const d = steady({ x: w.x - m.start.x, y: w.y - m.start.y }, app.view.px(7), shift);
+    m.next = app.dragged(m.hit, d);
+    const hidden = new Set([...app.selection, ...m.next.map((e) => e.id)]);
+    if (hidden.size !== app.renderer.hidden?.size) app.renderer.requestRender();
+    app.renderer.hidden = hidden;
+    // (parts of the selection that stay where they are, like the arrow of a note, are drawn too)
+    const changed = new Set(m.next.map((e) => e.id));
+    app.renderer.overlay.preview = [...app.selectedEntities().filter((e) => !changed.has(e.id)), ...m.next];
+    app.renderer.requestOverlay();
+  }
+
+  private endMove(keep: boolean) {
+    const m = this.move;
+    if (!m) return;
+    this.move = null;
+    const app = this.app;
+    app.renderer.hidden = null;
+    app.renderer.overlay.preview = [];
+    if (keep && m.next?.length) app.doc.tx('Move', () => m.next!.forEach((e) => app.doc.update(e)));
+    app.emit('dragging', false);
+    app.updateGrips();
+    app.renderer.requestRender();
+  }
+
+  /** Forget the gesture that is going on (a second finger came down, the browser took over). */
+  private dropGesture() {
+    this.endMove(false);
+    this.press = null;
+    this.stroke = null;
+    this.pan = null;
+    this.cornerDown = null;
+    this.cancelWindow();
+    if (this.pending?.req.kind === 'stroke') this.app.renderer.overlay.preview = [];
+    this.app.emit('loupe', null);
+  }
+
+  // --- mouse and pen
+
   private onDown(e: PointerEvent) {
+    this.setPointer(e.pointerType === 'pen' ? 'pen' : 'mouse');
+    if (e.pointerType === 'pen') {
+      this.penSeen = true;
+      if (this.touches.size) this.onTouchCancel(null); // the hand resting on the screen
+    }
     this.rect = this.el!.getBoundingClientRect();
     const sp = this.screenPt(e);
     this.el!.focus?.();
-    if (e.button === 1 || (e.button === 0 && this.app.panMode)) {
+    if (e.button === 1 || (e.button === 0 && (this.app.panMode || this.spaceHeld))) {
       e.preventDefault();
       const now = performance.now();
       if (e.button === 1 && now - this.lastMiddleDown < 350) this.app.zoomExtents();
       this.lastMiddleDown = now;
       this.pan = { x: e.clientX, y: e.clientY };
+      this.spacePanned = true;
       this.el!.setPointerCapture(e.pointerId);
-      this.el!.style.cursor = 'grabbing';
+      this.updateCursorMode();
       return;
     }
     if (e.button !== 0) return;
@@ -373,37 +615,20 @@ export class InputManager {
     const p = this.pending;
     const w = this.app.view.toWorld(sp);
     if (p && (p.req.kind === 'point' || p.req.kind === 'number')) {
-      const snap = this.app.snap.snap(sp, this.currentBase(), { noSnap: p.req.kind === 'point' && p.req.opts.noSnap });
-      if (p.req.kind === 'point') {
-        this.lastPoint = snap.p;
-        this.cornerDown = sp;
-        this.settle({ kind: 'point', p: snap.p });
-      } else {
-        const base = p.firstPt ?? p.req.opts.base;
-        if (base) {
-          const val = p.req.opts.mode === 'angle' ? deg(angleOf(base, snap.p)) : dist(base, snap.p);
-          this.settle(val);
-        } else {
-          p.firstPt = snap.p;
-          this.updatePrompt();
-          this.updateCursorMode();
-        }
-      }
+      if (p.req.kind === 'point') this.cornerDown = sp;
+      this.givePoint(sp);
       return;
     }
-    if (p && p.req.kind === 'entity') {
-      const hit = this.app.scene.hitTest(w, this.tolWorld(), p.req.opts.filter);
-      if (hit) this.settle({ kind: 'entity', entity: hit, p: w });
-      else this.app.message('Nothing found at that point.', 'warn');
+    if (p?.req.kind === 'stroke') {
+      this.stroke = [];
+      this.strokeTo(sp);
       return;
     }
-    if (p && p.req.kind === 'string') return;
+    if (p?.req.kind === 'entity') return this.giveEntity(w);
+    if (p?.req.kind === 'string') return;
 
-    // idle or select-objects mode
-    if (this.win?.clickMode) {
-      this.finishWindow(w, e.shiftKey);
-      return;
-    }
+    // nothing running, or picking things for a command
+    const shift = e.shiftKey;
     if (!p) {
       const g = this.gripAt(sp);
       if (g) {
@@ -411,14 +636,16 @@ export class InputManager {
         this.app.startGripEdit(g);
         return;
       }
+      const grab = shift ? null : this.grabAt(sp, true);
+      if (grab) {
+        this.press = { sp, mode: 'grab', grab };
+        return;
+      }
     }
     const filter = p?.req.kind === 'select' ? p.req.opts.filter : undefined;
     const hit = this.app.scene.hitTest(w, this.tolWorld(), filter);
-    if (hit) {
-      this.pickEntity(hit, e.shiftKey);
-      return;
-    }
-    this.win = { start: w, startScreen: sp, clickMode: false, shift: e.shiftKey, moved: false };
+    // released in place it picks the hit; dragged, it draws a selection window
+    this.win = { start: w, startScreen: sp, shift, moved: false, hit };
   }
 
   private onUp(e: PointerEvent) {
@@ -429,35 +656,242 @@ export class InputManager {
     }
     if (this.pan) {
       this.pan = null;
-      this.el!.style.cursor = '';
+      this.updateCursorMode();
       return;
     }
     if (e.button !== 0) return;
     const sp = this.screenPt(e);
-    const req = this.pending?.req;
-    if (this.cornerDown && req?.kind === 'point' && req.opts.drag && dist(sp, this.cornerDown) > 4) {
-      const snap = this.app.snap.snap(sp, this.currentBase(), { noSnap: req.opts.noSnap });
-      this.lastPoint = snap.p;
-      this.settle({ kind: 'point', p: snap.p });
+    if (this.stroke) return this.strokeEnd();
+    if (this.move) {
+      this.moveTo(sp, e.shiftKey);
+      this.press = null;
+      return this.endMove(true);
     }
-    this.cornerDown = null;
-    if (!this.win) return;
-    if (dist(sp, this.win.startScreen) > 4) this.finishWindow(this.app.view.toWorld(sp), e.shiftKey || this.win.shift);
-    else if (!this.app.active && !this.win.shift && this.app.selection.size) {
-      // a click on blank space leaves the selection; only a drag or a Shift click windows on from it
+    if (this.press) {
+      this.press = null;
+      this.clickAt(sp, e.shiftKey);
+      return;
+    }
+    this.giveDragEnd(sp);
+    const win = this.win;
+    if (!win) return;
+    if (dist(sp, win.startScreen) > 4) this.finishWindow(this.app.view.toWorld(sp), e.shiftKey || win.shift);
+    else {
       this.cancelWindow();
-      this.app.clearSelection();
-    } else if (this.app.dragOnly) this.cancelWindow();
-    else this.win.clickMode = true;
+      if (win.hit) this.pickEntity(win.hit, win.shift);
+      // a click on blank space leaves the selection
+      else if (!this.pending && !win.shift) this.app.clearSelection();
+    }
   }
 
   private onMove(e: PointerEvent) {
+    if (e.pointerType === 'pen' && this.pointer !== 'pen') this.setPointer('pen');
+    if (e.pointerType === 'mouse' && this.pointer !== 'mouse') this.setPointer('mouse');
     if (this.pan) {
       this.app.view.panBy(e.clientX - this.pan.x, e.clientY - this.pan.y);
       this.pan = { x: e.clientX, y: e.clientY };
       return;
     }
-    this.onMoveAt(this.screenPt(e), e.shiftKey);
+    const sp = this.screenPt(e);
+    if (this.stroke) {
+      const all = e.getCoalescedEvents?.() ?? [];
+      for (const c of all.length ? all : [e]) this.strokeTo(this.screenPt(c));
+      this.onMoveAt(sp, e.shiftKey);
+      return;
+    }
+    if (this.press?.grab && !this.move && dist(sp, this.press.sp) > 4) this.startMove(this.press.grab, this.press.sp);
+    if (this.move) return this.moveTo(sp, e.shiftKey);
+    this.onMoveAt(sp, e.shiftKey);
+  }
+
+  /** A click or tap with nothing running: pick what is there, or nothing. */
+  private clickAt(sp: Vec2, shift: boolean) {
+    const hit = this.hitAt(sp) ?? this.grabAt(sp, false);
+    if (hit) this.pickEntity(hit, shift);
+    else if (!shift) this.app.clearSelection();
+  }
+
+  // --- fingers: one points, picks or slides the sheet; two always move and zoom the sheet
+
+  private onTouchDown(e: PointerEvent) {
+    if (this.pointer === 'pen' && e.timeStamp - this.lastPen < 500) return; // the hand, not a finger
+    e.preventDefault();
+    this.setPointer('touch');
+    this.rect = this.el!.getBoundingClientRect();
+    const sp = this.screenPt(e);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    this.el!.setPointerCapture(e.pointerId);
+    this.touches.set(e.pointerId, sp);
+    if (this.touches.size > 1) {
+      if (!this.pinch) this.dropGesture();
+      this.pinch = this.pinchState();
+      this.app.renderer.overlay.cursor = null;
+      return;
+    }
+    const app = this.app;
+    const req = this.pending?.req;
+    if (app.panMode) this.press = { sp, mode: 'pan' };
+    else if (req?.kind === 'point' || req?.kind === 'number') {
+      this.press = { sp, mode: 'aim' };
+      this.aim(sp);
+    } else if (req?.kind === 'stroke') this.press = { sp, mode: this.penSeen ? 'pan' : 'stroke' };
+    else if (req) this.press = { sp, mode: 'pan' };
+    else {
+      const grip = this.gripAt(sp);
+      const grab = grip ? null : this.grabAt(sp, false);
+      this.press = { sp, mode: grip ? 'grip' : grab ? 'grab' : 'pan', grip, grab };
+    }
+    // held still, one finger draws a selection window; let go in place, it opens the menu
+    const mine = this.press;
+    if (!req || req.kind === 'select')
+      window.setTimeout(() => {
+        if (this.press !== mine || mine.moved || this.touches.size !== 1 || app.active?.def.name === 'PAN') return;
+        mine.mode = 'window';
+        navigator.vibrate?.(12);
+        this.win = { start: app.view.toWorld(sp), startScreen: sp, shift: false, moved: false, hit: null };
+        app.renderer.overlay.hold = sp;
+        app.renderer.requestOverlay();
+      }, 420);
+  }
+
+  private onTouchMove(e: PointerEvent) {
+    const before = this.touches.get(e.pointerId);
+    if (!before) return;
+    const sp = this.screenPt(e);
+    this.touches.set(e.pointerId, sp);
+    if (this.pinch) {
+      const now = this.pinchState();
+      if (!now) return;
+      this.app.view.panBy(now.c.x - this.pinch.c.x, now.c.y - this.pinch.c.y);
+      if (this.pinch.d > 10 && now.d > 10) this.app.view.zoomAt(now.c, now.d / this.pinch.d);
+      this.pinch = now;
+      return;
+    }
+    const pr = this.press;
+    if (!pr) return;
+    if (!pr.moved && dist(sp, pr.sp) < 8) {
+      if (pr.mode === 'aim') this.aim(sp);
+      return;
+    }
+    const first = !pr.moved;
+    pr.moved = true;
+    switch (pr.mode) {
+      case 'aim': {
+        const req = this.pending?.req;
+        if (first && req?.kind === 'point' && req.opts.dragStart) {
+          this.cornerDown = pr.sp;
+          this.givePoint(pr.sp);
+          // the next point is asked for in a moment
+          queueMicrotask(() => setTimeout(() => this.press === pr && this.aim(this.touches.get(e.pointerId) ?? sp), 0));
+          return;
+        }
+        return this.aim(sp);
+      }
+      case 'grip':
+        if (first) {
+          this.cornerDown = pr.sp;
+          this.app.startGripEdit(pr.grip!);
+        }
+        return this.aim(sp);
+      case 'grab':
+        if (first) this.startMove(pr.grab!, pr.sp);
+        return this.moveTo(sp, false);
+      case 'stroke':
+        if (first) {
+          this.stroke = [];
+          this.strokeTo(pr.sp);
+        }
+        for (const c of e.getCoalescedEvents?.() ?? []) this.strokeTo(this.screenPt(c));
+        return this.strokeTo(sp);
+      case 'window':
+        this.app.renderer.overlay.hold = null;
+        return this.onMoveAt(sp, false);
+      case 'pan':
+        this.app.view.panBy(sp.x - before.x, sp.y - before.y);
+    }
+  }
+
+  private onTouchUp(e: PointerEvent) {
+    if (!this.touches.delete(e.pointerId)) return;
+    const sp = this.screenPt(e);
+    const o = this.app.renderer.overlay;
+    o.hold = null;
+    if (this.pinch) {
+      if (!this.touches.size) this.pinch = null;
+      else this.pinch = this.touches.size > 1 ? this.pinchState() : { d: 0, c: [...this.touches.values()][0] };
+      return;
+    }
+    const pr = this.press;
+    this.press = null;
+    this.app.emit('loupe', null);
+    if (!pr) return;
+    if (this.move) {
+      this.moveTo(sp, false);
+      this.endMove(true);
+    } else if (pr.mode === 'stroke') {
+      if (!this.stroke) {
+        this.stroke = [];
+        this.strokeTo(sp);
+      }
+      this.strokeEnd();
+    } else if (pr.mode === 'aim' || (pr.mode === 'grip' && pr.moved)) {
+      // the point goes where the finger lets go, so it can be put exactly right first
+      this.cornerDown = null;
+      this.givePoint(sp);
+    } else if (pr.mode === 'window') {
+      if (pr.moved) this.finishWindow(this.app.view.toWorld(sp), false);
+      else {
+        this.cancelWindow();
+        if (!this.pending) this.menuAt(sp, e.clientX, e.clientY);
+      }
+    } else if (!pr.moved) this.tap(sp, e.timeStamp);
+    o.cursor = null;
+    this.cursorScreen = null;
+    o.hover = null;
+    this.app.renderer.requestOverlay();
+  }
+
+  private tap(sp: Vec2, t: number) {
+    const w = this.app.view.toWorld(sp);
+    const req = this.pending?.req;
+    if (req?.kind === 'stroke') {
+      this.stroke = [];
+      this.strokeTo(sp);
+      return this.strokeEnd();
+    }
+    if (req?.kind === 'entity') return this.giveEntity(w);
+    if (req?.kind === 'select') {
+      const hit = this.app.scene.hitTest(w, this.tolWorld(), req.opts.filter);
+      if (hit) this.pickEntity(hit, this.pending!.picked.has(hit.id));
+      return;
+    }
+    if (req) return;
+    if (this.lastTap && t - this.lastTap.t < 350 && dist(sp, this.lastTap.sp) < 24 && this.hitAt(sp)) {
+      this.lastTap = null;
+      void this.openAt(sp);
+      return;
+    }
+    this.lastTap = { t, sp };
+    this.clickAt(sp, this.app.addMode);
+  }
+
+  private onTouchCancel(e: PointerEvent | null) {
+    if (e) this.touches.delete(e.pointerId);
+    else this.touches.clear();
+    this.dropGesture();
+    if (!this.touches.size) this.pinch = null;
+    this.app.renderer.overlay.hold = null;
+  }
+
+  private pinchState(): { d: number; c: Vec2 } | null {
+    const [a, b] = [...this.touches.values()];
+    return b ? { d: dist(a, b), c: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } } : null;
+  }
+
+  /** Show where the point would go, with a magnifier beside the finger. */
+  private aim(sp: Vec2) {
+    this.onMoveAt(sp, false);
+    this.app.emit('loupe', { finger: sp, at: this.lastSnap ? this.app.view.toScreen(this.lastSnap.p) : sp });
   }
 
   private onMoveAt(sp: Vec2, _shift: boolean) {
@@ -500,7 +934,7 @@ export class InputManager {
       app.emitCursor(this.cursorWorld);
       if (this.win) {
         if (!this.win.moved && dist(sp, this.win.startScreen) > 4) this.win.moved = true;
-        if (this.win.moved || this.win.clickMode) {
+        if (this.win.moved && !(this.win.hit && this.app.doc.readOnly)) {
           const crossing = this.cursorWorld.x < this.win.start.x;
           o.box = { a: this.win.start, b: this.cursorWorld, crossing };
         }
@@ -509,6 +943,7 @@ export class InputManager {
       }
       this.refreshHover();
     }
+    this.paintCursor();
     app.renderer.requestOverlay();
   }
 
@@ -518,7 +953,8 @@ export class InputManager {
     const p = this.pending;
     o.hover = null;
     o.hotGrip = null;
-    if (!this.cursorScreen || this.win) return;
+    this.hoverGrab = false;
+    if (!this.cursorScreen || this.win || this.pointer === 'touch') return;
     if (p && p.req.kind !== 'select' && p.req.kind !== 'entity') return;
     if (!p) {
       const g = this.gripAt(this.cursorScreen);
@@ -526,6 +962,7 @@ export class InputManager {
         o.hotGrip = g;
         return;
       }
+      this.hoverGrab = !!this.app.selection.size && !!this.grabAt(this.cursorScreen, false);
     }
     if (p?.req.kind === 'entity' && p.req.opts.hover === false) return;
     const filter = p?.req.kind === 'select' ? p.req.opts.filter : p?.req.kind === 'entity' ? p.req.opts.filter : undefined;
@@ -534,11 +971,18 @@ export class InputManager {
   }
 
   private gripAt(sp: Vec2) {
+    const reach = this.pointer === 'touch' ? 22 : 8;
+    let best: Grip | null = null;
+    let bestD = reach;
     for (const g of this.app.renderer.grips) {
       const s = this.app.view.toScreen(g.p);
-      if (Math.abs(s.x - sp.x) <= 6 && Math.abs(s.y - sp.y) <= 6) return g;
+      const d = Math.max(Math.abs(s.x + (g.dx ?? 0) - sp.x), Math.abs(s.y + (g.dy ?? 0) - sp.y));
+      if (d < bestD) {
+        best = g;
+        bestD = d;
+      }
     }
-    return null;
+    return best;
   }
 
   private pickEntity(hit: Entity, remove: boolean) {
@@ -551,8 +995,9 @@ export class InputManager {
       if (p.req.opts.single && p.picked.size) this.settle([...p.picked]);
       return;
     }
-    if (remove) app.deselect([hit.id]);
-    else if (app.settings.pickAdd) app.select([hit.id], true);
+    // Shift adds, or takes away what was already picked
+    if (remove && app.selection.has(hit.id)) app.deselect([hit.id]);
+    else if (remove || app.settings.pickAdd) app.select([hit.id], true);
     else app.select([hit.id], false);
   }
 
@@ -572,8 +1017,7 @@ export class InputManager {
       for (const id of ids) rem ? p.picked.delete(id) : p.picked.add(id);
       this.syncPickedHighlight();
       if (p.req.opts.single && p.picked.size) this.settle([...p.picked].slice(0, 1));
-    } else if (remove) this.app.deselect(ids);
-    else this.app.select(ids, true);
+    } else this.app.select(ids, remove || this.app.addMode || this.app.settings.pickAdd);
     this.app.renderer.requestOverlay();
   }
 
@@ -587,15 +1031,16 @@ export class InputManager {
     this.app.renderer.invalidateSelection();
   }
 
-  private async onDblClick(e: MouseEvent) {
+  /** Double click or double tap: change the words of what is there. */
+  private async openAt(sp: Vec2) {
     // the second press may have landed on a grip of the object the first one selected
     if (this.app.active?.def.name === 'GRIPEDIT' && !this.app.active.answered) {
       this.app.cancel();
       await this.app.idle();
     }
     if (this.pending) return;
-    const w = this.app.view.toWorld(this.screenPt(e));
-    const hit = this.app.scene.hitTest(w, this.tolWorld());
+    
+    const hit = this.hitAt(sp);
     if (hit) await this.app.editEntity(hit);
   }
 

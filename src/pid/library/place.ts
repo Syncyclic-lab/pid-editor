@@ -156,6 +156,10 @@ export interface PlaceOptions {
   explode?: boolean;
   promptAttrs?: boolean;
   point?: Vec2;
+  /** Attribute values to use instead of the automatic ones. */
+  values?: () => Record<string, string>;
+  /** Called after each symbol. */
+  onPlaced?: () => void;
 }
 
 /** Interactive placement loop shared by INSERTSYMBOL and INSERT. Returns the number placed. */
@@ -176,7 +180,7 @@ export async function placeSymbol(ctx: CommandContext, sym: ResolvedSym, o: Plac
   const promptAttrs = !target && (o.promptAttrs ?? prefs.promptAttrs);
   const editable = def.attdefs.some((a) => !a.constant);
   const label = def.description ? `${def.description} (${source.name})` : source.name;
-  const nextValues = () => (target ? target.values() : autoValues(doc, def, used));
+  const nextValues = () => (target ? target.values() : { ...autoValues(doc, def, used), ...o.values?.() });
   let lastCursor: Vec2 | null = app.input.cursorWorld ?? null;
 
   const near = (cur: Vec2) => {
@@ -250,6 +254,7 @@ export async function placeSymbol(ctx: CommandContext, sym: ResolvedSym, o: Plac
     placed++;
     pushRecent(sym.ref);
     if (id) app.emit('symbol-inserted', { id, block: doc.blocks.get(def.name) ?? def });
+    o.onPlaced?.();
     if (o.point) break;
   }
   if (placed) ctx.print(`${placed} ${source.name} placed.`);
