@@ -378,7 +378,7 @@ export class Renderer {
       const prims: Prim[] = [];
       for (const e of o.preview) {
         try {
-          prims.push(...flattenRoot(this.doc, e));
+          for (const p of flattenRoot(this.doc, e)) prims.push(p);
         } catch {
           /* ignore */
         }

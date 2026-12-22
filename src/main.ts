@@ -23,13 +23,13 @@ async function boot() {
   shell.bind(app);
   window.app = app;
   window.shell = shell;
-  // a #live=<room>.<key> link opens a read-only live view of someone else's drawing
+  // a #live=<room>.<key>.<host> link opens a read-only live view of someone else's drawing
   const live = parseLiveHash(location.hash);
   const viewer = live ? await import('./live/viewer') : null;
   viewer?.prepareViewer(app);
   window.addEventListener('hashchange', () => {
     const next = parseLiveHash(location.hash);
-    if (next ? next.room !== live?.room || next.key !== live?.key : live) location.reload();
+    if (next ? next.room !== live?.room || next.key !== live?.key || next.host !== live?.host : live) location.reload();
   });
 
   // Ribbon skeleton (tabs and groups in display order). Feature modules add buttons to these.

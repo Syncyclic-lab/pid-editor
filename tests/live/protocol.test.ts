@@ -40,8 +40,12 @@ describe('live links', () => {
     const url = liveUrl('https://x.test/pid-editor/#old', l);
     expect(url.startsWith('https://x.test/pid-editor/#live=')).toBe(true);
     expect(parseLiveHash(new URL(url).hash)).toEqual(l);
+    const named = { ...l, host: 'Peer1234567890abcdef' };
+    expect(parseLiveHash(new URL(liveUrl('https://x.test/', named)).hash)).toEqual(named);
   });
   it('rejects malformed hashes', () => {
+    expect(parseLiveHash('#live=abcdefg.hijklmn.')).toBeNull();
+    expect(parseLiveHash('#live=abcdefg.hijklmn.a b c d e f')).toBeNull();
     expect(parseLiveHash('')).toBeNull();
     expect(parseLiveHash('#live=abc')).toBeNull();
     expect(parseLiveHash('#live=a b c.defghijk')).toBeNull();

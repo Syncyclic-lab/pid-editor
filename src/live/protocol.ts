@@ -33,19 +33,22 @@ export function isLiveMsg(m: unknown): m is LiveMsg {
 export interface LiveLink {
   room: string;
   key: string;
+  /** Peer id of the host: the only peer a viewer takes the drawing from. */
+  host?: string;
 }
 
 const TOKEN = /^[A-Za-z0-9_-]{6,64}$/;
 
-/** Reads `#live=<room>.<key>` from a location hash. */
+/** Reads `#live=<room>.<key>.<host>` from a location hash. */
 export function parseLiveHash(hash: string): LiveLink | null {
-  const m = /^#?live=([^.&]+)\.([^&]+)/.exec(hash);
+  const m = /^#?live=([^.&]+)\.([^.&]+)(?:\.([^&]*))?/.exec(hash);
   if (!m || !TOKEN.test(m[1]) || !TOKEN.test(m[2])) return null;
-  return { room: m[1], key: m[2] };
+  if (m[3] === undefined) return { room: m[1], key: m[2] };
+  return TOKEN.test(m[3]) ? { room: m[1], key: m[2], host: m[3] } : null;
 }
 
 export function liveUrl(base: string, l: LiveLink): string {
-  return base.replace(/#.*$/, '') + '#live=' + l.room + '.' + l.key;
+  return base.replace(/#.*$/, '') + '#live=' + l.room + '.' + l.key + (l.host ? '.' + l.host : '');
 }
 
 function token(bytes: number): string {

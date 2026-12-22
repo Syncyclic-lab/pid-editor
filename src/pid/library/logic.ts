@@ -477,7 +477,7 @@ export function explodeInsert(
     if (e.type === 'insert' && opts.recurse && depth < 8) {
       const nd = opts.getBlock?.(e.block);
       if (nd) {
-        out.push(...explodeInsert(e, nd, opts, depth + 1));
+        for (const x of explodeInsert(e, nd, opts, depth + 1)) out.push(x);
         continue;
       }
     }

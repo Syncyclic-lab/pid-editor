@@ -5,6 +5,11 @@
 import { LIVE_APP_ID, type LiveLink, type LiveMsg, isLiveMsg } from './protocol';
 
 export interface LiveTransport {
+  /**
+   * This peer's id, the `from` that others see. Over Trystero it is derived from a key pair the peer
+   * proves to hold when it connects, so a peer cannot pass itself off as another.
+   */
+  self(): Promise<string>;
   /** Send to every peer, or to the given ones. */
   send(msg: LiveMsg, to?: string | string[]): void;
   onMessage(fn: (msg: LiveMsg, from: string) => void): void;
@@ -33,6 +38,7 @@ async function trysteroTransport(link: LiveLink): Promise<LiveTransport> {
     if (isLiveMsg(data)) for (const fn of msgFns) fn(data, ctx.peerId);
   });
   return {
+    self: async () => (await room.getSelf()).peerId,
     send: (msg, to) => {
       action.send(msg as any, to ? { target: to } : undefined).catch((e: unknown) => console.warn('live send failed', e));
     },
@@ -75,6 +81,7 @@ function localTransport(link: LiveLink): LiveTransport {
   window.addEventListener('pagehide', bye);
   setTimeout(() => ch.postMessage({ from: me, kind: 'announce' }), 0);
   return {
+    self: async () => me,
     send: (msg, to) => ch.postMessage({ from: me, kind: 'msg', to: to ? ([] as string[]).concat(to) : undefined, msg }),
     onMessage: (fn) => void msgFns.push(fn),
     onJoin: (fn) => void joinFns.push(fn),

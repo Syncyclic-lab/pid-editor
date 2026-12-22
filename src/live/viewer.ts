@@ -43,7 +43,8 @@ export async function startViewer(app: App, shell: Shell, link: LiveLink) {
   app.doc.readOnly = true;
   let follow = true;
   let haveFull = false;
-  let hostId: string | null = null;
+  // named in the link; a link without it is bound to the first peer that sends a drawing
+  let hostId: string | null = link.host ?? null;
   let ended = false;
   let lastBox: LiveMsg & { t: 'view' } | null = null;
 
@@ -106,8 +107,7 @@ export async function startViewer(app: App, shell: Shell, link: LiveLink) {
   const timeout = window.setTimeout(() => {
     if (!haveFull && !ended) setState('Can’t reach the host. Check the link, or ask the host to keep the drawing open and share again.', 'bad');
   }, CONNECT_TIMEOUT_MS);
-  // ask for a snapshot if joining did not bring one (the host missed our join, or the host came
-  // back with a new peer id after a disconnect)
+  // ask for a snapshot if joining did not bring one (the host missed our join)
   let helloTimer = 0;
   let hostConnected = false;
   t.onJoin(() => {
@@ -121,8 +121,10 @@ export async function startViewer(app: App, shell: Shell, link: LiveLink) {
   });
   t.onMessage((m, from) => {
     if (ended || m.t === 'hello') return;
+    // everyone with the link is in the room: only the host may change what is shown
+    if (hostId && from !== hostId) return;
     if (m.t === 'bye') {
-      if (from !== hostId) return;
+      if (!hostId) return;
       ended = true;
       setState('The host ended the live session. What you see is the last state shared.', 'bad');
       followBtn.disabled = true;
@@ -144,7 +146,7 @@ export async function startViewer(app: App, shell: Shell, link: LiveLink) {
       applyView();
       return;
     }
-    if (from !== hostId) return;
+    if (!hostId) return;
     if (m.t === 'ops') applyLiveDoc(app.doc, m, haveFull);
     else if (m.t === 'pha') pha?.load(m.reg as any);
     else if (m.t === 'view') {

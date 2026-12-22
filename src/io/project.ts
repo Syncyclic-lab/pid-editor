@@ -93,25 +93,46 @@ export async function kvDelPrefix(prefix: string) {
   });
 }
 
-async function persistAssets(assets: Map<string, string>, savedIds: Set<string>): Promise<string[]> {
-  const keys: string[] = [];
-  const toWrite: [string, string][] = [];
-  for (const [k, v] of assets) {
-    keys.push(k);
-    if (!savedIds.has(k)) toWrite.push([k, v]);
-  }
-  if (toWrite.length) {
-    const db = await idb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(ASSET_STORE, 'readwrite');
-      const st = tx.objectStore(ASSET_STORE);
-      for (const [k, v] of toWrite) st.put(v, k);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+/**
+ * Store the autosave record and its assets in one transaction, so a recovered drawing never gets assets
+ * of another state. Only assets that differ from `saved` (what this tab stored last) are written, and
+ * assets the record does not use are deleted. The asset store belongs to the autosave alone: drawing
+ * sets keep their data in the kv store.
+ */
+async function writeAutosave(rec: AutosaveRecord, assets: Map<string, string>, saved: Map<string, string>) {
+  const now = new Map(assets);
+  const db = await idb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE, ASSET_STORE], 'readwrite');
+    const kv = tx.objectStore(STORE);
+    const st = tx.objectStore(ASSET_STORE);
+    let failure: unknown = null;
+    tx.oncomplete = () => resolve();
+    // running out of quota aborts the transaction without an error event
+    tx.onabort = () => reject(failure ?? tx.error);
+    const step = (fn: () => void) => () => {
+      try {
+        fn();
+      } catch (e) {
+        failure = e;
+        tx.abort();
+      }
+    };
+    const owner = kv.get(AUTOSAVE_OWNER_KEY);
+    owner.onsuccess = step(() => {
+      // another tab replaced (or cleared) the autosave: what this tab stored before is gone
+      const mine = owner.result === TAB_ID;
+      const keys = st.getAllKeys();
+      keys.onsuccess = step(() => {
+        for (const k of keys.result) if (!now.has(String(k))) st.delete(k);
+        for (const [k, v] of now) if (!mine || saved.get(k) !== v) st.put(v, k);
+        kv.put(TAB_ID, AUTOSAVE_OWNER_KEY);
+        kv.put(rec, AUTOSAVE_KEY);
+      });
     });
-    for (const [k] of toWrite) savedIds.add(k);
-  }
-  return keys;
+  });
+  saved.clear();
+  for (const [k, v] of now) saved.set(k, v);
 }
 
 async function loadAssets(keys: string[]): Promise<Record<string, string>> {
@@ -195,6 +216,9 @@ export function resetFileHandle() {
 // ------------------------------------------------------------- autosave
 
 const AUTOSAVE_KEY = 'autosave';
+/** Which tab wrote the autosave last (all tabs share one). */
+const AUTOSAVE_OWNER_KEY = 'autosave-owner';
+const TAB_ID = Math.random().toString(36).slice(2);
 let timer = 0;
 
 interface AutosaveRecord {
@@ -208,7 +232,8 @@ export function installAutosave(app: App) {
   let lastSaved = -1;
   let saving = false;
   let dirtyWhileSaving = false;
-  const savedAssetIds = new Set<string>();
+  /** Assets this tab stored with its last autosave. */
+  const savedAssets = new Map<string, string>();
 
   const scheduleIdle = (fn: () => void) => {
     const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => number) | undefined;
@@ -231,7 +256,6 @@ export function installAutosave(app: App) {
     dirtyWhileSaving = false;
     try {
       const rev = app.doc.revision;
-      const assetKeys = await persistAssets(app.doc.assets, savedAssetIds);
       const data: DrawingJSON = {
         format: 'pidx',
         version: 1,
@@ -244,12 +268,13 @@ export function installAutosave(app: App) {
         assets: {},
         nextId: (app.doc as any).nextId,
       };
-      await kvSet(AUTOSAVE_KEY, {
+      const rec: AutosaveRecord = {
         time: Date.now(),
         name: app.doc.info.fileName || app.doc.info.title,
         data,
-        assetKeys,
-      } satisfies AutosaveRecord);
+        assetKeys: [...app.doc.assets.keys()],
+      };
+      await writeAutosave(rec, app.doc.assets, savedAssets);
       lastSaved = rev;
     } catch (e) {
       console.warn('autosave failed', e);
@@ -265,7 +290,8 @@ export function installAutosave(app: App) {
   };
 
   app.doc.on('change', (ch) => {
-    if (ch.full) savedAssetIds.clear();
+    // a replaced drawing: let go of the old one's assets
+    if (ch.full) savedAssets.clear();
     scheduleDebounced();
   });
   window.addEventListener('beforeunload', (e) => {
@@ -292,7 +318,15 @@ export async function getAutosave(): Promise<{ time: number; name: string; data:
 
 export async function clearAutosave() {
   try {
-    await kvDel(AUTOSAVE_KEY);
+    const db = await idb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE, ASSET_STORE], 'readwrite');
+      tx.objectStore(STORE).delete(AUTOSAVE_KEY);
+      tx.objectStore(STORE).delete(AUTOSAVE_OWNER_KEY);
+      tx.objectStore(ASSET_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
   } catch {
     /* ignore */
   }

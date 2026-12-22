@@ -130,7 +130,7 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
 
 ## Live view (`live/`)
 * The host (`LIVESHARE`) joins a Trystero room (`appId 'pid-studio-live'`, room and password from the link
-  `#live=<room>.<key>`). It sends a `full` snapshot on join and whenever the drawing is replaced (`ChangeSet.full`,
+  `#live=<room>.<key>.<host peer id>`; viewers ignore drawing data from any other peer). It sends a `full` snapshot on join and whenever the drawing is replaced (`ChangeSet.full`,
   e.g. a sheet switch), then `ops` patches built from change sets every 150 ms (only new assets are sent),
   `pha` with the register, and `view` (visible world box) when the host's view changes.
 * A `#live=` URL boots the viewer path in `main.ts`: no autosave, no drawing sets, `app.run` limited to viewing

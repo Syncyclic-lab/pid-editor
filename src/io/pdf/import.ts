@@ -334,7 +334,7 @@ export async function buildDrawingFromPdf(
     };
     entities.push(im);
   }
-  entities.push(...vecEnts);
+  for (const e of vecEnts) entities.push(e);
   if (!deps.sourceRef && bytes && deps.keepSource !== false) assets[ASSET_PDF_SOURCE] = bytesToDataUrl(bytes, 'application/pdf');
   const tracking: ImportTracking = {
     v: 1,
