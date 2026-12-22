@@ -232,7 +232,7 @@ async function boot() {
   if (saved?.data?.entities?.length) {
     const when = new Date(saved.time).toLocaleString();
     if (await confirmDialog('Recover drawing', `An autosaved drawing "${saved.name}" from ${when} was found. Recover it?`, 'Recover')) {
-      app.doc.load(saved.data);
+      app.doc.load(app.transformOpened(saved.data));
       app.doc.savedRevision = -1;
       app.zoomExtents();
     } else await clearAutosave();

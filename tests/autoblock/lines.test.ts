@@ -69,6 +69,22 @@ describe('lines drawn in pieces', () => {
     expect(d[0].ids).toHaveLength(parts.length);
   });
 
+  it('also with circles that stand clear of it, one of them on a corner, and round lettering at a pipe', () => {
+    const y = 60;
+    const d = run([
+      line([0, 0], [4, 0]), circle(5.2, 0, 0.3), line([6.4, 0], [10.4, 0]),
+      circle(11.6, 0.1, 0.3),
+      line([11.6, 1.3], [11.6, 5]), circle(11.6, 6.2, 0.3), line([11.6, 7.4], [11.6, 11]),
+      // a pipe and its label in a break of the line
+      line([-20, 14], [40, 14], 'PIPES'), text(11.6, 16.5, 'TO TANK'),
+      line([11.6, 19], [11.6, 23]),
+      // from one instrument to the next one circle will do
+      ...bubble(0, y), ...bubble(12.8, y), line([2.9, y], [5.2, y]), circle(6.4, y, 0.3), line([7.6, y], [9.9, y]),
+    ]).filter((x) => x.kind === 'line');
+    expect(d.map((x) => x.line!.linetype)).toEqual(['ISA_SOFTWARE', 'ISA_SOFTWARE']);
+    expect(ends(d[0]).sort()).toEqual([[0, 0], [11.6, 0], [11.6, 23]].sort());
+  });
+
   it('a pneumatic line is one line with its slashes', () => {
     const slash = (x: number) => [line([x - 0.4, -0.4], [x + 0.4, 0.4]), line([x, -0.4], [x + 0.8, 0.4])];
     const d = run([line([0, 0], [6, 0]), line([6, 0], [13, 0]), line([13, 0], [20, 0]), ...slash(3), ...slash(9), ...slash(16)]);
@@ -129,6 +145,15 @@ describe('control valves', () => {
     const own = [bowtie(0, 0), line([0, 0], [0, 3]), pl([[-1.15, 3], [1.15, 3], [1.15, 5.8], [-1.15, 5.8]], true), line([-1.15, 4.4], [1.15, 4.4])];
     expect(only(own)).toMatchObject([{ kind: 'valve', name: 'CONTROL VALVE' }]);
     expect(only([line([-20, 0], [20, 0]), line([0, 0], [0, 3.2]), ...dome(0, 3.2)]).filter((x) => x.name === 'CONTROL VALVE')).toEqual([]);
+  });
+
+  it('a relief valve is its body and spring, without the arrow at its outlet', () => {
+    const body = pl([[0, 0], [0.9, -1.4], [-0.9, -1.4], [0, 0], [1.4, 0.9], [1.4, -0.9]], true);
+    const own = [body, line([0, 0], [0, 2]), ...[0.6, 1.15, 1.7].map((y) => line([-0.3, y - 0.3], [0.3, y + 0.3]))];
+    const arrow = { id: id(), type: 'hatch', layer: '0', pattern: 'SOLID', loops: [[[5.2, 0.4], [5.2, -0.4], [7.3, 0]].map((p) => v(p as P))] } as any as Entity;
+    const d = only([...own, line([1.4, 0], [5.2, 0]), arrow, line([0, -1.4], [0, -12]), text(12, 0, 'TO ATM')]);
+    expect(d).toMatchObject([{ kind: 'valve', name: 'PRESSURE RELIEF VALVE' }]);
+    expect([...d[0].ids].sort()).toEqual(own.map((e) => e.id).sort());
   });
 
   it('a panel with arrows at its sides is no compressor', () => {
