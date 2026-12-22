@@ -1,7 +1,7 @@
 // MOVE, COPY, ROTATE, SCALE, MIRROR, ALIGN, STRETCH, ARRAY / ARRAYRECT / ARRAYPOLAR.
 
 import type { CommandContext, CommandDef } from '../../app/commands';
-import { asNew } from '../../core/entity-utils';
+import { asNew, regroup } from '../../core/entity-utils';
 import {
   type BBox,
   type Mat,
@@ -33,11 +33,12 @@ import { askNumber, askYesNo, bboxOfEntities, isNum, outline, previewMove, previ
 
 function applyXform(ctx: CommandContext, ents: Entity[], m: Mat, copy: boolean, label: string): string[] {
   const out: string[] = [];
+  const fresh = regroup();
   ctx.doc.tx(label, () => {
     for (const e of ents) {
       const cur = ctx.doc.get(e.id) ?? e;
       const t = transformAny(cur, m) as Entity;
-      if (copy) out.push(ctx.doc.add(asNew({ ...t, id: cur.id } as Entity)).id);
+      if (copy) out.push(ctx.doc.add(fresh(asNew({ ...t, id: cur.id } as Entity))).id);
       else {
         ctx.doc.update({ ...t, id: cur.id, z: cur.z } as Entity);
         out.push(cur.id);
@@ -450,11 +451,13 @@ function copiesPreview(ents: Entity[], mats: Mat[]): Entity[] {
 function placeCopies(ctx: CommandContext, ents: Entity[], mats: Mat[], label: string): number {
   let n = 0;
   ctx.doc.tx(label, () => {
-    for (const m of mats)
+    for (const m of mats) {
+      const fresh = regroup();
       for (const e of ents) {
-        ctx.doc.add(asNew({ ...(transformAny(e, m) as Entity), id: e.id }));
+        ctx.doc.add(fresh(asNew({ ...(transformAny(e, m) as Entity), id: e.id })));
         n++;
       }
+    }
   });
   return n;
 }
