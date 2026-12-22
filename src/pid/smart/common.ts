@@ -102,6 +102,9 @@ export function pidKindOf(doc: Drawing, e: Entity): PidKind | undefined {
   return undefined;
 }
 
+/** A symbol proposed as a redline markup: not part of the drawing (yet), so lists and checks skip it. */
+export const isProposed = (e: Entity): boolean => !!e.data?.['rl.id'];
+
 export function isRevisionDelta(e: Entity): boolean {
   return e.type === 'insert' && /^(PID_REV_DELTA|PIDS_REVDELTA)$/i.test(e.block);
 }

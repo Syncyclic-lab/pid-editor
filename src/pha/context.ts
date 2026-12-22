@@ -36,6 +36,9 @@ export function ensureLayer(doc: Drawing, name: string) {
 export const isNodeGraphic = (e: Entity) => !!e.data?.['pha.id'] && e.layer === NODE_LAYER;
 export const isRedline = (e: Entity) => !!e.data?.['rl.id'];
 
+/** Part of a proposed valve, instrument or piece of equipment (the symbol and its bubble). */
+export const isRedlineSymbol = (e: Entity) => isRedline(e) && e.data!['rl.kind'] === 'symbol';
+
 /** Entities of one markup / node graphic group. */
 export function groupEntities(doc: Drawing, key: 'pha.id' | 'rl.id', id: string): Entity[] {
   const out: Entity[] = [];
