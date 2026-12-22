@@ -865,13 +865,14 @@ export class InputManager {
       if (hit) this.pickEntity(hit, this.pending!.picked.has(hit.id));
       return;
     }
-    if (req) return;
-    if (this.lastTap && t - this.lastTap.t < 350 && dist(sp, this.lastTap.sp) < 24 && this.hitAt(sp)) {
+    if (req && !this.app.panMode) return;
+    if (this.lastTap && t - this.lastTap.t < 350 && dist(sp, this.lastTap.sp) < 24 && (this.app.panMode || this.hitAt(sp))) {
       this.lastTap = null;
       void this.openAt(sp);
       return;
     }
     this.lastTap = { t, sp };
+    if (req) return;
     this.clickAt(sp, this.app.addMode);
   }
 
@@ -1038,8 +1039,8 @@ export class InputManager {
       this.app.cancel();
       await this.app.idle();
     }
+    if (this.app.panMode) return this.app.lookCloser(sp);
     if (this.pending) return;
-    
     const hit = this.hitAt(sp);
     if (hit) await this.app.editEntity(hit);
   }

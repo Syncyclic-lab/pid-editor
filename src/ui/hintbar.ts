@@ -15,6 +15,7 @@ export class HintBar {
   private form: HTMLElement;
   private lengthBtn: HTMLButtonElement;
   private doneBtn: HTMLButtonElement;
+  private cancelBtn: HTMLButtonElement;
   private prompt: PromptState | null = null;
   private said = new Map<string, number>();
 
@@ -28,9 +29,9 @@ export class HintBar {
     this.form = h('form', { class: 'hint-form' }, this.field, h('button', { class: 'hint-ok', type: 'submit' }, 'OK'));
     this.lengthBtn = h('button', { class: 'hint-btn', title: 'Type an exact length (or just start typing it)', onclick: () => this.type('') }, 'Exact length');
     this.doneBtn = h('button', { class: 'hint-btn done', title: 'Enter', onclick: () => app.input.enter() });
-    const cancel = h('button', { class: 'hint-btn', title: 'Esc', onclick: () => app.escape() }, 'Cancel');
+    this.cancelBtn = h('button', { class: 'hint-btn', title: 'Esc', onclick: () => app.escape() }, 'Cancel');
     this.log = h('div', { class: 'cmd-hist', role: 'log' });
-    this.el = h('div', { class: 'hint', hidden: true }, this.text, this.opts, this.lengthBtn, this.form, this.doneBtn, cancel);
+    this.el = h('div', { class: 'hint', hidden: true }, this.text, this.opts, this.lengthBtn, this.form, this.doneBtn, this.cancelBtn);
     host.append(this.el, this.log);
     // buttons must not take the keyboard away from the drawing
     this.el.addEventListener('mousedown', (e) => (e.target as HTMLElement).closest('button') && e.preventDefault());
@@ -86,6 +87,7 @@ export class HintBar {
     for (const o of p.options) this.opts.append(h('button', { class: 'hint-btn', 'data-opt': o, title: o, onclick: () => this.app.input.submitText(o) }, plainOption(o)));
     this.doneBtn.hidden = !p.done && p.typed === undefined && p.kind !== 'string';
     this.doneBtn.textContent = doneLabel(p);
+    this.cancelBtn.hidden = this.app.panMode; // nothing to take back
     this.lengthBtn.hidden = p.kind !== 'point' || !p.base;
     if (p.typed) {
       this.doneBtn.hidden = p.def === undefined || p.def === '';

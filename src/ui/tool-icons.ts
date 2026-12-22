@@ -11,6 +11,8 @@ export const TOOL_ICONS = {
   eraser: '<path d="M8.5 19.5l-4.7-4.7a1.5 1.5 0 010-2.1l8.5-8.5a1.5 1.5 0 012.1 0l5.4 5.4a1.5 1.5 0 010 2.1l-7.8 7.8zM8 8.5l7.5 7.5M8.5 19.5H20"/>',
   all: '<circle cx="5.5" cy="5.5" r="2"/><circle cx="12" cy="5.5" r="2"/><circle cx="18.5" cy="5.5" r="2"/><circle cx="5.5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18.5" cy="12" r="2"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="12" cy="18.5" r="2"/><circle cx="18.5" cy="18.5" r="2"/>',
   pickMore: '<path d="M4 3.5l5 13 2-5 5-2z"/><path d="M18.5 14v7M15 17.5h7"/>',
+  sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>',
+  moon: '<path d="M20 14.2A8.3 8.3 0 119.8 4a6.6 6.6 0 0010.2 10.2z"/>',
   menu: '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
   turn: '<path d="M19.5 12a7.5 7.5 0 11-2.5-5.6"/><path d="M17.5 2.5v4.3h-4.3"/>',

@@ -15,6 +15,7 @@ import { installKeyboard } from './ui/keyboard';
 import { LayersPanel, layerCombo } from './ui/layers';
 import { installLoupe } from './ui/loupe';
 import { installMenu } from './ui/menu';
+import { Overview } from './ui/overview';
 import { PropertiesPanel } from './ui/properties';
 import { Shell } from './ui/shell';
 import { installStart } from './ui/start';
@@ -166,16 +167,28 @@ async function boot() {
   for (const ev of ['command-start', 'command-end']) app.on(ev, canUndo);
   app.doc.on('history', canUndo);
   canUndo();
+  const theme = shell.iconButton(TOOL_ICONS.moon, '', () => app.setSetting('theme', app.settings.theme === 'dark' ? 'light' : 'dark'), 'theme-btn');
+  const showTheme = () => {
+    const dark = app.settings.theme === 'dark';
+    theme.innerHTML = svgIcon(dark ? TOOL_ICONS.sun : TOOL_ICONS.moon, 20);
+    theme.title = dark ? 'Switch to light mode' : 'Switch to dark mode';
+    theme.setAttribute('aria-label', theme.title);
+  };
+  app.on('settings', showTheme);
+  showTheme();
   shell.topRight.append(
     h('button', { class: 'search-btn', title: 'Find a tool, a tag or a sheet ( / )', onclick: openTools }, h('span', { html: svgIcon(TOOL_ICONS.search, 18) }), h('span', null, 'Find a tool, tag or sheet')),
     undo,
     redo,
+    theme,
     ...(app.commands.get('LIVESHARE') ? [h('button', { class: 'text-btn', title: 'Let others watch this drawing live', onclick: () => app.run('LIVESHARE') }, 'Share')] : []),
     h('button', { class: 'text-btn primary', title: 'Export as PDF, DXF, SVG or PNG', onclick: () => app.run(app.sheetScope?.active() ? 'SHEETEXPORT' : 'EXPORT') }, 'Export'),
   );
   shell.hintHost.after(
     h('div', { class: 'zoom-ctl' }, shell.iconButton('zoomout', 'Zoom out (−)', () => void app.run('ZOOMOUT')), shell.iconButton('zoomext', 'Show the whole sheet (0)', () => app.zoomExtents()), shell.iconButton('zoomin', 'Zoom in (+)', () => void app.run('ZOOMIN'))),
   );
+
+  shell.hintHost.after(new Overview(app).el);
 
   // Switches in the menu
   const st = app.settings;

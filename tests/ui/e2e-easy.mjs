@@ -181,6 +181,53 @@ if (!only || only === 'mouse') {
   await page.keyboard.up(' ');
   v1 = await view();
   check(Math.round(v1.x - v0.x) === 60 && Math.round(v1.y - v0.y) === 30, 'the space bar and a drag move the sheet');
+
+  const doc = () => page.evaluate(() => JSON.stringify([...window.app.doc.entities.values()]));
+  await page.click('.zoom-ctl button >> nth=1');
+  await settle(page);
+  check(!(await page.isVisible('.overview')), 'no map while the whole sheet is on screen');
+  const before = await doc();
+  for (const ws of ['edit', 'prep', 'update']) {
+    await page.click(`[data-ws=${ws}]`);
+    await settle(page);
+    await page.evaluate(() => window.app.zoomExtents());
+    await page.click('.belt:visible :is([data-tool=PAN], [data-cmd=PAN])');
+    await settle(page);
+    v0 = await view();
+    await drag({ x: 250, y: 110 }, { x: 220, y: 90 });
+    v1 = await view();
+    check(v1.x < v0.x && v1.y > v0.y && (await selected(page)) === 0, `${ws}: View moves the sheet, also from a symbol`, [v0, v1]);
+    const p = await worldToClient(page, { x: 200, y: 100 });
+    await page.mouse.dblclick(p.x, p.y);
+    await settle(page);
+    check(Math.abs((await view()).s / v1.s - 2.2) < 0.01, `${ws}: a double click zooms in`, (await view()).s / v1.s);
+    await page.keyboard.press('Escape');
+    await settle(page);
+    check(await page.evaluate(() => !window.app.panMode), `${ws}: Escape goes back to work`);
+  }
+  check((await doc()) === before, 'View changed nothing on the drawing');
+  await page.click('[data-ws=edit]');
+  await page.waitForSelector('.overview:visible');
+  const map = await page.locator('.overview canvas').boundingBox();
+  const middle = () => page.evaluate(() => {
+    const b = window.app.view.freeBBox();
+    return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+  });
+  await page.mouse.click(map.x + 6, map.y + map.height / 2);
+  const west = await middle();
+  await page.mouse.move(map.x + 6, map.y + map.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(map.x + map.width - 6, map.y + map.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const east = await middle();
+  check(west.x < 60 && east.x > 220, 'the map goes where it is pressed and dragged', [west, east]);
+
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  const was = await theme();
+  await page.click('.theme-btn');
+  const now = await theme();
+  await page.click('.theme-btn');
+  check(was !== now && (await theme()) === was, 'the button switches light and dark', [was, now]);
   check(!errors.length, 'no errors', errors);
   await closeApp(browser);
 }
@@ -233,6 +280,20 @@ if (!only || only === 'touch') {
   await slide(await at({ x: 225, y: 60 }), await at({ x: 290, y: 175 }), { hold: 550 });
   check((await selected(page)) >= 1, 'hold, then drag, picks with a box', await selected(page));
   await tap(await at({ x: 150, y: 40 }));
+
+  await page.tap('[data-tool=PAN]');
+  v0 = await view();
+  await slide(await at({ x: 250, y: 118 }), await at({ x: 230, y: 100 }));
+  v1 = await view();
+  check(v1.x < v0.x && (await selected(page)) === 0, 'View slides the sheet from anywhere');
+  const spot = await at({ x: 200, y: 100 });
+  await send('touchStart', [spot]);
+  await send('touchEnd', []);
+  await tap(spot);
+  check(Math.abs((await view()).s / v1.s - 2.2) < 0.01, 'a double tap zooms in', (await view()).s / v1.s);
+  await page.tap('.hint .done');
+  await page.evaluate(() => window.app.view.fit({ minX: 0, minY: 0, maxX: 300, maxY: 220 }, 0.05));
+  await settle(page);
 
   await tap(await at({ x: 250, y: 118 }));
   await page.tap('.ctx-btn[data-act=PICKMORE]');

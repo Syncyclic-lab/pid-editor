@@ -28,6 +28,8 @@ export interface AppSettings {
   /** Object snap aperture in px. */
   aperture: number;
   /** Clicking adds to the selection (AutoCAD PICKADD=1); off = click replaces. */
+  /** The small map of the sheet while zoomed in. */
+  overview: boolean;
   pickAdd: boolean;
   dynInput: boolean;
   autosave: boolean;
@@ -50,6 +52,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   dynInput: false,
   autosave: true,
   wheel: 'auto',
+  overview: true,
 };
 
 export interface Importer {
@@ -570,6 +573,15 @@ export class App {
   }
 
   // ------------------------------------------------------------ view
+  /** Double click while viewing: closer, or back to the whole sheet from far in. */
+  lookCloser(at: Vec2) {
+    const all = this.scene.getExtents();
+    const whole = Math.min(this.view.width / Math.max(all.maxX - all.minX, 1e-6), this.view.height / Math.max(all.maxY - all.minY, 1e-6));
+    if (this.view.scale > whole * 6) return this.zoomExtents();
+    this.view.pushHistory();
+    this.view.zoomAt(at, 2.2);
+  }
+
   zoomExtents() {
     const b = this.scene.getExtents();
     if (bboxIsEmpty(b)) {

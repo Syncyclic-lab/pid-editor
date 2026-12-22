@@ -14,7 +14,7 @@ src/
              drag-move.ts (pipes follow what is dragged), box-grips.ts (resize/turn handles), wheel.ts (trackpad or wheel)
   ui/        shell.ts (top bar, drawers, tools by subject), toolbelt.ts (bar at the bottom), hintbar.ts + hints.ts
              (prompts in plain words), context-bar.ts (buttons beside the selection), finder.ts (all tools + search),
-             keyboard.ts, menu.ts, start.ts, loupe.ts, dialog.ts (forms, toasts, menus),
+             keyboard.ts, menu.ts, start.ts, loupe.ts, overview.ts (map of the sheet), dialog.ts (forms, toasts, menus),
              properties.ts, layers.ts, dom.ts (h() helper), icons.ts, tool-icons.ts
   io/        project.ts (.pidx save/open/autosave), cad/ (DXF/DWG), pdf/ (PDF/SVG/PNG)
   features/  draw/, modify/

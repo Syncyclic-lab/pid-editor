@@ -93,6 +93,7 @@ export function installWorkspace(c: PhaCtx) {
       about.append(ns.el, h('button', { class: 'tray-btn', title: 'Create a node; it becomes the current one', onclick: () => app.run('PHANODE') }, 'New node'));
       bar.append(
         tool(SELECT_TOOL, 'Select', TOOL_ICONS.select, 'v'),
+        tool('PAN', 'View', TOOL_ICONS.hand, 'h'),
         tool('NODELINE', 'Highlight line', PHA_ICONS.hline, 'l'),
         tool('NODEAREA', 'Highlight area', PHA_ICONS.harea, 'a'),
         tool('NODEFLAG', 'Boundary', PHA_ICONS.flag, 'b'),
@@ -105,6 +106,7 @@ export function installWorkspace(c: PhaCtx) {
       about.append(ns.el, nextRef);
       bar.append(
         tool('POINTER', 'Select', TOOL_ICONS.select, 'v'),
+        tool('PAN', 'View', TOOL_ICONS.hand, 'h'),
         tool('RLPEN', 'Pen', TOOL_ICONS.markup, 'p'),
         tool('RLCLOUD', 'Cloud', PHA_ICONS.cloud, 'c'),
         tool('RLNOTE', 'Note', PHA_ICONS.note, 'n'),
@@ -125,7 +127,7 @@ export function installWorkspace(c: PhaCtx) {
 
   /** Show which tool is on. */
   const paint = () => {
-    const on = store.reg.workspace === 'prep' ? prep.tool : app.active?.def.name ?? 'POINTER';
+    const on = store.reg.workspace === 'prep' && app.active?.def.name !== 'PAN' ? prep.tool : app.active?.def.name ?? 'POINTER';
     for (const b of bar.querySelectorAll<HTMLElement>('.pha-tool')) b.classList.toggle('running', b.dataset.cmd === on);
   };
   const prep = installPrep(c, paint);

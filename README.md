@@ -21,11 +21,16 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 | Move something | drag it | drag it | tap it, then drag it |
 | More about it | right click | two-finger click | hold |
 
-- The bar at the bottom has Select, Move sheet, Line, Valve, Instrument, Equipment, Text, Markup and Eraser. A tool with variants shows them just above the bar. **All tools** has the rest, by subject.
+- **View** (`H`) is for looking around: drag anywhere to move, double-click or double-tap to zoom in, and nothing on the drawing can change. It is in the bar of every workspace.
+- While you are zoomed in, a small map of the sheet shows where you are. Press or drag on it to go somewhere else (the menu turns it off).
+- The sun or moon button in the top bar switches between light and dark mode.
+- The bar at the bottom has Select, View, Line, Valve, Instrument, Equipment, Text, Markup and Eraser. A tool with variants shows them just above the bar. **All tools** has the rest, by subject.
 - **Find a tool, tag or sheet** (`/` or Ctrl+K) searches everything at once: tools by name or by AutoCAD command (`TR`, `OFFSET`), tags and text on the sheet, and sheets in the set.
 - What you pick gets its own buttons (edit the tag, turn, flip, copy, delete), corner handles to resize it and a round handle to turn it. Pipes stay connected to a symbol that you move and stay square.
 - While you place a point with a finger, a magnifier shows what is under it. A pen draws while the hand rests on the screen.
 - To draw to an exact length, just type it. Library, Sheets, Details, Layers and PHA are panels that you open when you need them, from the menu or the tools that use them.
+
+![Looking around with View, and the map of the sheet](docs/images/view.png)
 
 ## Features
 

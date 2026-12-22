@@ -39,7 +39,7 @@ export class Toolbelt {
     const has = (c: { cmd: string }) => !!app.commands.get(c.cmd);
     this.tools = [
       { label: 'Select', icon: TOOL_ICONS.select, key: 'v', tip: 'Pick things, drag them to move them', cmds: [{ cmd: 'POINTER' }] },
-      { label: 'Move sheet', icon: TOOL_ICONS.hand, key: 'h', tip: 'Drag the sheet. Two fingers or the space bar do it at any time', cmds: [{ cmd: 'PAN' }] },
+      { label: 'View', icon: TOOL_ICONS.hand, key: 'h', tip: 'Look around without changing anything: drag to move, double-click to zoom in', cmds: [{ cmd: 'PAN' }] },
       { label: 'Line', icon: TOOL_ICONS.pipe, key: 'p', tip: 'Draw pipes and signal lines', cmds: LINES.map((cmd) => ({ cmd })) },
       { label: 'Valve', icon: TOOL_ICONS.valve, key: 'a', tip: 'Add a valve or fitting. On a pipe it cuts the pipe for you', cmds: [{ cmd: 'ADDVALVE' }] },
       { label: 'Instrument', icon: TOOL_ICONS.instrument, key: 'i', tip: 'Add an instrument bubble', cmds: [{ cmd: 'ADDINST' }] },

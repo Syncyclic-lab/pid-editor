@@ -64,10 +64,19 @@ export class View {
     this.changed();
   }
 
-  /** Center a world point on screen. */
-  centerOn(p: Vec2) {
-    this.ox = this.width / 2 - p.x * this.scale;
-    this.oy = this.height / 2 + p.y * this.scale;
+  /** What is on screen clear of the toolbars and drawers. */
+  freeBBox(): BBox {
+    const { left, right, top, bottom } = this.insets;
+    const a = this.toWorld({ x: left, y: Math.max(top + 1, this.height - bottom) });
+    const b = this.toWorld({ x: Math.max(left + 1, this.width - right), y: top });
+    return { minX: a.x, minY: a.y, maxX: b.x, maxY: b.y };
+  }
+
+  /** Center a world point on screen; `free`: in the part clear of the toolbars and drawers. */
+  centerOn(p: Vec2, free = false) {
+    const { left, right, top, bottom } = free ? this.insets : { left: 0, right: 0, top: 0, bottom: 0 };
+    this.ox = (this.width + left - right) / 2 - p.x * this.scale;
+    this.oy = (this.height + top - bottom) / 2 + p.y * this.scale;
     this.changed();
   }
 
