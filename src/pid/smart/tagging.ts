@@ -5,7 +5,8 @@ import type { Drawing } from '../../core/document';
 import type { InsertEnt } from '../../core/types';
 import { openDialog } from '../../ui/dialog';
 import { h } from '../../ui/dom';
-import { blockOf, isProposed, pidKindOf, readTag, sym, writeTagNumber } from './common';
+import { GROUPED } from '../library/logic';
+import { allInserts, blockOf, isProposed, pidKindOf, readTag, sym, writeTagNumber } from './common';
 import { orderByPosition } from './geo';
 import { SMART_ICONS } from './icons';
 import { LINE_COUNTER } from './linetag';
@@ -14,8 +15,7 @@ import { closePalette, isPaletteOpen, showPalette, type PaletteRow } from './pal
 /** Highest number in use per tag prefix. */
 export function usedTagNumbers(doc: Drawing): Map<string, Set<number>> {
   const used = new Map<string, Set<number>>();
-  for (const e of doc.entities.values()) {
-    if (e.type !== 'insert') continue;
+  for (const e of allInserts(doc)) {
     const t = readTag(doc, e);
     if (!t.assigned || t.num === null || !t.prefix) continue;
     let s = used.get(t.prefix);
@@ -74,11 +74,13 @@ async function counterDialog(doc: Drawing): Promise<Record<string, number> | nul
 export function tagProblems(doc: Drawing): { duplicates: Map<string, InsertEnt[]>; untagged: InsertEnt[] } {
   const byTag = new Map<string, InsertEnt[]>();
   const untagged: InsertEnt[] = [];
-  for (const e of doc.entities.values()) {
-    if (e.type !== 'insert' || isProposed(e)) continue;
+  for (const e of allInserts(doc)) {
+    if (isProposed(e)) continue;
     const t = readTag(doc, e);
     if (!t.expects) continue;
     if (!t.assigned) {
+      // (one in a group has to come out of it to be tagged)
+      if (e.data?.[GROUPED]) continue;
       untagged.push(e);
       continue;
     }

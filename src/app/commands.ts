@@ -78,6 +78,8 @@ export interface SelectOpts {
   single?: boolean;
   filter?: (e: Entity) => boolean;
   options?: string[];
+  /** Told which option ended the selection (what was picked so far is still returned). */
+  onOption?: (option: string) => void;
 }
 
 export interface EntityOpts {

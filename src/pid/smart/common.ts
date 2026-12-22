@@ -20,6 +20,7 @@ import { DEFAULT_LINETYPES } from '../../core/linetypes';
 import type { AttribVal, BlockDef, Entity, InsertEnt, NewEntity, PidKind } from '../../core/types';
 import { flattenEntity, primsBBox } from '../../render/flatten';
 import { ensureLayer } from '../layers';
+import { groupedSymbols } from '../library/logic';
 import { isAssignedTag, parseTag, tagPrefixOf } from './data';
 import { type LinearEnt, type Path, isLinear, pathOf } from './geo';
 
@@ -107,6 +108,15 @@ export const isProposed = (e: Entity): boolean => !!e.data?.['rl.id'];
 
 export function isRevisionDelta(e: Entity): boolean {
   return e.type === 'insert' && /^(PID_REV_DELTA|PIDS_REVDELTA)$/i.test(e.block);
+}
+
+/** Every symbol on the sheet, also those that were added to a group (with the id of the group). */
+export function* allInserts(doc: Drawing): Generator<InsertEnt> {
+  for (const e of doc.entities.values()) {
+    if (e.type !== 'insert') continue;
+    yield e;
+    yield* groupedSymbols((n) => doc.blocks.get(n), e);
+  }
 }
 
 /** Port points of an insert in world coordinates. */

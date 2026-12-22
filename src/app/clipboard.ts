@@ -95,12 +95,12 @@ export async function paste(ctx: CommandContext, mode: 'normal' | 'orig' | 'bloc
       base: data.base,
       entities: data.entities.map((e) => structuredClone(e)),
       attdefs: [],
-      description: 'Pasted as block',
+      description: 'Pasted as group',
       category: 'Pasted',
     };
     const preview = (p: Vec2): Entity[] => news.map((e) => transformEntity({ ...(e as any), id: '_p' }, matTranslate(p.x - data.base.x, p.y - data.base.y)) as Entity);
     const pt = await ctx.point('Specify insertion point', null, preview);
-    app.doc.tx('Paste as block', () => {
+    app.doc.tx('Paste as group', () => {
       mergeDefs(app, data);
       app.doc.setBlock(def);
       app.doc.add({ type: 'insert', layer: app.doc.settings.currentLayer, block: name, p: pt, sx: 1, sy: 1, rot: 0, attribs: [] });

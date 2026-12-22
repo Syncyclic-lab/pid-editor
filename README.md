@@ -46,7 +46,7 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 - Selection by pick, window and crossing; dragging, resizing and turning by handles; Details and Layers panels.
 - Draw: line, polyline, rectangle, polygon, circle, arc, ellipse, spline, hatch, wipeout, revision cloud, text, multiline text, dimensions and leaders.
 - Modify: move, copy, rotate, scale, mirror, offset, trim, extend, break, join, explode, stretch, array, fillet, chamfer, lengthen, align, match properties, PEDIT, overkill.
-- Copy and paste between drawings and browser tabs, including paste-to-original-coordinates and paste-as-block.
+- Copy and paste between drawings and browser tabs, including paste-to-original-coordinates and paste-as-group.
 
 **Drawing sets (50–100+ sheet PDF packages)**
 - Opening a multi-page PDF opens it as a drawing set: the first sheet is editable in about 0.2 s, and the rest are indexed in the background (bookmarks, page labels, title-block drawing number / title / revision, equipment and line tags).
@@ -80,11 +80,12 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 - `LIVESHARE` (**Share** in the top bar) gives a link. Anyone who opens it watches the drawing as you work: redlines, node highlights, sheet changes, the PHA register and, if they choose, your view. Viewers cannot edit.
 - Browsers connect directly (WebRTC). Public Nostr relays are only used to find each other, and that exchange is encrypted with the secret key in the link. Nothing is uploaded to a server; closing the host tab ends the session.
 
-**Smart auto-block**
-- PDF, DWG and DXF uploads are grouped into one block per object: the title block (drawing number, title, revision and every revision-table cell as attributes, blank rows included), valves, instruments (function and loop as attributes), equipment, off-page connectors and other symbols. Every text of an object is an attribute (double-click to edit); pipe runs, line ends and skid boxes stay loose. Revision clouds become cloud polylines. Scanned pages are left as they are.
+**Smart auto-group**
+- PDF, DWG and DXF uploads are grouped into one group per object (a block in DWG/DXF): the title block (drawing number, title, revision and every revision-table cell as attributes, blank rows included), valves, instruments (function and loop as attributes), equipment, off-page connectors and other symbols. Every text of an object is an attribute (double-click to edit); pipe runs, line ends and skid boxes stay loose. Revision clouds become cloud polylines. Scanned pages are left as they are.
 - Objects are named from the built-in symbol library, or from a client's legend sheet (`ABLEGEND`: symbols with their descriptions). `ABTEMPLATE` learns a client's sheet frame so every sheet gets the same title-block fields. Both are kept in a client profile (`ABSETTINGS`).
-- `AUTOBLOCK` runs it on demand (on the selection or the whole drawing); `BEDIT` edits a block in place with the rest of the drawing faded, `BCLOSE` saves or discards. `EXPLODE` turns an object back into loose geometry.
-- Auto-block only changes drawing geometry; PHA nodes, redlines and the register are not touched. A large sheet takes well under a second.
+- `AUTOBLOCK` runs it on demand (on the selection or the whole drawing); `BEDIT` edits a group in place with the rest of the drawing faded, `BCLOSE` saves or discards. `EXPLODE` turns an object back into loose geometry.
+- Pick a group and press Add to make text, lines or equipment part of it, picked from the sheet or made on the spot. Remove opens the group: pick what should come out. Other groups that look the same do not change.
+- Auto-group only changes drawing geometry; PHA nodes, redlines and the register are not touched. A large sheet takes well under a second.
 
 ## Performance
 

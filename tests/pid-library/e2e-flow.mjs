@@ -179,7 +179,7 @@ try {
     await page.fill('.pidlib-search', '');
     await sleep(100);
     const secs = await page.$$eval('.pidlib-sec-title', (s) => s.map((x) => x.textContent));
-    check(['Favorites', 'Drawing blocks', 'My Library', 'Valves', 'Instruments', 'Equipment'].every((s) => secs.includes(s)), 'sections present', secs);
+    check(['Favorites', 'Drawing groups', 'My Library', 'Valves', 'Instruments', 'Equipment'].every((s) => secs.includes(s)), 'sections present', secs);
     const thumbs = await page.$$eval('.pidlib-tile .pidlib-thumb svg path, .pidlib-tile .pidlib-thumb svg circle', (x) => x.length);
     check(thumbs > 200, 'SVG thumbnails rendered', thumbs);
     await page.click('.pidlib-tile[data-key="builtin:PID_VALVE_PLUG"]');
@@ -199,7 +199,7 @@ try {
     const favs = await page.$$eval('.pidlib-sec[data-sec="favorites"] .pidlib-tile', (t) => t.map((x) => x.dataset.key));
     check(favs.includes('builtin:PID_VALVE_GATE'), 'star adds to Favorites', favs);
     const dwg = await page.$$eval('.pidlib-sec[data-sec="drawing"] .pidlib-tile', (t) => t.length);
-    check(dwg === 0, 'built-in blocks are not duplicated under Drawing blocks', dwg);
+    check(dwg === 0, 'built-in blocks are not duplicated under Drawing groups', dwg);
   });
 
   await section('drag & drop a tile onto the canvas', async () => {

@@ -123,14 +123,14 @@ export class LibraryPanel {
       { label: 'Insert dialog… (INSERT)', action: run('INSERT') },
       { label: 'Title block… (TITLEBLOCK)', action: run('TITLEBLOCK') },
       { separator: true, label: '' },
-      { label: 'Create block from selection (BLOCK)', action: run('BLOCK') },
-      { label: 'Save block to My Library (LIBSAVE)', action: run('LIBSAVE') },
+      { label: 'Create group from selection (BLOCK)', action: run('BLOCK') },
+      { label: 'Save group to My Library (LIBSAVE)', action: run('LIBSAVE') },
       { label: 'Import library file… (LIBIMPORT)', action: run('LIBIMPORT') },
-      { label: 'Add drawing blocks to My Library (LIBIMPORTDWG)', action: run('LIBIMPORTDWG') },
-      { label: 'Read blocks from a DWG/DXF file… (LIBIMPORTFILE)', action: run('LIBIMPORTFILE') },
+      { label: 'Add drawing groups to My Library (LIBIMPORTDWG)', action: run('LIBIMPORTDWG') },
+      { label: 'Read groups from a DWG/DXF file… (LIBIMPORTFILE)', action: run('LIBIMPORTFILE') },
       { label: 'Export library… (LIBEXPORT)', action: run('LIBEXPORT') },
       { separator: true, label: '' },
-      { label: 'Purge unused blocks/layers (PURGE)', action: run('PURGE') },
+      { label: 'Purge unused groups/layers (PURGE)', action: run('PURGE') },
       { label: 'Clear recent symbols', action: () => setPrefs({ recent: [] }) },
     ];
   }
@@ -149,12 +149,12 @@ export class LibraryPanel {
     if (recent.length) out.push({ id: 'recent', title: 'Recent', items: recent });
     const favs = prefs.favorites.map(parseRefKey).filter(Boolean).map((r) => this.resolve(r!, 'Favorites')).filter(Boolean) as Item[];
     out.push({ id: 'favorites', title: 'Favorites', items: favs, empty: 'Star a symbol (hover ☆) to pin it here.' });
-    const dwg = drawingBlocks(this.app).map((def) => ({ ref: { source: 'drawing' as const, name: def.name }, def, deps: [], section: 'Drawing blocks' }));
-    out.push({ id: 'drawing', title: 'Drawing blocks', items: dwg, empty: 'Blocks defined in this drawing (imported DWG/DXF blocks, BLOCK) appear here.' });
+    const dwg = drawingBlocks(this.app).map((def) => ({ ref: { source: 'drawing' as const, name: def.name }, def, deps: [], section: 'Drawing groups' }));
+    out.push({ id: 'drawing', title: 'Drawing groups', items: dwg, empty: 'Groups defined in this drawing (imported DWG/DXF groups, BLOCK) appear here.' });
     const mine = [...userLibSync().values()]
       .sort((a, b) => (a.def.category ?? '').localeCompare(b.def.category ?? '') || a.name.localeCompare(b.name))
       .map((e) => ({ ref: { source: 'user' as const, name: e.name }, def: e.def, deps: e.deps ?? [], section: 'My Library' }));
-    out.push({ id: 'mine', title: 'My Library', items: mine, empty: 'Save blocks here with BLOCK, LIBSAVE, LIBIMPORT or LIBIMPORTDWG.' });
+    out.push({ id: 'mine', title: 'My Library', items: mine, empty: 'Save groups here with BLOCK, LIBSAVE, LIBIMPORT or LIBIMPORTDWG.' });
     const byCat = new Map<string, Item[]>();
     for (const def of builtinSymbols()) {
       const c = def.category ?? 'Other';
@@ -232,7 +232,7 @@ export class LibraryPanel {
       e.stopPropagation();
       toggleFavorite(it.ref);
     });
-    const src = it.ref.source === 'builtin' ? 'Built-in' : it.ref.source === 'user' ? 'My Library' : 'Drawing block';
+    const src = it.ref.source === 'builtin' ? 'Built-in' : it.ref.source === 'user' ? 'My Library' : 'Drawing group';
     const tip = `${shortLabel(it.def)}\n${it.def.name}${it.def.description && shortLabel(it.def) !== it.def.description ? `\n${it.def.description}` : ''}\n${src}${it.def.pid?.tagPrefix ? ` · tag ${it.def.pid.tagPrefix}` : ''}${it.def.pid?.inline ? ' · inline' : ''}\nClick to place, or drag onto the drawing.`;
     const el = h(
       'div',
@@ -311,10 +311,10 @@ export class LibraryPanel {
         {
           label: 'Rename…',
           action: async () => {
-            const n = (await promptText('Rename Block', 'New name', it.def.name))?.trim();
+            const n = (await promptText('Rename Group', 'New name', it.def.name))?.trim();
             if (!n || n === it.def.name) return;
-            if (app.doc.blocks.has(n)) return app.message(`Block "${n}" already exists.`, 'warn');
-            app.doc.tx('Rename block', () => renameBlock(app.doc, it.def.name, n));
+            if (app.doc.blocks.has(n)) return app.message(`Group "${n}" already exists.`, 'warn');
+            app.doc.tx('Rename group', () => renameBlock(app.doc, it.def.name, n));
           },
         },
       );

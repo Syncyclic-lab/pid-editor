@@ -487,7 +487,7 @@ export function flattenEntity(ctx: FlattenCtx, e: Entity, out: Prim[] = []): Pri
           wf: at.widthFactor ?? 1,
           oblique: 0,
           font: DEFAULT_FONT,
-          color: bb.color,
+          color: at.color ?? bb.color,
         });
       }
       break;

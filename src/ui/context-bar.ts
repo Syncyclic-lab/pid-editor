@@ -15,7 +15,8 @@ interface Action {
   /** Command that does it, or that says whether it is allowed here. */
   cmd: string;
   run?: () => void;
-  text?: boolean;
+  /** Shown next to the icon (true: the label). */
+  text?: boolean | string;
   danger?: boolean;
 }
 
@@ -80,6 +81,8 @@ export class ContextBar {
       out.push({ label: 'Smaller', icon: TOOL_ICONS.smaller, cmd: 'SCALE', run: size(1 / 1.15) }, { label: 'Bigger', icon: TOOL_ICONS.bigger, cmd: 'SCALE', run: size(1.15) });
     }
     if (one?.type === 'insert' && !markup && app.doc.blocks.get(one.block)?.pid?.gap) out.push({ label: 'Remove and join pipe', icon: TOOL_ICONS.join, cmd: 'HEAL' });
+    if (one?.type === 'insert' && !markup)
+      out.push({ label: 'Add to group', icon: TOOL_ICONS.groupAdd, cmd: 'GROUPADD', text: 'Add' }, { label: 'Remove from group', icon: TOOL_ICONS.groupRemove, cmd: 'GROUPREMOVE', text: 'Remove' });
     if (markup) out.push({ label: ents[0].data!['rl.ref'] ?? 'Link', icon: TOOL_ICONS.link, cmd: 'RLTAG', text: true });
     out.push({ label: 'Duplicate', icon: TOOL_ICONS.copy, cmd: 'DUPLICATE', run: () => duplicate(app) });
     if (one) out.push({ label: 'Details', icon: TOOL_ICONS.details, cmd: 'PROPERTIES' });
@@ -96,7 +99,7 @@ export class ContextBar {
     this.el.replaceChildren(
       ...(ents.length > 1 && !app.pickable([ents[0].id]).includes(ents[1].id) ? [h('span', { class: 'ctx-count' }, `${ents.length} picked`)] : []),
       ...this.actions(ents).map((a) =>
-        h('button', { class: 'ctx-btn' + (a.danger ? ' danger' : ''), title: a.label, 'aria-label': a.label, 'data-act': a.cmd, onclick: () => (a.run ? a.run() : void app.run(a.cmd)) }, h('span', { html: svgIcon(a.icon, 20) }), a.text ? h('span', { class: 'lbl' }, a.label) : null),
+        h('button', { class: 'ctx-btn' + (a.danger ? ' danger' : ''), title: a.label, 'aria-label': a.label, 'data-act': a.cmd, onclick: () => (a.run ? a.run() : void app.run(a.cmd)) }, h('span', { html: svgIcon(a.icon, 20) }), a.text ? h('span', { class: 'lbl' }, a.text === true ? a.label : a.text) : null),
       ),
       // (a keyboard has Shift for this)
       ...(app.renderer.coarse

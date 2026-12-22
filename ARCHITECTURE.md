@@ -173,6 +173,15 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   `data.bedit` (attributes as texts with `data.attdef`), `renderer.focus` fades the rest; `BCLOSE` rebuilds the
   definition through the inverse insert matrix, restores the reference (same id) and syncs other references.
 
+## Groups
+* What the code calls a block (`BlockDef` + `insert`, as in DWG/DXF) is called a **group** everywhere in the UI. Command
+  names, file formats and identifiers keep "block"; "title block" is the drafting term and stays.
+* `autoblock/group.ts` + `group-tools.ts`: `GROUPADD` and `GROUPREMOVE` (Add / Remove beside a picked group). They change only
+  that group: `ownDefinition` copies a definition that others use, or that is not `auto`. Added texts become attributes, added
+  symbols stay nested inserts marked `data['grp.in']`, which `groupedSymbols` finds for tag lists, numbering and search.
+* `GROUPREMOVE` swaps the group for its parts (`doc.silently`) while it is open; `closeOpenGroups` (an `openTransform`)
+  puts the group back in a drawing that was saved in between.
+
 ## UI
 * `shell.addButton(tab, group, { cmd: 'LINE', size: 'lg' | 'sm', label?, icon?, onClick?, el? })`.
   Tabs: `home, pid, insert, annotate, view, output`. Pre-created groups: `home/draw, home/modify,

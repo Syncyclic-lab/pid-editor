@@ -93,7 +93,7 @@ export function registerBuiltins(app: App) {
     {
       name: 'SELECTSIMILAR',
       label: 'Select Similar',
-      description: 'Select all objects of the same type and layer (and block name) as the selection',
+      description: 'Select all objects of the same type and layer (and group name) as the selection',
       run: async (ctx) => {
         const ids = await ctx.getSelection({ prompt: 'Select reference objects' });
         const refs = ids.map((id) => ctx.doc.get(id)!).filter(Boolean);
@@ -108,7 +108,7 @@ export function registerBuiltins(app: App) {
       name: 'QSELECT',
       label: 'Quick Select',
       icon: ICONS.qselect,
-      description: 'Select objects by type, layer, color, block name or text content',
+      description: 'Select objects by type, layer, color, group name or text content',
       run: async (ctx) => {
         const doc = ctx.doc;
         const types = [...new Set([...doc.entities.values()].map((e) => e.type))].sort();
@@ -116,7 +116,7 @@ export function registerBuiltins(app: App) {
         const r = await formDialog('Quick Select', [
           { key: 'type', label: 'Object type', type: 'select', value: '*', options: [{ label: 'Any', value: '*' }, ...types.map((t) => ({ label: t, value: t }))] },
           { key: 'layer', label: 'Layer', type: 'select', value: '*', options: [{ label: 'Any', value: '*' }, ...[...doc.layers.keys()].sort().map((l) => ({ label: l, value: l }))] },
-          { key: 'block', label: 'Block name', type: 'select', value: '*', options: [{ label: 'Any', value: '*' }, ...blocks.map((b) => ({ label: b, value: b }))] },
+          { key: 'block', label: 'Group name', type: 'select', value: '*', options: [{ label: 'Any', value: '*' }, ...blocks.map((b) => ({ label: b, value: b }))] },
           { key: 'text', label: 'Text / attribute contains', type: 'text', placeholder: 'e.g. FV-101' },
           { key: 'add', label: 'Append to current selection', type: 'checkbox', value: false },
         ]);
@@ -217,7 +217,7 @@ export function registerBuiltins(app: App) {
     },
     { name: 'PASTECLIP', label: 'Paste', icon: ICONS.paste, shortcut: 'Ctrl+V', run: (ctx) => paste(ctx, 'normal') },
     { name: 'PASTEORIG', label: 'Paste to Original Coordinates', icon: ICONS.paste, run: (ctx) => paste(ctx, 'orig') },
-    { name: 'PASTEBLOCK', label: 'Paste as Block', icon: ICONS.block, shortcut: 'Ctrl+Shift+V', run: (ctx) => paste(ctx, 'block') },
+    { name: 'PASTEBLOCK', label: 'Paste as Group', icon: ICONS.block, shortcut: 'Ctrl+Shift+V', run: (ctx) => paste(ctx, 'block') },
     // ------------------------------------------------------------ draw order
     {
       name: 'BRINGTOFRONT',
@@ -450,13 +450,13 @@ export function registerBuiltins(app: App) {
     },
     {
       name: 'COUNT',
-      label: 'Count Blocks',
-      description: 'Count block references by name',
+      label: 'Count Groups',
+      description: 'Count groups by name',
       run: async (ctx) => {
         const counts = new Map<string, number>();
         for (const e of ctx.doc.entities.values()) if (e.type === 'insert') counts.set(e.block, (counts.get(e.block) ?? 0) + 1);
         const rows = [...counts].sort((a, b) => b[1] - a[1]).map(([n, c]) => h('tr', null, h('td', null, n), h('td', null, String(c))));
-        await openDialog({ title: 'Block count', content: h('div', { class: 'scroll-table' }, h('table', { class: 'tbl' }, h('tr', null, h('th', null, 'Block'), h('th', null, 'Count')), rows)) });
+        await openDialog({ title: 'Group count', content: h('div', { class: 'scroll-table' }, h('table', { class: 'tbl' }, h('tr', null, h('th', null, 'Group'), h('th', null, 'Count')), rows)) });
       },
     },
     // ------------------------------------------------------------ files

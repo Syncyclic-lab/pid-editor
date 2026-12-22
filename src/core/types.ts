@@ -117,6 +117,8 @@ export interface AttribVal {
   valign: VAlign;
   invisible?: boolean;
   widthFactor?: number;
+  /** When it is not the color of the insert. */
+  color?: string;
 }
 
 export interface InsertEnt extends EntityBase {
@@ -210,6 +212,7 @@ export interface AttDef {
   valign: VAlign;
   invisible?: boolean;
   constant?: boolean;
+  color?: string;
 }
 
 export type PidKind = 'valve' | 'instrument' | 'equipment' | 'fitting' | 'pump' | 'line' | 'annotation' | 'other';

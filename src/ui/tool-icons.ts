@@ -24,5 +24,7 @@ export const TOOL_ICONS = {
   trash: '<path d="M4 6.5h16M9 6.5V4h6v2.5M6 6.5l1 14h10l1-14M10 10.5v6M14 10.5v6"/>',
   more: '<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
   details: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  groupAdd: '<rect x="3" y="3" width="13" height="13" rx="1.5" stroke-dasharray="2.6 2.2"/><path d="M18 14v8M14 18h8"/>',
+  groupRemove: '<rect x="3" y="3" width="13" height="13" rx="1.5" stroke-dasharray="2.6 2.2"/><path d="M14 18.5h8"/>',
   link: '<path d="M10 14a4 4 0 005.7 0l3-3A4 4 0 0013 5.3l-1 1M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0011 18.7l1-1"/>',
 } as const;

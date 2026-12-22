@@ -341,7 +341,7 @@ const TYPE_LABELS: Record<string, string> = {
   ellipse: 'Ellipse',
   text: 'Text',
   mtext: 'MText',
-  insert: 'Block Reference',
+  insert: 'Group',
   hatch: 'Hatch',
   wipeout: 'Wipeout',
   point: 'Point',
@@ -351,7 +351,7 @@ const TYPE_LABELS: Record<string, string> = {
 
 export function entityLabel(e: Entity): string {
   if (e.type === 'polyline' && e.cloud) return 'Revision Cloud';
-  if (e.type === 'insert') return `Block: ${e.block}`;
+  if (e.type === 'insert') return `Group: ${e.block}`;
   return TYPE_LABELS[e.type] ?? e.type;
 }
 

@@ -22,7 +22,7 @@ const EXPLODE: CommandDef = {
   aliases: ['X'],
   label: 'Explode',
   icon: I.explode,
-  description: 'Break blocks, polylines, dimensions, mtext and hatches into their component objects.',
+  description: 'Break groups, polylines, dimensions, mtext and hatches into their component objects.',
   run: async (ctx) => {
     const ents = await selectObjects(ctx, 'Select objects', (e) => EXPLODABLE.has(e.type));
     if (!ents.length) return;
@@ -298,14 +298,14 @@ interface MarkSpec {
 }
 
 async function markSpec(ctx: CommandContext, first: string | number | null): Promise<MarkSpec | null> {
-  if (first !== 'Block') return { block: null, align: false };
-  const name = (await ctx.getString({ prompt: 'Enter name of block to insert' })).trim();
+  if (first !== 'Group') return { block: null, align: false };
+  const name = (await ctx.getString({ prompt: 'Enter name of group to insert' })).trim();
   const def = [...ctx.doc.blocks.keys()].find((b) => b.toLowerCase() === name.toLowerCase());
   if (!def) {
-    ctx.print(`Block "${name}" does not exist.`);
+    ctx.print(`Group "${name}" does not exist.`);
     return null;
   }
-  const align = await askYesNo(ctx, 'Align block with object?', true);
+  const align = await askYesNo(ctx, 'Align group with object?', true);
   return { block: def, align };
 }
 
@@ -329,24 +329,24 @@ const DIVIDE: CommandDef = {
   aliases: ['DIV'],
   label: 'Divide',
   icon: I.divide,
-  description: 'Place points (or a block) at equal intervals along an object.',
+  description: 'Place points (or a group) at equal intervals along an object.',
   run: async (ctx) => {
     const r = await ctx.getEntity({ prompt: 'Select object to divide', filter: MEASURABLE });
     if (r.kind !== 'entity') return;
     const path = measurePath(r.entity);
     if (!path) return;
     ctx.highlight([r.entity.id]);
-    let v = await askNumber(ctx, { prompt: 'Enter the number of segments', options: ['Block'] });
+    let v = await askNumber(ctx, { prompt: 'Enter the number of segments', options: ['Group'] });
     const spec = await markSpec(ctx, v);
     if (!spec) return;
-    if (v === 'Block') v = await askNumber(ctx, { prompt: 'Enter the number of segments' });
+    if (v === 'Group') v = await askNumber(ctx, { prompt: 'Enter the number of segments' });
     if (!isNum(v) || Math.round(v) < 2 || Math.round(v) > 32767) {
       ctx.print('Number of segments must be between 2 and 32767.');
       return;
     }
     const total = pathLength(path);
     const n = placeMarks(ctx, spec, stationsAt(path, divideLengths(total, Math.round(v), path.closed)), 'Divide');
-    ctx.print(`${n} ${spec.block ? 'block(s)' : 'point(s)'} placed.`);
+    ctx.print(`${n} ${spec.block ? 'group(s)' : 'point(s)'} placed.`);
   },
 };
 
@@ -355,7 +355,7 @@ const MEASURE: CommandDef = {
   aliases: ['ME'],
   label: 'Measure',
   icon: I.measure,
-  description: 'Place points (or a block) at measured intervals along an object, starting at the end nearest the pick.',
+  description: 'Place points (or a group) at measured intervals along an object, starting at the end nearest the pick.',
   run: async (ctx) => {
     const r = await ctx.getEntity({ prompt: 'Select object to measure', filter: MEASURABLE });
     if (r.kind !== 'entity') return;
@@ -363,10 +363,10 @@ const MEASURE: CommandDef = {
     if (!p0) return;
     const path = orientFrom(p0, r.p);
     ctx.highlight([r.entity.id]);
-    let v = await askNumber(ctx, { prompt: 'Specify length of segment', options: ['Block'] });
+    let v = await askNumber(ctx, { prompt: 'Specify length of segment', options: ['Group'] });
     const spec = await markSpec(ctx, v);
     if (!spec) return;
-    if (v === 'Block') v = await askNumber(ctx, { prompt: 'Specify length of segment' });
+    if (v === 'Group') v = await askNumber(ctx, { prompt: 'Specify length of segment' });
     if (!isNum(v) || v <= 0) {
       ctx.print('Segment length must be positive.');
       return;
@@ -379,7 +379,7 @@ const MEASURE: CommandDef = {
       return;
     }
     const n = placeMarks(ctx, spec, stationsAt(path, lengths), 'Measure');
-    ctx.print(`${n} ${spec.block ? 'block(s)' : 'point(s)'} placed.`);
+    ctx.print(`${n} ${spec.block ? 'group(s)' : 'point(s)'} placed.`);
   },
 };
 

@@ -138,13 +138,13 @@ try {
     const gone = !app.doc.get(v.id);
     const c = { x: v.p.x, y: v.p.y };
     await __t.start('LINE', [`${c.x},${c.y}`, `${c.x},${c.y + 10}`, '']);
-    [...document.querySelectorAll('.ab-banner button')].find((b) => b.textContent === 'Save block').click();
+    [...document.querySelectorAll('.ab-banner button')].find((b) => b.textContent === 'Save group').click();
     await __t.tick(100);
     const back = app.doc.get(v.id);
     return { banner, focus, temps, gone, n0, n1: app.doc.blocks.get(v.block).entities.length, back: back?.type, closed: document.querySelector('.ab-banner').hidden && !app.renderer.focus, left: [...app.doc.entities.values()].filter((e) => e.data?.bedit).length };
   });
   check(r3.banner && r3.focus && r3.gone && r3.temps > 0, `BEDIT opens the block in place (${r3.temps} editable objects, rest faded)`);
-  check(r3.n1 === r3.n0 + 1 && r3.back === 'insert' && r3.closed && r3.left === 0, `Save block adds the new line to the definition (${r3.n0} → ${r3.n1}) and restores the reference`);
+  check(r3.n1 === r3.n0 + 1 && r3.back === 'insert' && r3.closed && r3.left === 0, `Save group adds the new line to the definition (${r3.n0} → ${r3.n1}) and restores the reference`);
 
   // 4. BEDIT discard: erase everything, discard, nothing changes
   const r4 = await page.evaluate(async () => {
@@ -169,7 +169,7 @@ try {
     const nd = await __t.dialog('New client profile');
     nd.querySelector('input').value = 'Test Client';
     await __t.press('New client profile', 'Create');
-    await __t.press('Re-block the title block', 'Rebuild');
+    await __t.press('Rebuild the title block', 'Rebuild');
     await run;
     const s = autoBlock.getSettings();
     const p = await autoBlock.getProfile(s.profile);
