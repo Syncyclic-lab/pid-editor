@@ -113,7 +113,7 @@ function geometryFields(type: string): Field[] {
       ];
     case 'insert':
       return [
-        ro('Block name', (e) => e.block),
+        ro('Group name', (e) => e.block),
         num('Position X', (e) => e.p.x, (e, v) => (e.p.x = v)),
         num('Position Y', (e) => e.p.y, (e, v) => (e.p.y = v)),
         num('Scale X', (e) => e.sx, (e, v) => (e.sx = v || 1)),
@@ -451,14 +451,14 @@ export class PropertiesPanel {
     }
     this.fold('Drawing', true, h('div', { class: 'pp-grid' }, rows));
     const counts = new Map<string, number>();
-    for (const e of app.doc.entities.values()) counts.set(entityLabel(e).replace(/^Block: .*/, 'Block Reference'), (counts.get(entityLabel(e).replace(/^Block: .*/, 'Block Reference')) ?? 0) + 1);
+    for (const e of app.doc.entities.values()) counts.set(entityLabel(e).replace(/^Group: .*/, 'Group'), (counts.get(entityLabel(e).replace(/^Group: .*/, 'Group')) ?? 0) + 1);
     const stats = h(
       'div',
       { class: 'pp-grid' },
       [...counts].sort((a, b) => b[1] - a[1]).flatMap(([k, n]) => [h('label', null, k), h('div', { class: 'pp-ro' }, String(n))]),
       h('label', null, 'Layers'),
       h('div', { class: 'pp-ro' }, String(app.doc.layers.size)),
-      h('label', null, 'Block definitions'),
+      h('label', null, 'Group definitions'),
       h('div', { class: 'pp-ro' }, String(app.doc.blocks.size)),
     );
     this.fold('Statistics', true, stats);

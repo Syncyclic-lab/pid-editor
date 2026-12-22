@@ -58,7 +58,7 @@ async function boot() {
     ['home', 'layers', 'Layers'],
     ['home', 'clipboard', 'Clipboard'],
     ['home', 'utilities', 'Utilities'],
-    ['insert', 'block', 'Block'],
+    ['insert', 'block', 'Group'],
     ['insert', 'import', 'Import'],
     ['insert', 'reference', 'Reference'],
     ['annotate', 'text', 'Text'],
@@ -129,7 +129,7 @@ async function boot() {
   shell.addButton('home', 'clipboard', { cmd: 'COPYCLIP' });
   shell.addButton('home', 'clipboard', { cmd: 'CUTCLIP' });
   shell.addButton('home', 'clipboard', { cmd: 'COPYBASE', label: 'Copy w/ Base' });
-  shell.addButton('home', 'clipboard', { cmd: 'PASTEBLOCK', label: 'Paste as Block' });
+  shell.addButton('home', 'clipboard', { cmd: 'PASTEBLOCK', label: 'Paste as Group' });
   shell.addButton('home', 'clipboard', { cmd: 'PASTEORIG', label: 'Paste Orig' });
   shell.addButton('home', 'utilities', { cmd: 'DIST', label: 'Measure' });
   shell.addButton('home', 'utilities', { cmd: 'ID', label: 'ID Point' });

@@ -35,7 +35,7 @@ class FindPanel {
     const mc = mk('Match case', false);
     const ww = mk('Whole words', false);
     const tx = mk('Text', true, 'Text, multiline text and dimension text overrides');
-    const at = mk('Attributes', true, 'Block attribute values (tags, line numbers...)');
+    const at = mk('Attributes', true, 'Group attribute values (tags, line numbers...)');
     const da = mk('Data', true, 'Entity engineering data values');
     this.chk = { matchCase: mc.i, wholeWord: ww.i, text: tx.i, attribs: at.i, data: da.i };
     this.findIn = h('input', { type: 'text', class: 'draw-find-in', placeholder: 'Find what', spellcheck: false }) as HTMLInputElement;
@@ -330,7 +330,7 @@ export const FIND_COMMANDS: CommandDef[] = [
     name: 'FIND',
     label: 'Find',
     icon: DRAW_ICONS.find,
-    description: 'Find and replace text in text, multiline text, dimension text, block attributes and entity data.',
+    description: 'Find and replace text in text, multiline text, dimension text, group attributes and entity data.',
     shortcut: 'Ctrl+F',
     run: (ctx) => {
       findPanel(ctx.app).open();

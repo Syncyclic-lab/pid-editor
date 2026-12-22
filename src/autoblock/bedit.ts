@@ -61,6 +61,7 @@ export function openEntities(ins: InsertEnt, def: BlockDef, sid: string): Omit<E
       rot: readableRotation(M, ad.rot),
       align: ad.align,
       valign: ad.valign,
+      ...(ad.color ? { color: ad.color } : {}),
       data: { [TAG]: sid, attdef: ad.tag, default: ad.value, prompt: ad.prompt ?? ad.tag, ...(ad.invisible ? { invisible: '1' } : {}), ...(ad.constant ? { constant: '1' } : {}) },
     };
     out.push(t);
@@ -95,6 +96,8 @@ export function closeDefinition(def: BlockDef, ins: InsertEnt, ents: Entity[]): 
       } as AttDef;
       if (src.data?.invisible === '1') ad.invisible = true;
       else delete ad.invisible;
+      if (src.color) ad.color = src.color;
+      else delete ad.color;
       if (src.data?.constant === '1') ad.constant = true;
       attdefs.push(ad);
       const v = src.text === `{${T}}` ? '' : src.text;
@@ -119,9 +122,9 @@ export function closeDefinition(def: BlockDef, ins: InsertEnt, ents: Entity[]): 
 export function registerBlockEditor(app: App, shell: Shell) {
   const doc = app.doc;
   const nameEl = h('b');
-  const saveBtn = h('button', { class: 'btn primary', onclick: () => ((pending = 'save'), void app.run('BCLOSE')) }, 'Save block');
+  const saveBtn = h('button', { class: 'btn primary', onclick: () => ((pending = 'save'), void app.run('BCLOSE')) }, 'Save group');
   const discardBtn = h('button', { class: 'btn', onclick: () => ((pending = 'discard'), void app.run('BCLOSE')) }, 'Discard');
-  const banner = h('div', { class: 'ab-banner', hidden: true }, h('span', null, 'Editing block'), nameEl, h('span', { class: 'ab-sp' }), discardBtn, saveBtn);
+  const banner = h('div', { class: 'ab-banner', hidden: true }, h('span', null, 'Editing group'), nameEl, h('span', { class: 'ab-sp' }), discardBtn, saveBtn);
   shell.canvasHost.append(banner);
 
   const focus = (e: Entity) => !!session && (isTemp(e, session.id) || !session.before.has(e.id));
@@ -142,52 +145,52 @@ export function registerBlockEditor(app: App, shell: Shell) {
   doc.on('beforeload', () => session && end());
 
   async function open(ctx: CommandContext) {
-    if (session) return ctx.print(`Already editing block ${session.def.name}. Use BCLOSE to save or discard.`);
+    if (session) return ctx.print(`Already editing group ${session.def.name}. Use BCLOSE to save or discard.`);
     let ins: InsertEnt | null = null;
     const sel = app.selectedEntities();
     if (sel.length === 1 && sel[0].type === 'insert') ins = sel[0];
     while (!ins) {
-      const r = await ctx.getEntity({ prompt: 'Select a block to edit', filter: (e) => e.type === 'insert', allowEnter: true });
+      const r = await ctx.getEntity({ prompt: 'Select a group to edit', filter: (e) => e.type === 'insert', allowEnter: true });
       if (r.kind === 'enter') return;
       if (r.kind === 'entity' && r.entity.type === 'insert') ins = r.entity;
     }
     const def = doc.blocks.get(ins.block);
-    if (!def) return ctx.print(`Block ${ins.block} has no definition.`);
+    if (!def) return ctx.print(`Group ${ins.block} has no definition.`);
     app.clearSelection();
     const sid = Math.random().toString(36).slice(2, 8);
     const before = new Set(doc.entities.keys());
     before.delete(ins.id);
     const ents = openEntities(ins, def, sid);
-    doc.tx(`Edit block ${def.name}`, () => {
+    doc.tx(`Edit group ${def.name}`, () => {
       doc.remove(ins!.id);
       for (const e of ents) doc.add(e as any);
     });
     session = { id: sid, ins, def, M: insertMatrix(ins, def), before };
     show();
     const others = [...doc.entities.values()].filter((e) => e.type === 'insert' && e.block === def.name).length;
-    ctx.print(`Editing block ${def.name}${others ? ` (${others} other reference(s) will update)` : ''}. Edit, add or erase objects, then BCLOSE to save.`);
+    ctx.print(`Editing group ${def.name}${others ? ` (${others} other reference(s) will update)` : ''}. Edit, add or erase objects, then BCLOSE to save.`);
   }
 
   async function close(ctx: CommandContext) {
     const s = session;
-    if (!s) return ctx.print('No block is being edited.');
+    if (!s) return ctx.print('No group is being edited.');
     let mode: string = pending ?? '';
     pending = null;
-    if (!mode) mode = (await ctx.getKeyword('Save changes to the block? [Save/Discard]', ['Save', 'Discard'], 'Save')).toLowerCase();
+    if (!mode) mode = (await ctx.getKeyword('Save changes to the group? [Save/Discard]', ['Save', 'Discard'], 'Save')).toLowerCase();
     const working = [...doc.entities.values()].filter((e) => isTemp(e, s.id) || !s.before.has(e.id));
     if (mode.startsWith('d')) {
-      doc.tx(`Discard block edit ${s.def.name}`, () => {
+      doc.tx(`Discard group edit ${s.def.name}`, () => {
         doc.removeMany(working.map((e) => e.id));
         doc.add(s.ins as any);
       });
       end();
-      return ctx.print(`Block ${s.def.name} unchanged.`);
+      return ctx.print(`Group ${s.def.name} unchanged.`);
     }
     const geo = working.filter((e) => !e.data?.attdef);
-    if (!geo.length && !(await confirmDialog('Empty block', `Block ${s.def.name} has no objects left. Save it anyway?`, 'Save'))) return;
+    if (!geo.length && !(await confirmDialog('Empty group', `Group ${s.def.name} has no objects left. Save it anyway?`, 'Save'))) return;
     const { def, values } = closeDefinition(s.def, s.ins, working);
     let synced = 0;
-    doc.tx(`Save block ${def.name}`, () => {
+    doc.tx(`Save group ${def.name}`, () => {
       doc.removeMany(working.map((e) => e.id));
       doc.setBlock(def);
       doc.add({ ...s.ins, attribs: buildAttribs(def, values, s.ins) } as any);
@@ -198,28 +201,28 @@ export function registerBlockEditor(app: App, shell: Shell) {
       }
     });
     end();
-    ctx.print(`Block ${def.name} saved: ${def.entities.length} object(s), ${def.attdefs.length} attribute(s)${synced ? `, ${synced} other reference(s) updated` : ''}.`);
+    ctx.print(`Group ${def.name} saved: ${def.entities.length} object(s), ${def.attdefs.length} attribute(s)${synced ? `, ${synced} other reference(s) updated` : ''}.`);
   }
 
   app.register({
     name: 'BEDIT',
     aliases: ['BE', 'EDITBLOCK'],
-    label: 'Edit Block',
-    description: 'Edit a block definition in place (BCLOSE to save)',
+    label: 'Edit Group',
+    description: 'Edit a group definition in place (BCLOSE to save)',
     repeatable: false,
     run: (ctx) => open(ctx),
   });
   app.register({
     name: 'BCLOSE',
-    label: 'Close Block Editor',
-    description: 'Save or discard the block being edited',
+    label: 'Close Group Editor',
+    description: 'Save or discard the group being edited',
     repeatable: false,
     run: (ctx) => close(ctx),
   });
   app.contextMenuProviders.push((a) => {
-    if (session) return [{ label: `Save block ${session.def.name}`, cmd: 'BCLOSE' }];
+    if (session) return [{ label: `Save group ${session.def.name}`, cmd: 'BCLOSE' }];
     const sel = a.selectedEntities();
-    return sel.length === 1 && sel[0].type === 'insert' ? [{ label: 'Edit Block…', cmd: 'BEDIT' }] : [];
+    return sel.length === 1 && sel[0].type === 'insert' ? [{ label: 'Edit Group…', cmd: 'BEDIT' }] : [];
   });
   (window as any).blockEditor = { get session() { return session; } };
 }

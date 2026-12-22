@@ -29,6 +29,8 @@ const SAY: [RegExp, string][] = [
   [/^Specify first point of mirror line$/, '{Click} one end of the mirror line'],
   [/^Specify second point of mirror line$/, '{Click} the other end of the mirror line'],
   [/^Select objects$/, '{Click} things or drag a box around them'],
+  [/^Select objects to (add to|remove from) the group$/, '{Click} what to $1 the group, or drag a box around it'],
+  [/^Select objects to (add to|remove from) the group \((\d+) found\)$/, '$2 to $1 the group. {Click} more, or press Done'],
   [/^Select objects to (.*)$/, '{Click} what to $1'],
   [/^Select objects \((\d+) selected\)$/, '$1 picked. {Click} more, or press Done'],
 ];

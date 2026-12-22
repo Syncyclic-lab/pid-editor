@@ -88,7 +88,7 @@ try {
   clouds = await ents(page, 'e.cloud === true');
   check(clouds.length === 3, 'running AUTOCLOUD again adds nothing (already clouded)', clouds.length);
   rows = await palRows('changes');
-  check(!rows.some((r) => /Cloud|Block Reference/.test(r.text[1]) && /REVISION/.test(r.text[2])), 'revision marks are not listed as changes', rows);
+  check(!rows.some((r) => /Cloud|^Group/.test(r.text[1]) && /REVISION/.test(r.text[2])), 'revision marks are not listed as changes', rows);
 
   console.log('REVSET');
   await start(page, 'REVSET');

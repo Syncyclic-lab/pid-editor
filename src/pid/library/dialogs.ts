@@ -69,7 +69,7 @@ export async function attributeDialog(def: BlockDef, values: Record<string, stri
     { class: 'pidlib-att' },
     head,
     o.enhanced ? h('div', { class: 'pidlib-att-row enh hdr' }, h('span', null, 'Attribute'), h('span', null, 'Value'), h('span', null, 'Height'), h('span', null, '')) : null,
-    rows.length ? rows : h('div', { class: 'pidlib-muted' }, 'This block has no attributes.'),
+    rows.length ? rows : h('div', { class: 'pidlib-muted' }, 'This group has no attributes.'),
   );
   const r = await openDialog({
     title: o.title,
@@ -111,7 +111,7 @@ export interface InsertDialogResult {
 export async function insertDialog(items: PickItem[], init: { selected?: SymRef; scale?: number; rotDeg?: number; explode?: boolean; promptAttrs: boolean }): Promise<InsertDialogResult | null> {
   if (!items.length) return null;
   let current: PickItem | null = items.find((i) => init.selected && i.ref.source === init.selected.source && i.ref.name === init.selected.name) ?? null;
-  const search = h('input', { type: 'search', placeholder: 'Search symbols and blocks…', class: 'pidlib-ins-search', spellcheck: false });
+  const search = h('input', { type: 'search', placeholder: 'Search symbols and groups…', class: 'pidlib-ins-search', spellcheck: false });
   const list = h('div', { class: 'pidlib-ins-list', tabindex: '0' });
   const thumb = h('div', { class: 'pidlib-ins-thumb' });
   const name = h('div', { class: 'pidlib-att-name' });
@@ -198,7 +198,7 @@ export async function insertDialog(items: PickItem[], init: { selected?: SymRef;
   );
   render();
   const p = openDialog({
-    title: 'Insert Symbol / Block',
+    title: 'Insert Symbol / Group',
     content,
     width: 720,
     buttons: [
@@ -238,7 +238,7 @@ export interface BlockDialogResult {
 }
 
 const KINDS: { value: PidKind | ''; label: string }[] = [
-  { value: '', label: '(none — plain block)' },
+  { value: '', label: '(none — plain group)' },
   { value: 'valve', label: 'Valve' },
   { value: 'fitting', label: 'Piping component / fitting' },
   { value: 'instrument', label: 'Instrument' },
@@ -264,7 +264,7 @@ export async function blockDialog(init: Partial<BlockDialogResult> & { title: st
   const objects = h(
     'select',
     null,
-    h('option', { value: 'convert' }, 'Convert to block reference'),
+    h('option', { value: 'convert' }, 'Convert to group'),
     h('option', { value: 'retain' }, 'Retain objects'),
     h('option', { value: 'delete' }, 'Delete objects'),
   );
@@ -314,7 +314,7 @@ export async function blockDialog(init: Partial<BlockDialogResult> & { title: st
     validate: (v) => {
       if (v !== 'ok') return true;
       const n = name.value.trim();
-      const bad = !n ? 'Enter a block name.' : /[<>/\\":;?*|,=`]/.test(n) ? 'Block names cannot contain < > / \\ " : ; ? * | , = `' : '';
+      const bad = !n ? 'Enter a group name.' : /[<>/\\":;?*|,=`]/.test(n) ? 'Group names cannot contain < > / \\ " : ; ? * | , = `' : '';
       err.textContent = bad;
       return !bad;
     },
@@ -359,9 +359,9 @@ export async function purgeDialog(blocks: string[], layers: string[], protectedL
   const content = h(
     'div',
     { class: 'pidlib-purge' },
-    h('p', { class: 'form-intro' }, 'Unused block definitions and empty layers. Purging can be undone.'),
+    h('p', { class: 'form-intro' }, 'Unused group definitions and empty layers. Purging can be undone.'),
     h('label', { class: 'pidlib-purge-row' }, all, h('b', null, 'Select all')),
-    h('div', { class: 'pidlib-purge-list' }, section('Blocks', 'b', blocks), section('Layers', 'l', layers)),
+    h('div', { class: 'pidlib-purge-list' }, section('Groups', 'b', blocks), section('Layers', 'l', layers)),
   );
   const r = await openDialog({
     title: 'Purge',
@@ -379,7 +379,7 @@ export async function purgeDialog(blocks: string[], layers: string[], protectedL
 // ------------------------------------------------------------------ RENAME
 
 export async function renameDialog(blocks: string[], layers: string[], init: { kind?: 'block' | 'layer'; from?: string }): Promise<{ kind: 'block' | 'layer'; from: string; to: string } | null> {
-  const kind = h('select', null, h('option', { value: 'block' }, 'Block'), h('option', { value: 'layer' }, 'Layer'));
+  const kind = h('select', null, h('option', { value: 'block' }, 'Group'), h('option', { value: 'layer' }, 'Layer'));
   kind.value = init.kind ?? (blocks.length ? 'block' : 'layer');
   const from = h('select', null);
   const to = h('input', { type: 'text', spellcheck: false });
@@ -418,7 +418,7 @@ export async function renameDialog(blocks: string[], layers: string[], init: { k
       if (!from.value) msg = 'Nothing to rename.';
       else if (!n) msg = 'Enter a new name.';
       else if (n !== from.value && list.includes(n)) msg = `"${n}" already exists.`;
-      else if (kind.value === 'block' && /[<>/\\":;?*|,=`]/.test(n)) msg = 'Invalid character in block name.';
+      else if (kind.value === 'block' && /[<>/\\":;?*|,=`]/.test(n)) msg = 'Invalid character in group name.';
       else if (kind.value === 'layer' && from.value === '0') msg = 'Layer 0 cannot be renamed.';
       err.textContent = msg;
       return !msg;

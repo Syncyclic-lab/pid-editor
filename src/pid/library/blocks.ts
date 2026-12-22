@@ -83,20 +83,20 @@ async function blockCommand(ctx: CommandContext, redefine: boolean) {
   const doc = ctx.doc;
   let target: string | undefined;
   if (redefine) {
-    const r = await pickInsert(ctx, 'Select a block reference to redefine [Name]', () => true, ['Name']);
+    const r = await pickInsert(ctx, 'Select a group to redefine [Name]', () => true, ['Name']);
     if (r === null) return;
     if (r === 'Name') {
-      const n = (await ctx.getString({ prompt: 'Enter block name to redefine', spaces: true })).trim();
+      const n = (await ctx.getString({ prompt: 'Enter group name to redefine', spaces: true })).trim();
       if (!n) return;
       const found = [...doc.blocks.keys()].find((k) => k.toUpperCase() === n.toUpperCase());
-      if (!found) return ctx.print(`Block "${n}" not found.`);
+      if (!found) return ctx.print(`Group "${n}" not found.`);
       target = found;
     } else if (typeof r !== 'string') target = r.block;
     if (!target) return;
     ctx.clearHighlight();
-    ctx.print(`Redefining block ${target}: select the new objects.`);
+    ctx.print(`Redefining group ${target}: select the new objects.`);
   }
-  const ids = await ctx.getSelection({ prompt: redefine ? `Select objects for the new ${target} definition` : 'Select objects for the block' });
+  const ids = await ctx.getSelection({ prompt: redefine ? `Select objects for the new ${target} definition` : 'Select objects for the group' });
   const ents = ids.map((id) => doc.get(id)).filter(Boolean) as Entity[];
   if (!ents.length) return ctx.print('Nothing selected.');
   const existing = target ? doc.blocks.get(target) : undefined;
@@ -109,7 +109,7 @@ async function blockCommand(ctx: CommandContext, redefine: boolean) {
     suggestion = `BLOCK${i}`;
   }
   const res = await blockDialog({
-    title: redefine ? `Redefine Block ${target}` : 'Create Block',
+    title: redefine ? `Redefine Group ${target}` : 'Create Group',
     count: ents.length,
     attdefCount,
     existing: drawingBlocks(app).map((b) => b.name),
@@ -126,10 +126,10 @@ async function blockCommand(ctx: CommandContext, redefine: boolean) {
   if (!res) return;
   const name = res.name;
   const prior = doc.blocks.get(name);
-  if (prior && !redefine && !(await confirmDialog('Redefine block', `Block "${name}" already exists. Redefine it? All its references will update.`, 'Redefine'))) return;
+  if (prior && !redefine && !(await confirmDialog('Redefine group', `Group "${name}" already exists. Redefine it? All its references will update.`, 'Redefine'))) return;
   const getBlock = (n: string) => doc.blocks.get(n);
   if (referencesBlock(getBlock, ents, name)) {
-    ctx.print(`Block "${name}" cannot reference itself.`);
+    ctx.print(`Group "${name}" cannot reference itself.`);
     return;
   }
   const bb = entsBBox(app, ents);
@@ -171,7 +171,7 @@ async function blockCommand(ctx: CommandContext, redefine: boolean) {
   }
   const layer = res.kind ? layerForKind(res.kind) : doc.settings.currentLayer || '0';
   let synced = 0;
-  doc.tx(redefine ? 'Redefine block' : 'Create block', () => {
+  doc.tx(redefine ? 'Redefine group' : 'Create group', () => {
     doc.setBlock(def);
     if (res.objects !== 'retain') for (const e of ents) doc.remove(e.id);
     if (res.objects === 'convert') {
@@ -193,7 +193,7 @@ async function blockCommand(ctx: CommandContext, redefine: boolean) {
     }
   });
   ctx.clearHighlight();
-  ctx.print(`Block "${name}" ${prior || existing ? 'redefined' : 'created'}: ${def.entities.length} object(s), ${def.attdefs.length} attribute(s)${synced ? `, ${synced} reference(s) synchronized` : ''}.`);
+  ctx.print(`Group "${name}" ${prior || existing ? 'redefined' : 'created'}: ${def.entities.length} object(s), ${def.attdefs.length} attribute(s)${synced ? `, ${synced} reference(s) synchronized` : ''}.`);
   if (res.addToLibrary) {
     await putUserSymbols([{ name, def: doc.blocks.get(name)!, deps: collectDeps(getBlock, def), paperScale: doc.settings.symbolScale || 1 }]);
     ctx.print(`"${name}" added to My Library.`);
@@ -212,7 +212,7 @@ function attdefsForInsert(def: BlockDef | undefined, ins: InsertEnt): AttDef[] {
 
 async function attEdit(ctx: CommandContext, enhanced: boolean) {
   const doc = ctx.doc;
-  const r = await pickInsert(ctx, 'Select block reference', (e) => e.attribs.length > 0);
+  const r = await pickInsert(ctx, 'Select group', (e) => e.attribs.length > 0);
   if (!r || typeof r === 'string') return;
   const ins = r;
   const def = doc.blocks.get(ins.block);
@@ -328,17 +328,17 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
   app.register({
     name: 'BLOCK',
     aliases: ['B', 'BMAKE', 'BLOCKCREATE'],
-    label: 'Create Block',
+    label: 'Create Group',
     icon: icons.block,
-    description: 'Make a block (symbol) from selected objects: name, base point, P&ID type, {TAG} texts become attributes.',
+    description: 'Make a group (symbol) from selected objects: name, base point, P&ID type, {TAG} texts become attributes.',
     run: (ctx) => blockCommand(ctx, false),
   });
   app.register({
     name: 'BREDEFINE',
     aliases: ['BREDEF', 'REDEFINE'],
-    label: 'Redefine Block',
+    label: 'Redefine Group',
     icon: icons.bredefine,
-    description: 'Replace the geometry of an existing block with selected objects; every reference updates.',
+    description: 'Replace the geometry of an existing group with selected objects; every reference updates.',
     run: (ctx) => blockCommand(ctx, true),
   });
 
@@ -347,7 +347,7 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
     aliases: ['REN'],
     label: 'Rename',
     icon: icons.rename,
-    description: 'Rename a block or a layer (references are updated).',
+    description: 'Rename a group or a layer (references are updated).',
     run: async (ctx) => {
       const doc = ctx.doc;
       const pre = [...app.selection].map((id) => doc.get(id)).find((e) => e && isInsert(e)) as InsertEnt | undefined;
@@ -358,8 +358,8 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
       if (!res || res.from === res.to) return;
       if (res.kind === 'block') {
         let n = 0;
-        doc.tx('Rename block', () => (n = renameBlock(doc, res.from, res.to)));
-        ctx.print(`Block "${res.from}" renamed to "${res.to}" (${n} reference(s)).`);
+        doc.tx('Rename group', () => (n = renameBlock(doc, res.from, res.to)));
+        ctx.print(`Group "${res.from}" renamed to "${res.to}" (${n} reference(s)).`);
       } else {
         let ok = false;
         doc.tx('Rename layer', () => (ok = renameLayerEverywhere(doc, res.from, res.to)));
@@ -373,18 +373,18 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
     aliases: ['PU'],
     label: 'Purge',
     icon: icons.purge,
-    description: 'Remove unused block definitions and empty layers.',
+    description: 'Remove unused group definitions and empty layers.',
     run: async (ctx) => {
       const doc = ctx.doc;
       const info = purgeAnalysis(doc);
-      if (!info.blocks.length && !info.layers.length) return ctx.print('Nothing to purge: every block is used and every layer holds objects.');
+      if (!info.blocks.length && !info.layers.length) return ctx.print('Nothing to purge: every group is used and every layer holds objects.');
       const res = await purgeDialog(info.blocks, info.layers, new Set(PID_LAYERS.map((l) => l.name)));
       if (!res || (!res.blocks.length && !res.layers.length)) return;
       doc.tx('Purge', () => {
         for (const b of res.blocks) doc.deleteBlock(b);
         for (const l of res.layers) doc.deleteLayer(l);
       });
-      ctx.app.message(`Purged ${res.blocks.length} block(s) and ${res.layers.length} layer(s).`, 'success');
+      ctx.app.message(`Purged ${res.blocks.length} group(s) and ${res.layers.length} layer(s).`, 'success');
     },
   });
 
@@ -424,20 +424,20 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
     aliases: ['ATTSYN'],
     label: 'Synchronize Attributes',
     icon: icons.attsync,
-    description: 'Update the attributes of every reference of a block to match its definition (values are kept).',
+    description: 'Update the attributes of every reference of a group to match its definition (values are kept).',
     run: async (ctx) => {
       const doc = ctx.doc;
-      const r = await pickInsert(ctx, 'Select a block reference [Name]', () => true, ['Name']);
+      const r = await pickInsert(ctx, 'Select a group [Name]', () => true, ['Name']);
       if (r === null) return;
       let name: string;
       if (typeof r === 'string') {
-        const n = (await ctx.getString({ prompt: 'Enter block name', spaces: true })).trim();
+        const n = (await ctx.getString({ prompt: 'Enter group name', spaces: true })).trim();
         const found = [...doc.blocks.keys()].find((k) => k.toUpperCase() === n.toUpperCase());
-        if (!found) return ctx.print(`Block "${n}" not found.`);
+        if (!found) return ctx.print(`Group "${n}" not found.`);
         name = found;
       } else name = r.block;
       const def = doc.blocks.get(name);
-      if (!def) return ctx.print(`Block "${name}" has no definition.`);
+      if (!def) return ctx.print(`Group "${name}" has no definition.`);
       let n = 0;
       doc.tx('Synchronize attributes', () => {
         for (const e of [...doc.entities.values()]) {
@@ -456,7 +456,7 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
     aliases: ['ATT', 'DDATTDEF'],
     label: 'Define Attribute',
     icon: icons.attdef,
-    description: 'Create an attribute definition (shown as its tag) to include in a block with BLOCK.',
+    description: 'Create an attribute definition (shown as its tag) to include in a group with BLOCK.',
     run: async (ctx) => {
       const doc = ctx.doc;
       const r = await formDialog(
@@ -480,7 +480,7 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
           { key: 'invisible', label: 'Invisible', type: 'checkbox', value: false },
           { key: 'constant', label: 'Constant', type: 'checkbox', value: false },
         ],
-        { okLabel: 'Place', intro: 'The attribute shows as its tag until it is included in a block (BLOCK). You can also type texts like {TAG} or {TAG=Default}.' },
+        { okLabel: 'Place', intro: 'The attribute shows as its tag until it is included in a group (BLOCK). You can also type texts like {TAG} or {TAG=Default}.' },
       );
       if (!r) return;
       const tag = String(r.tag ?? '').trim().toUpperCase().replace(/[^A-Z0-9_\-]/g, '_');
@@ -501,19 +501,19 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
     aliases: ['WBLOCKLIB', 'ADDTOLIB'],
     label: 'Save to My Library',
     icon: icons.libsave,
-    description: 'Save drawing blocks to My Library so they can be placed in any drawing.',
+    description: 'Save drawing groups to My Library so they can be placed in any drawing.',
     run: async (ctx) => {
       const doc = ctx.doc;
       const pre = [...new Set([...app.selection].map((id) => doc.get(id)).filter((e): e is InsertEnt => !!e && isInsert(e)).map((e) => e.block))];
       let names: string[] = pre;
       if (!names.length) {
-        const r = await pickInsert(ctx, 'Select a block reference to save [All blocks]', () => true, ['All']);
+        const r = await pickInsert(ctx, 'Select a group to save [All groups]', () => true, ['All']);
         if (r === null) return;
         if (r === 'All') {
           const picked = await pickBlocksDialog(
-            'Save Blocks to My Library',
+            'Save Groups to My Library',
             [...doc.blocks.values()].filter((b) => !b.name.startsWith('*') && b.entities.length).map((def) => ({ def, deps: [] })),
-            { okLabel: 'Save', intro: 'Choose the block definitions to add to My Library.', checked: false },
+            { okLabel: 'Save', intro: 'Choose the group definitions to add to My Library.', checked: false },
           );
           if (!picked) return;
           names = picked.map((d) => d.name);
@@ -530,14 +530,14 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
     aliases: ['EXPORTLIB'],
     label: 'Export Library',
     icon: icons.libexport,
-    description: 'Download My Library (and/or drawing blocks) as a JSON symbol library file.',
+    description: 'Download My Library (and/or drawing groups) as a JSON symbol library file.',
     run: async (ctx) => {
       const doc = ctx.doc;
       const lib = await loadUserLib();
       const items: { def: BlockDef; deps: BlockDef[]; note?: string; entry: LibEntry }[] = [];
       for (const e of lib.values()) items.push({ def: e.def, deps: e.deps, note: 'My Library', entry: e });
       for (const d of drawingBlocks(app)) if (!lib.has(d.name)) items.push({ def: d, deps: [], note: 'drawing', entry: libEntryFor(doc, d) });
-      if (!items.length) return ctx.print('My Library is empty and the drawing has no blocks to export.');
+      if (!items.length) return ctx.print('My Library is empty and the drawing has no groups to export.');
       const picked = await pickBlocksDialog('Export Symbol Library', items, { okLabel: 'Export', intro: 'The file can be imported in any browser with LIBIMPORT.' });
       if (!picked?.length) return;
       const set = new Set(picked);
@@ -573,21 +573,21 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
   app.register({
     name: 'LIBIMPORTDWG',
     aliases: ['LIBDWG', 'LIBADDBLOCKS'],
-    label: 'Drawing Blocks to Library',
+    label: 'Drawing Groups to Library',
     icon: icons.libdwg,
-    description: 'Add the block definitions of the current drawing (e.g. an opened client DWG/DXF) to My Library so they can be reused in any drawing.',
+    description: 'Add the group definitions of the current drawing (e.g. an opened client DWG/DXF) to My Library so they can be reused in any drawing.',
     run: async (ctx) => {
       const doc = ctx.doc;
       const usable = [...doc.blocks.values()].filter((b) => usableCadBlock(b) && !isBuiltinName(b.name));
       if (!usable.length) {
-        ctx.print('The current drawing has no named block definitions. Open a DWG/DXF first, or use LIBIMPORTFILE to read blocks from a file.');
+        ctx.print('The current drawing has no named group definitions. Open a DWG/DXF first, or use LIBIMPORTFILE to read groups from a file.');
         return;
       }
       const lib = await loadUserLib();
       const picked = await pickBlocksDialog(
-        'Add Drawing Blocks to My Library',
+        'Add Drawing Groups to My Library',
         usable.map((def) => ({ def, deps: collectDeps((n) => doc.blocks.get(n), def), note: lib.has(def.name) ? 'replaces existing' : undefined })),
-        { okLabel: 'Add to My Library', intro: `${usable.length} block definition(s) in ${doc.info.fileName || doc.info.title || 'this drawing'}. Symbols keep their size relative to the drawing's symbol scale (${Number((doc.settings.symbolScale || 1).toPrecision(4))}).` },
+        { okLabel: 'Add to My Library', intro: `${usable.length} group definition(s) in ${doc.info.fileName || doc.info.title || 'this drawing'}. Symbols keep their size relative to the drawing's symbol scale (${Number((doc.settings.symbolScale || 1).toPrecision(4))}).` },
       );
       if (!picked?.length) return;
       await saveEntries(ctx, picked.map((d) => libEntryFor(doc, d)));
@@ -597,14 +597,14 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
   app.register({
     name: 'LIBIMPORTFILE',
     aliases: ['IMPORTBLOCKS', 'LIBFILE'],
-    label: 'Blocks from DWG/DXF File',
+    label: 'Groups from DWG/DXF File',
     icon: icons.libimport,
-    description: 'Read the block definitions of a DWG or DXF file into My Library without opening it (the current drawing is not changed).',
+    description: 'Read the group definitions of a DWG or DXF file into My Library without opening it (the current drawing is not changed).',
     run: async (ctx) => {
       const files = await pickFile('.dwg,.dxf', false);
       const f = files[0];
       if (!f) return;
-      app.emit('busy', `Reading blocks from ${f.name}…`);
+      app.emit('busy', `Reading groups from ${f.name}…`);
       let blocks: BlockDef[] = [];
       let scale = 1;
       try {
@@ -617,9 +617,9 @@ export function registerBlockTools(app: App, icons: Record<string, string>) {
       app.emit('busy', null);
       const map = new Map(blocks.map((b) => [b.name, b]));
       const usable = blocks.filter(usableCadBlock);
-      if (!usable.length) return ctx.print(`${f.name} contains no named block definitions.`);
+      if (!usable.length) return ctx.print(`${f.name} contains no named group definitions.`);
       const entries: LibEntry[] = usable.map((def) => ({ name: def.name, def, deps: collectDeps((n) => map.get(n), def), paperScale: scale }));
-      const picked = await pickBlocksDialog(`Blocks in ${f.name}`, entries.map((e) => ({ def: e.def, deps: e.deps })), { okLabel: 'Add to My Library', intro: `${entries.length} block definition(s). Symbols keep their size relative to the source drawing's symbol scale (${Number(scale.toPrecision(4))}).` });
+      const picked = await pickBlocksDialog(`Groups in ${f.name}`, entries.map((e) => ({ def: e.def, deps: e.deps })), { okLabel: 'Add to My Library', intro: `${entries.length} group definition(s). Symbols keep their size relative to the source drawing's symbol scale (${Number(scale.toPrecision(4))}).` });
       if (!picked?.length) return;
       const set = new Set(picked);
       await saveEntries(ctx, entries.filter((e) => set.has(e.def)));

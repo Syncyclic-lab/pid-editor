@@ -56,7 +56,7 @@ export function registerPidLibrary(app: App, shell: Shell) {
     const e = sel[0];
     const items = [];
     if (e.attribs.length) items.push({ label: 'Edit Attributes…', cmd: 'EATTEDIT' });
-    items.push({ label: 'Synchronize Attributes', cmd: 'ATTSYNC' }, { label: 'Redefine Block…', cmd: 'BREDEFINE' }, { label: 'Rename Block…', cmd: 'RENAME' }, { label: 'Save Block to My Library', cmd: 'LIBSAVE' });
+    items.push({ label: 'Synchronize Attributes', cmd: 'ATTSYNC' }, { label: 'Redefine Group…', cmd: 'BREDEFINE' }, { label: 'Rename Group…', cmd: 'RENAME' }, { label: 'Save Group to My Library', cmd: 'LIBSAVE' });
     return items;
   });
 
@@ -81,8 +81,8 @@ export function registerPidLibrary(app: App, shell: Shell) {
       onClick: () => void requestPlacement(app, { ref: { source: 'builtin', name } }),
     });
   }
-  shell.addGroup('pid', 'blocks', 'Blocks');
-  shell.addButton('pid', 'blocks', { cmd: 'BLOCK', size: 'lg', label: 'Create Block' });
+  shell.addGroup('pid', 'blocks', 'Groups');
+  shell.addButton('pid', 'blocks', { cmd: 'BLOCK', size: 'lg', label: 'Create Group' });
   shell.addButton('pid', 'blocks', { cmd: 'BREDEFINE', label: 'Redefine' });
   shell.addButton('pid', 'blocks', { cmd: 'ATTEDIT', label: 'Edit Attributes' });
   shell.addButton('pid', 'blocks', { cmd: 'PURGE' });
@@ -90,7 +90,7 @@ export function registerPidLibrary(app: App, shell: Shell) {
   shell.addButton('pid', 'sheet', { cmd: 'TITLEBLOCK', size: 'lg' });
 
   shell.addButton('insert', 'block', { cmd: 'INSERT', size: 'lg' });
-  shell.addButton('insert', 'block', { cmd: 'BLOCK', size: 'lg', label: 'Create Block' });
+  shell.addButton('insert', 'block', { cmd: 'BLOCK', size: 'lg', label: 'Create Group' });
   shell.addButton('insert', 'block', { cmd: 'ATTDEF', label: 'Define Attributes' });
   shell.addButton('insert', 'block', { cmd: 'EATTEDIT', label: 'Edit Attributes' });
   shell.addButton('insert', 'block', { cmd: 'ATTSYNC', label: 'Sync Attributes' });
@@ -99,7 +99,7 @@ export function registerPidLibrary(app: App, shell: Shell) {
   shell.addButton('insert', 'block', { cmd: 'PURGE' });
   shell.addButton('insert', 'block', { cmd: 'LIBSAVE', label: 'Save to Library' });
   shell.addButton('insert', 'block', { cmd: 'LIBIMPORT', label: 'Import Library' });
-  shell.addButton('insert', 'block', { cmd: 'LIBIMPORTDWG', label: 'Drawing Blocks to Lib' });
-  shell.addButton('insert', 'block', { cmd: 'LIBIMPORTFILE', label: 'Blocks from DWG File' });
+  shell.addButton('insert', 'block', { cmd: 'LIBIMPORTDWG', label: 'Drawing Groups to Lib' });
+  shell.addButton('insert', 'block', { cmd: 'LIBIMPORTFILE', label: 'Groups from DWG File' });
   shell.addButton('insert', 'block', { cmd: 'LIBEXPORT', label: 'Export Library' });
 }

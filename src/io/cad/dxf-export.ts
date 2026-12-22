@@ -725,7 +725,7 @@ class DxfWriter {
       // world placement; rotation kept readable for mirrored inserts like the renderer does
       const p = matApply(Ma, at.p);
       const rot = readableRotation(Ma, at.rot);
-      this.head(o, 'ATTRIB', aprops, h || owner);
+      this.head(o, 'ATTRIB', at.color ? { ...aprops, color: at.color } : aprops, h || owner);
       if (!this.r12) o.g(100, 'AcDbText');
       this.textGeom(o, { p, text: at.value, h: at.height * sf, rot, align: at.align, valign: at.valign, wf: at.widthFactor });
       if (!this.r12) o.g(100, 'AcDbAttribute');

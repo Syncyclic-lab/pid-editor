@@ -305,6 +305,7 @@ export class InputManager {
           p.removeMode = false;
           app.message('Add objects mode.');
         } else if (kw && r.opts.options?.includes(kw)) {
+          r.opts.onOption?.(kw);
           this.settle([...p.picked]);
         } else app.message(`Unknown option "${text}"`, 'warn');
         return true;

@@ -4,6 +4,7 @@
 import type { App } from '../app/app';
 import type { CommandDef } from '../app/commands';
 import type { Entity } from '../core/types';
+import { groupedSymbols } from '../pid/library/logic';
 import { h, svgIcon } from './dom';
 import type { Shell } from './shell';
 
@@ -109,7 +110,7 @@ export class Finder {
     const want = q.toLowerCase();
     const out: { e: Entity; text: string }[] = [];
     for (const e of this.app.doc.entities.values()) {
-      const texts = e.type === 'insert' ? e.attribs.map((a) => a.value) : e.type === 'text' || e.type === 'mtext' ? [e.text] : [];
+      const texts = e.type === 'insert' ? [e, ...groupedSymbols((n) => this.app.doc.blocks.get(n), e)].flatMap((s) => s.attribs.map((a) => a.value)) : e.type === 'text' || e.type === 'mtext' ? [e.text] : [];
       // a bubble shows its letters and number as two attributes
       if (e.type === 'insert' && texts.length > 1) texts.push(texts.join('-'));
       const text = texts.find((t) => t.toLowerCase().includes(want));

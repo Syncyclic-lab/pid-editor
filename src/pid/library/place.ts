@@ -77,7 +77,7 @@ export function drawingBlocks(app: App): BlockDef[] {
 /** Everything that can be inserted, grouped for pickers. */
 export function allPickItems(app: App): PickItem[] {
   const items: PickItem[] = [];
-  for (const def of drawingBlocks(app)) items.push({ ref: { source: 'drawing', name: def.name }, def, deps: [], group: 'Drawing blocks' });
+  for (const def of drawingBlocks(app)) items.push({ ref: { source: 'drawing', name: def.name }, def, deps: [], group: 'Drawing groups' });
   for (const e of [...userLibSync().values()].sort((a, b) => a.name.localeCompare(b.name)))
     items.push({ ref: { source: 'user', name: e.name }, def: e.def, deps: e.deps ?? [], group: `My Library${e.def.category ? ' · ' + e.def.category : ''}` });
   const builtins = [...builtinSymbols()].sort((a, b) => CATEGORY_ORDER.indexOf(a.category ?? '') - CATEGORY_ORDER.indexOf(b.category ?? ''));
@@ -332,11 +332,11 @@ export function registerPlacement(app: App, icons: Record<string, string>) {
     aliases: ['SYM', 'SYMBOL', 'PIDSYM'],
     label: 'Place Symbol',
     icon: icons.symbol,
-    description: 'Place a P&ID symbol or block: follows the cursor, aligns to pipes, R rotates 90°, F flips, Enter finishes.',
+    description: 'Place a P&ID symbol or group: follows the cursor, aligns to pipes, R rotates 90°, F flips, Enter finishes.',
     run: async (ctx) => {
       let req = pendingReqs.shift() ?? null;
       if (!req) {
-        const s = await ctx.getString({ prompt: 'Enter symbol or block name [?=browse]', default: lastSymbol ?? '' });
+        const s = await ctx.getString({ prompt: 'Enter symbol or group name [?=browse]', default: lastSymbol ?? '' });
         const t = s.trim();
         if (!t) return;
         if (t === '?' || t === '~') {
@@ -365,7 +365,7 @@ export function registerPlacement(app: App, icons: Record<string, string>) {
     aliases: ['I', 'DDINSERT', 'CLASSICINSERT'],
     label: 'Insert',
     icon: icons.insert,
-    description: 'Insert a block or library symbol: search, preview, scale, rotation, explode.',
+    description: 'Insert a group or library symbol: search, preview, scale, rotation, explode.',
     run: (ctx) => insertWithDialog(ctx),
   });
 }

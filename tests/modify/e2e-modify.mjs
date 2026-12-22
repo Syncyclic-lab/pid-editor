@@ -407,7 +407,7 @@ results.push(`INFO ribbon buttons with data-cmd: ${ribbon}`);
     const app = window.app;
     app.doc.tx('blk', () => app.doc.setBlock({ name: 'TICK', base: { x: 0, y: 0 }, entities: [{ id: 'b1', type: 'line', layer: '0', p1: { x: 0, y: -2 }, p2: { x: 0, y: 2 } }], attdefs: [] }));
   });
-  await drive('DIVIDE', [{ click: { x: 45, y: 0 } }, 'B', 'TICK', 'Y', '3']);
+  await drive('DIVIDE', [{ click: { x: 45, y: 0 } }, 'G', 'TICK', 'Y', '3']);
   const ins = (await all()).filter((e) => e.type === 'insert');
   check('DIVIDE block', ins.length === 2 && ins.some((e) => nearPt(e.p, 30, 0)), JSON.stringify(ins.map((e) => e.p)));
 }

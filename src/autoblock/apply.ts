@@ -372,7 +372,7 @@ export function autoBlockDoc(doc: Drawing, o: AutoBlockOpts): AutoBlockSummary {
   const summary: AutoBlockSummary = { counts: built.counts, total: built.objects.length, text: summaryText(built.counts), learned: res.frame?.learned };
   if (!built.objects.length) return summary;
   const whole = new Set(ents.map((e) => e.id));
-  doc.tx('Auto-block', () => {
+  doc.tx('Auto-group', () => {
     doc.removeMany(res.splits.map((s) => s.id));
     const taken = new Set(built.objects.flatMap((ob) => ob.det.ids));
     for (const p of res.splits.flatMap((s) => s.parts)) if (!taken.has(p.id)) doc.add({ ...(byId.get(p.id) as any), id: undefined });

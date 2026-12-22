@@ -260,6 +260,7 @@ export function isInsideAttdef(def: BlockDef, ad: AttDef): boolean {
 export function makeAttrib(def: BlockDef, ad: AttDef, value: string, ins: { p: Vec2; sx: number; sy: number; rot: number }): AttribVal {
   const out: AttribVal = { tag: ad.tag, value, p: { x: ad.p.x, y: ad.p.y }, height: ad.height, rot: ad.rot, align: ad.align, valign: ad.valign };
   if (ad.invisible) out.invisible = true;
+  if (ad.color) out.color = ad.color;
   const plain = Math.abs(ins.rot) < 1e-9 && ins.sx > 0 && ins.sy > 0;
   if (plain || Math.abs(ad.rot) > 1e-9) return out;
   const M = insertMatrix(ins, def);
@@ -330,6 +331,23 @@ export function relayoutAttribs(def: BlockDef, ins: InsertEnt): AttribVal[] {
   });
 }
 
+// ------------------------------------------------------------------ equipment in groups
+
+/** On a symbol that was added to a group. */
+export const GROUPED = 'grp.in';
+
+/** The symbols a user put in a group, where they are on the sheet. They carry the id of the group. */
+export function groupedSymbols(getBlock: (n: string) => BlockDef | undefined, e: Entity, depth = 0): InsertEnt[] {
+  const def = e.type === 'insert' && depth < 8 ? getBlock(e.block) : undefined;
+  if (e.type !== 'insert' || !def) return [];
+  const M = insertMatrix(e, def);
+  return def.entities.flatMap((x) => {
+    if (x.type !== 'insert') return [];
+    const w = { ...(transformEntity(x, M) as InsertEnt), id: e.id, layer: x.layer === '0' ? e.layer : x.layer };
+    return [...(x.data?.[GROUPED] ? [w] : []), ...groupedSymbols(getBlock, w, depth + 1)];
+  });
+}
+
 // ------------------------------------------------------------------ tag numbering
 
 const TAG_RE = /^\s*([A-Za-z]{1,8})\s*-?\s*(\d{1,7})/;
@@ -359,7 +377,7 @@ export function usedTagNumbers(doc: Drawing): Map<string, Set<number>> {
     if (!s) used.set(k, (s = new Set()));
     s.add(n);
   };
-  for (const e of doc.entities.values()) {
+  for (const top of doc.entities.values()) for (const e of [top, ...groupedSymbols((n) => doc.blocks.get(n), top)]) {
     if (e.type !== 'insert' || !e.attribs?.length) continue;
     const func = attrOf(e, 'FUNC');
     const loop = parseLoop(attrOf(e, 'LOOP'));
@@ -496,7 +514,7 @@ export function explodeInsert(
         align: a.align,
         valign: a.valign,
       };
-      if (ins.color) t.color = ins.color;
+      if (a.color ?? ins.color) t.color = a.color ?? ins.color;
       if (a.widthFactor) t.widthFactor = a.widthFactor;
       out.push(t as NewEntity);
     }
@@ -569,10 +587,10 @@ export const BAD_BLOCK_NAME = /[<>/\\":;?*|,=`]/;
 
 export function validBlockName(name: string): string | null {
   const n = name.trim();
-  if (!n) return 'Enter a block name.';
-  if (n.length > 255) return 'Block name is too long.';
-  if (BAD_BLOCK_NAME.test(n)) return 'Block names cannot contain < > / \\ " : ; ? * | , = `';
-  if (n.startsWith('*')) return 'Names starting with * are reserved for anonymous blocks.';
+  if (!n) return 'Enter a group name.';
+  if (n.length > 255) return 'Group name is too long.';
+  if (BAD_BLOCK_NAME.test(n)) return 'Group names cannot contain < > / \\ " : ; ? * | , = `';
+  if (n.startsWith('*')) return 'Names starting with * are reserved for anonymous groups.';
   return null;
 }
 

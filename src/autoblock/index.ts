@@ -14,6 +14,7 @@ import { h } from '../ui/dom';
 import type { Shell } from '../ui/shell';
 import { AB_KIND, AB_SRC, type Counts, autoBlockDoc, autoBlockJson, estimateUnit, joinSheetLines, sourcesOf, offerLine } from './apply';
 import { registerBlockEditor } from './bedit';
+import { registerGroupTools } from './group-tools';
 import { type Categories, detect } from './detect';
 import type { FrameTemplate } from './frame';
 import {
@@ -107,7 +108,7 @@ function curvesSvg(curves: Curve[], size = 56): SVGSVGElement {
 async function settingsDialog(app: App) {
   const s = getSettings();
   let profiles = await listProfiles();
-  const upload = h('select', null, h('option', { value: 'ask' }, 'Offer to auto-block (one click, undoable)'), h('option', { value: 'auto' }, 'Auto-block automatically'), h('option', { value: 'off' }, 'Leave as drawn')) as HTMLSelectElement;
+  const upload = h('select', null, h('option', { value: 'ask' }, 'Offer to auto-group (one click, undoable)'), h('option', { value: 'auto' }, 'Auto-group automatically'), h('option', { value: 'off' }, 'Leave as drawn')) as HTMLSelectElement;
   upload.value = s.onUpload;
   const match = h('input', { type: 'checkbox' });
   match.checked = s.match;
@@ -138,7 +139,7 @@ async function settingsDialog(app: App) {
     'div',
     { class: 'ab-settings' },
     h('label', { class: 'ab-row' }, h('b', null, 'PDF, DWG and DXF uploads'), upload),
-    h('div', { class: 'ab-note' }, 'Scanned (image) pages are never changed. Identical objects share one block, editable with BEDIT; EXPLODE splits one object.'),
+    h('div', { class: 'ab-note' }, 'Scanned (image) pages are never changed. Identical objects share one group, editable with BEDIT; EXPLODE splits one object.'),
     h('fieldset', null, h('legend', null, 'Objects'), ...catRows),
     h('label', { class: 'ab-check' }, match, 'Name objects from the legend and the symbol library'),
     h('fieldset', null, h('legend', null, 'Client profile'), h('div', { class: 'ab-row' }, sel,
@@ -169,13 +170,13 @@ async function settingsDialog(app: App) {
     ), info),
   );
   fill();
-  const r = await openDialog({ title: 'Auto-block settings', content, width: 460, buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }] });
+  const r = await openDialog({ title: 'Auto-group settings', content, width: 460, buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }] });
   if (r !== 'ok') return;
   const categories = { ...s.categories };
   for (const [k, c] of cats) categories[k] = c.checked;
   setSettings({ onUpload: upload.value as UploadMode, match: match.checked, categories, profile: sel.value });
   const mode = { ask: 'offered', auto: 'automatic', off: 'off' }[upload.value as UploadMode];
-  app.message(`Auto-block ${mode} for uploads${sel.value ? `, profile ${profiles.find((p) => p.id === sel.value)?.name}` : ''}.`);
+  app.message(`Auto-group ${mode} for uploads${sel.value ? `, profile ${profiles.find((p) => p.id === sel.value)?.name}` : ''}.`);
 }
 
 /** Active profile, or a new one when there is none (asks for a name). */
@@ -238,7 +239,7 @@ async function learnTemplate(app: App, ctx: CommandContext) {
   p.template = tpl;
   await saveProfile(p);
   ctx.print(`Template "${tpl.name}" saved to profile ${p.name}: ${fields.length} field(s)${tpl.rev ? `, ${tpl.rev.rows.length} revision rows` : ''}.`);
-  if (await confirmDialog('Re-block the title block', 'Rebuild this sheet\'s title block with the template now?', 'Rebuild')) {
+  if (await confirmDialog('Rebuild the title block', 'Rebuild this sheet\'s title block with the template now?', 'Rebuild')) {
     const frames = [...app.doc.entities.values()].filter((e): e is InsertEnt => e.type === 'insert' && e.data?.[AB_KIND] === 'frame');
     app.doc.tx('Apply sheet template', () => {
       for (const f of frames) {
@@ -368,6 +369,7 @@ async function learnLegend(app: App, ctx: CommandContext) {
 
 export function registerAutoBlock(app: App, shell: Shell) {
   registerBlockEditor(app, shell);
+  registerGroupTools(app, shell);
 
   // "ask" mode: after an upload, offer auto-block as one undoable step instead of changing the drawing
   const offerText = h('span');
@@ -413,7 +415,7 @@ export function registerAutoBlock(app: App, shell: Shell) {
     }
     const { json: out, summary } = autoBlockJson(json, await runOpts(unit));
     const ms = Math.round(performance.now() - t0);
-    if (summary.total) app.message(`Auto-block (${ctx.source.toUpperCase()}): ${summary.text}. EXPLODE splits an object; ABSETTINGS turns this off.${ms > 1500 ? ` (${ms} ms)` : ''}`, 'success');
+    if (summary.total) app.message(`Auto-group (${ctx.source.toUpperCase()}): ${summary.text}. EXPLODE splits an object; ABSETTINGS turns this off.${ms > 1500 ? ` (${ms} ms)` : ''}`, 'success');
     return out;
   });
 
@@ -423,8 +425,8 @@ export function registerAutoBlock(app: App, shell: Shell) {
   app.register({
     name: 'AUTOBLOCK',
     aliases: ['AB'],
-    label: 'Auto Block',
-    description: 'Group loose geometry into one block per object (title block, valves, instruments, equipment, symbols) and revision clouds',
+    label: 'Auto Group',
+    description: 'Group loose geometry into one object each (title block, valves, instruments, equipment, symbols) and revision clouds',
     repeatable: false,
     run: async (ctx) => {
       const sel = app.selection.size ? new Set(app.selection) : undefined;
@@ -432,15 +434,15 @@ export function registerAutoBlock(app: App, shell: Shell) {
       const t0 = performance.now();
       const sum = autoBlockDoc(app.doc, { ...(await runOpts(unit)), only: sel });
       app.clearSelection();
-      ctx.print(sum.total ? `Auto-block${sel ? ' (selection)' : ''}: ${sum.text} in ${Math.round(performance.now() - t0)} ms. Undo reverts it; EXPLODE splits one object.` : 'Auto-block: nothing to block.');
-      if (sum.total) toast(`Auto-block: ${sum.text}`, 'success');
+      ctx.print(sum.total ? `Auto-group${sel ? ' (selection)' : ''}: ${sum.text} in ${Math.round(performance.now() - t0)} ms. Undo reverts it; EXPLODE splits one object.` : 'Auto-group: nothing to group.');
+      if (sum.total) toast(`Auto-group: ${sum.text}`, 'success');
     },
   });
   app.register({
     name: 'ABSETTINGS',
     aliases: ['AUTOBLOCKSET'],
-    label: 'Auto Block Settings',
-    description: 'Auto-block on upload, object types and client profiles (template and legend)',
+    label: 'Auto Group Settings',
+    description: 'Auto-group on upload, object types and client profiles (template and legend)',
     transparent: true,
     repeatable: false,
     run: () => settingsDialog(app),
@@ -464,6 +466,6 @@ export function registerAutoBlock(app: App, shell: Shell) {
   shell.addButton('insert', 'block', { cmd: 'BEDIT', size: 'sm' });
   shell.addButton('insert', 'block', { cmd: 'ABTEMPLATE', size: 'sm', label: 'Template' });
   shell.addButton('insert', 'block', { cmd: 'ABLEGEND', size: 'sm', label: 'Legend' });
-  shell.addButton('insert', 'block', { cmd: 'ABSETTINGS', size: 'sm', label: 'Auto Block Settings' });
+  shell.addButton('insert', 'block', { cmd: 'ABSETTINGS', size: 'sm', label: 'Auto Group Settings' });
   (window as any).autoBlock = { getSettings, setSettings, listProfiles, getProfile, saveProfile, deleteProfile, newProfile, AB_SRC };
 }

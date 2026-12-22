@@ -8,6 +8,7 @@ import type { Entity, InsertEnt, PidKind } from '../../core/types';
 import { Scene, primsDistance } from '../../render/scene';
 import {
   attribValue,
+  allInserts,
   blockOf,
   fmtNum,
   gapPointsOf,
@@ -47,8 +48,8 @@ const SIZE_KEYS = ['SIZE', 'LINE_SIZE', 'DN', 'NPS'];
 
 function insertsOfKind(doc: Drawing, kinds: PidKind[]): InsertEnt[] {
   const out: InsertEnt[] = [];
-  for (const e of doc.entities.values()) {
-    if (e.type !== 'insert' || isProposed(e)) continue;
+  for (const e of allInserts(doc)) {
+    if (isProposed(e)) continue;
     const k = pidKindOf(doc, e);
     if (k && kinds.includes(k)) out.push(e);
   }

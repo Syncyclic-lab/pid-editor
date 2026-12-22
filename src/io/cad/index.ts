@@ -112,7 +112,7 @@ async function insertDialog(app: App, r: DxfImportResult, fileName: string): Pro
           h('b', null, n),
           ' objects, ',
           h('b', null, r.json.blocks.length),
-          ` block definitions, ${r.json.layers.length} layers · ${r.versionName}`,
+          ` group definitions, ${r.json.layers.length} layers · ${r.versionName}`,
           h('br'),
           `Source units: ${r.units.units} (${r.units.how})`,
         ),
@@ -124,11 +124,11 @@ async function insertDialog(app: App, r: DxfImportResult, fileName: string): Pro
         type: 'select',
         value: last.mode ?? 'block',
         options: [
-          { label: 'One block reference', value: 'block' },
+          { label: 'One group', value: 'block' },
           { label: 'Exploded objects', value: 'explode' },
         ],
       },
-      { key: 'blockName', label: 'Block name', type: 'text', value: uniqueBlockName(app.doc, base) },
+      { key: 'blockName', label: 'Group name', type: 'text', value: uniqueBlockName(app.doc, base) },
       { key: 'scale', label: 'Scale', type: 'number', value: Number(k.toPrecision(6)), help: k !== 1 ? `Unit conversion ${r.units.units} → ${app.doc.settings.units}` : undefined },
       { key: 'rot', label: 'Rotation (°)', type: 'number', value: 0 },
       { key: 'pick', label: 'Specify insertion point on screen', type: 'checkbox', value: last.pick ?? true },
@@ -235,11 +235,11 @@ async function placeImport(ctx: CommandContext, p: PendingInsert) {
       count = ents.length;
     }
   });
-  const extra = plan.renamed.size ? ` ${plan.renamed.size} conflicting block name(s) renamed (${[...plan.renamed.values()].slice(0, 4).join(', ')}).` : '';
-  const reused = plan.reused.length ? ` ${plan.reused.length} identical block(s) reused.` : '';
+  const extra = plan.renamed.size ? ` ${plan.renamed.size} conflicting group name(s) renamed (${[...plan.renamed.values()].slice(0, 4).join(', ')}).` : '';
+  const reused = plan.reused.length ? ` ${plan.reused.length} identical group(s) reused.` : '';
   app.message(
     p.mode === 'block'
-      ? `Inserted ${p.fileName} as block "${blockName}" (${plan.entities.length} objects).${extra}${reused}`
+      ? `Inserted ${p.fileName} as group "${blockName}" (${plan.entities.length} objects).${extra}${reused}`
       : `Inserted ${count} objects from ${p.fileName}.${extra}${reused}`,
     'success',
   );
@@ -381,7 +381,7 @@ export function registerCadIO(app: App, shell: Shell) {
     label: 'Insert DWG/DXF',
     icon: ICON_INSERT_CAD,
     repeatable: false,
-    description: 'Insert an AutoCAD DWG or DXF into the current drawing as one block or as exploded objects. Conflicting block names are renamed.',
+    description: 'Insert an AutoCAD DWG or DXF into the current drawing as one group or as exploded objects. Conflicting group names are renamed.',
     run: async (ctx) => {
       const [f] = await pickFile('.dwg,.dxf');
       if (!f) return ctx.print('No file selected.');
