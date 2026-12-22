@@ -12,7 +12,7 @@ import { explodeInsert } from '../pid/library/logic';
 import { confirmDialog, formDialog, openDialog, toast } from '../ui/dialog';
 import { h } from '../ui/dom';
 import type { Shell } from '../ui/shell';
-import { AB_KIND, AB_SRC, type Counts, autoBlockDoc, autoBlockJson, estimateUnit, summaryText } from './apply';
+import { AB_KIND, AB_SRC, type Counts, autoBlockDoc, autoBlockJson, estimateUnit, joinSheetLines, sourcesOf, summaryText } from './apply';
 import { registerBlockEditor } from './bedit';
 import { type Categories, detect } from './detect';
 import type { FrameTemplate } from './frame';
@@ -29,12 +29,13 @@ import {
   saveProfile,
   setSettings,
 } from './profiles';
+import { rebaseline } from '../pid/smart/revisions';
 import './autoblock.css';
 
 const CAT_LABELS: [keyof Categories, string][] = [
   ['frame', 'Title block & revision table'],
   ['clouds', 'Revision clouds & deltas'],
-  ['lines', 'Dashed and signal lines (each as one line)'],
+  ['lines', 'Dashed and signal lines (each as one line; PDF sheets get this on import)'],
   ['instruments', 'Instruments'],
   ['valves', 'Valves'],
   ['equipment', 'Equipment'],
@@ -389,25 +390,31 @@ export function registerAutoBlock(app: App, shell: Shell) {
 
   app.importTransforms.push(async (json, ctx) => {
     const s = getSettings();
-    if (s.onUpload === 'off') return json;
     const ents = json.entities ?? [];
     // scanned pages (an image and little else) stay as they are
     if (!ents.some((e) => e.type !== 'image')) return json;
     const t0 = performance.now();
     const unit = estimateUnit(json);
+    // a plotted sheet has its dashed and signal lines in pieces: they are lines again whatever is chosen below
+    const lines = ctx.source === 'pdf' && s.categories.lines;
+    if (s.onUpload === 'off') return lines ? joinSheetLines(json, unit) : json;
     if (s.onUpload === 'ask') {
       const counts: Counts = {};
-      for (const d of detect(ents, { ...(await runOpts(unit)), layers: json.layers ?? [] }).detections) counts[d.kind] = (counts[d.kind] ?? 0) + 1;
+      const res = detect(ents, { ...(await runOpts(unit)), layers: json.layers ?? [] });
+      for (const d of res.detections) if (d.kind !== 'line' || !lines) counts[d.kind] = (counts[d.kind] ?? 0) + 1;
       const n = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
       // shown once the drawing is open (its load hides any earlier offer)
       if (n) setTimeout(() => ((offerText.textContent = `Auto-block found ${summaryText(counts)}.`), (offer.hidden = false)), 0);
-      return json;
+      return lines ? joinSheetLines(json, unit, res) : json;
     }
     const { json: out, summary } = autoBlockJson(json, await runOpts(unit));
     const ms = Math.round(performance.now() - t0);
     if (summary.total) app.message(`Auto-block (${ctx.source.toUpperCase()}): ${summary.text}. EXPLODE splits an object; ABSETTINGS turns this off.${ms > 1500 ? ` (${ms} ms)` : ''}`, 'success');
     return out;
   });
+
+  // sheets saved before their lines came in whole
+  app.openTransforms.push((json) => (json.info?.props?.['pdf.page'] && getSettings().categories.lines ? rebaseline(json, joinSheetLines(json, estimateUnit(json)), sourcesOf) : json));
 
   app.register({
     name: 'AUTOBLOCK',

@@ -172,7 +172,7 @@ export function parseProject(text: string): DrawingJSON {
 export async function openProjectFile(file: File, app: App) {
   const j = parseProject(await file.text());
   j.info = { ...j.info, fileName: file.name, source: 'project' };
-  app.doc.load(j);
+  app.doc.load(app.transformOpened(j));
   fileHandle = null;
   app.zoomExtents();
 }

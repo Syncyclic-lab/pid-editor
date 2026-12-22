@@ -63,6 +63,9 @@ export interface PdfExportResult {
   stats: PdfExportStats;
 }
 
+/** A source that is part k of n of an original item (id~k/n). */
+const CUT_RE = /^(.+)~(\d+)\/(\d+)$/;
+
 /** Helvetica cap height / em. */
 export const HELV_CAP = 0.718;
 
@@ -506,13 +509,24 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
     // auto-blocked objects that are still exactly as created stand for their original page content
     const autoKept = new Set<string>();
     const autoSkip = new Set<string>();
+    const parts = new Map<string, Map<string, string>>();
     for (const e of doc.entities.values()) {
       const src = e.data?.[AB_SRC];
       if (!src || !autoUnchanged(e, (b) => doc.blocks.get(b))) continue;
       if (!plottable(doc, e, opts.honourLayers)) continue;
       autoSkip.add(e.id);
-      for (const id of src.split(',')) autoKept.add(id);
+      for (const id of src.split(',')) {
+        const cut = CUT_RE.exec(id);
+        if (!cut) autoKept.add(id);
+        else {
+          // a part of a line that was cut: the original stands only while every part does
+          const at = parts.get(cut[1]) ?? new Map<string, string>();
+          parts.set(cut[1], at.set(cut[2], e.id));
+          if (at.size === Number(cut[3])) autoKept.add(cut[1]);
+        }
+      }
     }
+    for (const [id, at] of parts) if (!autoKept.has(id)) for (const owner of at.values()) autoSkip.delete(owner);
     for (let i = 0; i < n; i++) {
       const id = importedId(i);
       const cur = doc.get(id);

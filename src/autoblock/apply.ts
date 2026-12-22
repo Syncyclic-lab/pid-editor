@@ -8,13 +8,29 @@ import { type BBox, type Vec2, TAU, matApply, matMul, matRotate, matTranslate } 
 import type { AttDef, AttribVal, BlockDef, DrawingJSON, Entity, HAlign, InsertEnt, MTextEnt, PidMeta, PolylineEnt, TextEnt, VAlign } from '../core/types';
 import { layoutMText } from '../render/flatten';
 import { hashString } from '../io/pdf/util';
-import { type DetKind, type Detection, detect, type DetectOpts } from './detect';
+import { type DetKind, type DetectOpts, type DetectResult, type Detection, detect } from './detect';
 
 export const AB_SRC = 'ab.src';
 export const AB_KIND = 'ab.kind';
 export const AB_HASH = 'ab.h';
 export const AB_DEFHASH = 'ab.dh';
 export const AB_MATCH = 'ab.match';
+
+/** Kind of a part of a cut line that no object took: a plain line. */
+const PART = 'part';
+
+/** What an object remembers of a source: its id, or for a part of a cut line the part (`id~k/n`). */
+const srcId = (e: Entity) => (e.data?.[AB_KIND] === PART && autoUnchanged(e, () => undefined) ? e.data[AB_SRC] : e.id);
+
+/** Ids of the drawn entities an object was made from. */
+export const sourcesOf = (e: Entity): string[] => (e.data?.[AB_SRC] ?? '').split(',').filter(Boolean).map((id) => id.replace(/~\d+\/\d+$/, ''));
+
+/** The entities with cut lines replaced by their parts, each marked with where it comes from. */
+function withParts<T extends Entity>(ents: T[], splits: DetectResult['splits']): T[] {
+  if (!splits.length) return ents;
+  const by = new Map(splits.map((s) => [s.id, s.parts]));
+  return ents.flatMap((e) => by.get(e.id)?.map((p) => ({ ...p, z: e.z, data: { ...p.data, [AB_KIND]: PART, [AB_SRC]: p.id, [AB_HASH]: autoHash(p) } }) as unknown as T) ?? [e]);
+}
 
 interface TextAttr {
   value: string;
@@ -109,7 +125,7 @@ export function buildObjects(dets: Detection[], byId: Map<string, Entity>, usedN
     const src = det.ids.map((id) => byId.get(id)).filter(Boolean) as Entity[];
     if (!src.length) continue;
     const layer = majority(src.filter((e) => e.type !== 'text' && e.type !== 'mtext').map((e) => e.layer)) ?? src[0].layer;
-    const data: Record<string, string> = { [AB_KIND]: det.kind, [AB_SRC]: src.map((e) => e.id).join(',') };
+    const data: Record<string, string> = { [AB_KIND]: det.kind, [AB_SRC]: src.map(srcId).join(',') };
     if (det.match) data[AB_MATCH] = det.match;
     counts[det.kind] = (counts[det.kind] ?? 0) + 1;
 
@@ -277,16 +293,40 @@ export function summaryText(c: Counts): string {
   return parts.length ? parts.join(', ') : 'nothing found';
 }
 
+/** Drawings whose dashed and signal lines were put together already: what is loose now was taken apart on purpose. */
+const LINES_DONE = 'ab.lines';
+
+/**
+ * Put the dashed and signal lines of a PDF sheet together, and nothing else, so that they can be edited as
+ * lines without auto-blocking the sheet. Done once per drawing. Returns a new JSON.
+ */
+export function joinSheetLines(json: DrawingJSON, unit: number, res?: DetectResult): DrawingJSON {
+  if (json.info?.props?.[LINES_DONE]) return json;
+  // (the border, tables and clouds are looked for too: their strokes are no lines)
+  const found = res ?? detect(json.entities ?? [], { unit, layers: json.layers ?? [], linesOnly: true });
+  const { json: out } = applyDetections(
+    json,
+    { ...found, detections: found.detections.filter((d) => d.kind === 'line') },
+    unit,
+  );
+  return { ...out, info: { ...out.info, props: { ...out.info?.props, [LINES_DONE]: '1' } } };
+}
+
 /** Auto-block a drawing JSON (on import). Returns a new JSON; the input is not modified. */
 export function autoBlockJson(json: DrawingJSON, o: AutoBlockOpts): { json: DrawingJSON; summary: AutoBlockSummary } {
   const ents = (json.entities ?? []).filter((e) => !o.only || o.only.has(e.id));
   const res = detect(ents, { ...o, layers: json.layers ?? [] });
-  const byId = new Map((json.entities ?? []).map((e) => [e.id, e]));
+  const { json: out, counts, total } = applyDetections(json, res, o.unit);
+  return { json: out, summary: { counts, total, text: summaryText(counts), learned: res.frame?.learned } };
+}
+
+function applyDetections(json: DrawingJSON, res: DetectResult, unit: number): { json: DrawingJSON; counts: Counts; total: number } {
+  const all = withParts(json.entities ?? [], res.splits);
+  const byId = new Map(all.map((e) => [e.id, e]));
   const names = new Set((json.blocks ?? []).map((b) => b.name));
-  const built = buildObjects(res.detections, byId, names, o.unit);
+  const built = buildObjects(res.detections, byId, names, unit);
   const total = built.objects.length;
-  const summary: AutoBlockSummary = { counts: built.counts, total, text: summaryText(built.counts), learned: res.frame?.learned };
-  if (!total) return { json, summary };
+  if (!total) return { json, counts: built.counts, total };
   const ids = new Set((json.entities ?? []).map((e) => e.id));
   let next = json.nextId ?? 1;
   const newId = () => {
@@ -305,31 +345,36 @@ export function autoBlockJson(json: DrawingJSON, o: AutoBlockOpts): { json: Draw
     for (const id of src) drop.add(id);
   }
   const entities: Entity[] = [];
-  for (const e of json.entities ?? []) {
+  const loose = new Set(res.splits.flatMap((s) => s.parts.map((p) => p.id)));
+  for (const e of all) {
     const rep = firstOf.get(e.id);
     if (rep) entities.push(rep);
-    if (!drop.has(e.id)) entities.push(e);
+    if (!drop.has(e.id)) entities.push(loose.has(e.id) ? { ...e, id: newId() } : e);
   }
   const blocks = [...(json.blocks ?? []), ...built.objects.filter((ob) => ob.block).map((ob) => ob.block!)];
-  return { json: { ...json, entities, blocks, nextId: next }, summary };
+  return { json: { ...json, entities, blocks, nextId: next }, counts: built.counts, total };
 }
 
 /** Auto-block the live drawing as one undoable step. */
 export function autoBlockDoc(doc: Drawing, o: AutoBlockOpts): AutoBlockSummary {
   const ents = doc.sorted().filter((e) => !o.only || o.only.has(e.id));
   const res = detect(ents, { ...o, layers: doc.layers });
-  const byId = new Map(ents.map((e) => [e.id, e]));
+  const byId = new Map(withParts(ents, res.splits).map((e) => [e.id, e]));
   const built = buildObjects(res.detections, byId, new Set(doc.blocks.keys()), o.unit);
   const summary: AutoBlockSummary = { counts: built.counts, total: built.objects.length, text: summaryText(built.counts), learned: res.frame?.learned };
   if (!built.objects.length) return summary;
+  const whole = new Set(ents.map((e) => e.id));
   doc.tx('Auto-block', () => {
+    doc.removeMany(res.splits.map((s) => s.id));
+    const taken = new Set(built.objects.flatMap((ob) => ob.det.ids));
+    for (const p of res.splits.flatMap((s) => s.parts)) if (!taken.has(p.id)) doc.add({ ...(byId.get(p.id) as any), id: undefined });
     for (const ob of built.objects) {
       const src = ob.det.ids.map((id) => byId.get(id)).filter(Boolean) as Entity[];
       if (!src.length) continue;
       // the object keeps the drawing order of its lowest source
       const z = Math.min(...src.map((e) => e.z ?? 0));
       if (ob.block) doc.setBlock(ob.block);
-      doc.removeMany(src.map((e) => e.id));
+      doc.removeMany(src.map((e) => e.id).filter((id) => whole.has(id)));
       doc.add({ ...(ob.entity as any), id: undefined, z });
     }
   });

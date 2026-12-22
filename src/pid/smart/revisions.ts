@@ -4,7 +4,7 @@ import type { App } from '../../app/app';
 import type { Drawing } from '../../core/document';
 import { entityLabel } from '../../core/entity-utils';
 import { type BBox, type Vec2, bboxContains, bboxEmpty, bboxExpand, bboxIntersects, bboxIsEmpty, bboxUnion } from '../../core/geom';
-import type { BlockDef, Entity, NewEntity } from '../../core/types';
+import type { BlockDef, DrawingJSON, Entity, NewEntity } from '../../core/types';
 import { drawPrims } from '../../render/canvas-draw';
 import { type Prim, flattenRoot, primsBBox } from '../../render/flatten';
 import { openDialog } from '../../ui/dialog';
@@ -133,6 +133,35 @@ export function readBaseline(doc: Drawing): Baseline | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The baseline of a drawing whose loose strokes were put together on opening (`before` -> `after`): an object made
+ * of strokes that had not changed since the baseline is no change either. `sources` names an entity's strokes.
+ */
+export function rebaseline(before: DrawingJSON, after: DrawingJSON, sources: (e: Entity) => string[]): DrawingJSON {
+  const raw = before.assets?.[BASELINE_ASSET];
+  if (!raw || before === after) return after;
+  const b = JSON.parse(raw.slice(raw.indexOf(',') + 1)) as Baseline;
+  if (!b?.hashes) return after;
+  const old = new Map(before.entities.map((e) => [e.id, e]));
+  const same = (id: string) => old.has(id) && b.hashes[id] === entityHash(old.get(id)!);
+  const gone = new Set<string>();
+  const hashes = { ...b.hashes };
+  const ents = { ...b.ents };
+  for (const e of after.entities) {
+    if (old.has(e.id)) continue;
+    const src = sources(e);
+    if (!src.length || !src.every(same)) continue;
+    hashes[e.id] = entityHash(e);
+    ents[e.id] = e;
+    src.forEach((id) => gone.add(id));
+  }
+  for (const id of gone) {
+    delete hashes[id];
+    delete ents[id];
+  }
+  return { ...after, assets: { ...after.assets, [BASELINE_ASSET]: 'data:application/json,' + JSON.stringify({ ...b, count: Object.keys(hashes).length, hashes, ents }) } };
 }
 
 /** Snapshot the drawing as the change-tracking baseline (inside a transaction). */

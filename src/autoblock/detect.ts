@@ -77,6 +77,8 @@ export const ALL_CATEGORIES: Categories = { frame: true, clouds: true, lines: tr
 export const DEFAULT_CATEGORIES: Categories = { ...ALL_CATEGORIES, unknown: false };
 
 export interface DetectOpts {
+  /** Stop once the dashed and signal lines are found. */
+  linesOnly?: boolean;
   /** Drawing units per paper millimetre. */
   unit: number;
   categories?: Partial<Categories>;
@@ -88,6 +90,8 @@ export interface DetectOpts {
 export interface DetectResult {
   detections: Detection[];
   frame: FrameResult | null;
+  /** Drawn lines to replace by their parts first: detections name the parts by id. */
+  splits: { id: string; parts: Entity[] }[];
 }
 
 // thresholds in paper mm
@@ -723,6 +727,49 @@ function actuators(items: Item[], tol: number, unit: number): { items: Item[]; f
   return out;
 }
 
+/**
+ * Relief valves: an angle body with a spring on it, drawn as a stem with slanted strokes across. The whole
+ * valve is taken out, so that the arrow or pipe at its outlet stays on its own.
+ */
+function reliefValves(items: Item[], tol: number, unit: number): Item[][] {
+  const grid = new Grid(5 * unit);
+  items.forEach((it, k) => {
+    if (it.kind !== 'text') grid.add(k, it.box);
+  });
+  const out: Item[][] = [];
+  const done = new Set<Item>();
+  for (const stem of items) {
+    if (done.has(stem) || (stem.straight !== 'h' && stem.straight !== 'v') || stem.len < 1.2 * unit || stem.len > 5 * unit) continue;
+    const [a, b] = endsOf(stem)!;
+    const turns = [...grid.query(stem.box, tol)].map((k) => items[k]).filter((it) => {
+      if (it.straight !== 'd' || it.len > 0.8 * stem.len) return false;
+      const [p, q] = endsOf(it)!;
+      return distPointSeg({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, a, b) <= 2 * tol;
+    });
+    const slope = (it: Item) => {
+      const [p, q] = endsOf(it)!;
+      return Math.sign((q.x - p.x) * (q.y - p.y));
+    };
+    if (turns.length < 2 || turns.some((t) => slope(t) !== slope(turns[0]))) continue;
+    for (const foot of [a, b]) {
+      const r = 3 * unit;
+      const near = { minX: foot.x - r, minY: foot.y - r, maxX: foot.x + r, maxY: foot.y + r };
+      const around = [...grid.query(near, 0)].map((k) => items[k]).filter((it) => it !== stem && !turns.includes(it) && it.e.type !== 'hatch' && !it.circle && it.curves.length && it.curves.every((c) => c.k === 'seg') && it.size <= 4 * unit && boxInside(it.box, near, tol));
+      // the two halves of the body meet where the spring stands
+      const at = triangles(around, tol).filter((t) => t.p.some((p) => Math.hypot(p.x - foot.x, p.y - foot.y) <= 2 * tol));
+      if (at.length !== 2 || !valveBody(at)) continue;
+      const edge = (p: Vec2) => at.some((t) => t.p.some((q, i) => distPointSeg(p, q, t.p[(i + 1) % 3]) <= tol));
+      const body = around.filter((it) => it.curves.every((c) => c.k === 'seg' && edge(c.a) && edge(c.b) && edge({ x: (c.a.x + c.b.x) / 2, y: (c.a.y + c.b.y) / 2 })));
+      if (!valveBody(triangles(body, tol))) continue;
+      const own = [...new Set([...body, stem, ...turns])];
+      own.forEach((it) => done.add(it));
+      out.push(own);
+      break;
+    }
+  }
+  return out;
+}
+
 /** A square instrument symbol: what it holds decides what it is. */
 interface Cell {
   kind: 'bubble' | 'diamond' | 'tag' | 'letter';
@@ -943,12 +990,15 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   const dashed = dashedFn(o.layers);
   const items: Item[] = [];
   ents.forEach((e, i) => {
+    // (a line put together earlier is done)
+    if (e.type === 'polyline' && e.data?.['ab.kind'] === 'line') return;
     const it = makeItem(e, i);
     if (it) items.push(it);
   });
   markArcCircles(items, tol, unit);
   const used = new Set<Item>();
   const detections: Detection[] = [];
+  const splits: DetectResult['splits'] = [];
 
   // ---------------------------------------------------- frame
   let frame: FrameResult | null = null;
@@ -982,23 +1032,34 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   }
 
   // ---------------------------------------------------- dashed lines, data links
+  const cells = cat.instruments || cat.lines ? squareCells(items.filter((it) => !used.has(it)), tol, unit) : [];
+  const cellItems = new Set(cells.flatMap((c) => c.items));
   if (cat.lines) {
-    for (const l of joinLines(
+    const joined = joinLines(
       items.filter((it) => !used.has(it)),
       unit,
-    )) {
+      cellItems,
+      cells.map((c) => boxOfItems(c.items)),
+    );
+    // a signal drawn in one stroke with the divider of its bubble: the divider stays with the bubble
+    for (const s of joined.splits) {
+      items.splice(items.indexOf(s.whole), 1, ...s.parts);
+      splits.push({ id: s.whole.e.id, parts: s.parts.map((p) => p.e) });
+    }
+    for (const l of joined.lines) {
       for (const u of l.used) used.add(u);
       detections.push({ kind: 'line', ids: l.used.map((u) => u.e.id), box: boxOfItems(l.used), attrs: [], name: 'LINE', line: l.path });
     }
   }
 
   // ---------------------------------------------------- symbol clusters
-  const cells = cat.instruments ? squareCells(items.filter((it) => !used.has(it)), tol, unit) : [];
-  const cellItems = new Set(cells.flatMap((c) => c.items));
+  if (o.linesOnly) return { detections, frame, splits };
   // the actuator of a control valve joins the valve its stem leads to, not the lines that meet it
   const acts = cat.valves ? actuators(items.filter((it) => !used.has(it) && !cellItems.has(it)), tol, unit) : [];
   for (const a of acts) for (const it of a.items) cellItems.add(it);
   const domes = new Set(acts.map((a) => a.items[0]));
+  const reliefs = cat.valves ? reliefValves(items.filter((it) => !used.has(it) && !cellItems.has(it)), tol, unit) : [];
+  for (const r of reliefs) for (const it of r) cellItems.add(it);
   const geo: number[] = [];
   const texts: Item[] = [];
   items.forEach((it, k) => {
@@ -1173,6 +1234,12 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
     else refined.push(own);
   }
 
+  const reliefOf = new Set<number>();
+  if (reliefs.length) {
+    const at = new Map(items.map((it, k) => [it, k]));
+    for (const r of reliefs) reliefOf.add(refined.push(r.map((it) => at.get(it)!)) - 1);
+  }
+
   const cellOf = new Map<number, Cell['kind']>();
   if (cells.length) {
     const at = new Map(items.map((it, k) => [it, k]));
@@ -1211,8 +1278,8 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   const maybe: Detection[] = [];
   refined.forEach((g, gi) => {
     const its = g.map((k) => items[k]);
-    if (glyph.has(gi) && !cellOf.has(gi) && !LETTERED[boxLetters(its, textsOf[gi], unit) ?? '']) return;
-    const det = classify(its, textsOf[gi], unit, o.matcher ?? null, g.some((k) => inLoop.has(k)), cellOf.get(gi), its.some((it) => domes.has(it)));
+    if (glyph.has(gi) && !cellOf.has(gi) && !reliefOf.has(gi) && !LETTERED[boxLetters(its, textsOf[gi], unit) ?? '']) return;
+    const det = classify(its, textsOf[gi], unit, o.matcher ?? null, g.some((k) => inLoop.has(k)), cellOf.get(gi), its.some((it) => domes.has(it)) ? 'CONTROL VALVE' : reliefOf.has(gi) ? 'PRESSURE RELIEF VALVE' : undefined);
     if (!det) return;
     // the supply symbol is a bare arrowhead: without its letters it is any line with a mark at its end
     if (det.match === 'INSTRUMENT AIR SUPPLY' && !det.legend && !texts.some((t) => AIR_RE.test(textLines(t)[0]?.trim() ?? '') && distBox(t.box, det.gbox!) <= 5 * unit)) return;
@@ -1245,7 +1312,7 @@ export function detect(ents: Entity[], o: DetectOpts): DetectResult {
   for (const d of detections) nameByTag(d, texts);
   bindSizes(detections, texts, unit);
   bindPorts(detections, items, tol, unit);
-  return { detections, frame };
+  return { detections, frame, splits };
 }
 
 /**
@@ -2098,7 +2165,13 @@ const LETTERED: Record<string, Pick<Detection, 'kind' | 'name' | 'description' |
   S: { kind: 'symbol', name: 'SOLENOID', description: 'Solenoid actuator', category: 'Instruments', pid: { kind: 'instrument' } },
 };
 
-function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | null, loop = false, cell?: Cell['kind'], domed = false): Detection | null {
+/** Valves told by what stands on their body. */
+const NAMED_VALVES = {
+  'CONTROL VALVE': { description: 'Control valve with actuator', category: 'Valves', pid: { kind: 'valve', tagPrefix: 'CV' } },
+  'PRESSURE RELIEF VALVE': { description: 'Pressure relief / safety valve', category: 'Valves', pid: { kind: 'valve', tagPrefix: 'PSV' } },
+} satisfies Record<string, Partial<Detection>>;
+
+function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | null, loop = false, cell?: Cell['kind'], named?: keyof typeof NAMED_VALVES): Detection | null {
   const box = boxOfItems([...its, ...texts]);
   const gbox = boxOfItems(its);
   const size = Math.max(gbox.maxX - gbox.minX, gbox.maxY - gbox.minY) / unit;
@@ -2205,7 +2278,7 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
   const letters = cell === 'letter' ? texts.map((t) => textLines(t)[0]?.trim() ?? '').find((s) => LETTERED[s]) : kind === 'symbol' ? boxLetters(its, texts, unit) : null;
   if (letters) return LETTERED[letters] ? { ...det, ...LETTERED[letters], match: LETTERED[letters].name } : det;
 
-  if (kind === 'valve' && domed) Object.assign(det, { name: 'CONTROL VALVE', description: 'Control valve with actuator', category: 'Valves', pid: { kind: 'valve', tagPrefix: 'CV' } });
+  if (kind === 'valve' && named) Object.assign(det, { name: named, ...NAMED_VALVES[named] });
   if (matcher && kind !== 'delta') {
     // a bow-tie is a valve and a bubble an instrument: only legend symbols may say otherwise
     // and a circle with a tangent discharge line is a pump, not a bubble
@@ -2215,7 +2288,8 @@ function classify(its: Item[], texts: Item[], unit: number, matcher: Matcher | n
     const bare = valve && tris.length === 2 && strokes.every((it) => it.curves.every((c) => c.k === 'seg')) && strokes.reduce((n, it) => n + it.curves.length, 0) <= 6;
     // nothing smaller than a bubble is a pump or a vessel
     const sized = (t: MatchTarget) => !!t.legend || size >= 2 * INST_R[0] || (t.kind !== 'equipment' && t.kind !== 'pump');
-    const fits = want ? (t: MatchTarget) => !!t.legend || (t.kind === want && (!bare || t.name === 'GATE VALVE')) : pumpLike || kind === 'equipment' ? (t: MatchTarget) => !!t.legend || t.kind === 'equipment' || t.kind === 'pump' || (kind !== 'equipment' && t.kind !== 'instrument') : () => true;
+    // (a valve told by its actuator or spring keeps that name)
+    const fits = kind === 'valve' && named ? (t: MatchTarget) => !!t.legend : want ? (t: MatchTarget) => !!t.legend || (t.kind === want && (!bare || t.name === 'GATE VALVE')) : pumpLike || kind === 'equipment' ? (t: MatchTarget) => !!t.legend || t.kind === 'equipment' || t.kind === 'pump' || (kind !== 'equipment' && t.kind !== 'instrument') : () => true;
     const accept = (t: MatchTarget) => sized(t) && fits(t);
     // a bubble is matched on its outline and divider line, never on its lettering; a large mass of
     // strokes (thick lines drawn as fills, hatching) is no library symbol

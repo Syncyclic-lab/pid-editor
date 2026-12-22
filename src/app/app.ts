@@ -145,6 +145,8 @@ export class App {
   sheetScope: SheetScope | null = null;
   /** Applied to a freshly imported drawing before it is loaded. */
   importTransforms: ImportTransform[] = [];
+  /** Steps applied to a saved drawing (project file, stored sheet, autosave) before it is loaded. */
+  openTransforms: ((json: DrawingJSON) => DrawingJSON)[] = [];
   exporters: Exporter[] = [];
   contextMenuProviders: ((app: App) => ContextMenuItem[])[] = [];
   prompt: PromptState | null = null;
@@ -562,6 +564,18 @@ export class App {
       } catch (e) {
         console.error(e);
         this.message(`Import step failed: ${(e as Error)?.message ?? e}`, 'warn');
+      }
+    }
+    return json;
+  }
+
+  /** Run the steps for a saved drawing; a failing one is reported and skipped. */
+  transformOpened(json: DrawingJSON): DrawingJSON {
+    for (const t of this.openTransforms) {
+      try {
+        json = t(json);
+      } catch (e) {
+        console.error(e);
       }
     }
     return json;

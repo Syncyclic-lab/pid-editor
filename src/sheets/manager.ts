@@ -289,7 +289,8 @@ export class SheetManager {
     let json: DrawingJSON | null = null;
     if (!state) {
       json = (await store.getSheet(set.id, page)) ?? null;
-      if (!json) {
+      if (json) json = app.transformOpened(json);
+      else {
         try {
           json = await this.buildSheet(page);
         } finally {
