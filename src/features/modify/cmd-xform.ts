@@ -142,7 +142,7 @@ const COPY: CommandDef = {
             options: ['Fit'],
             preview: (p) => {
               const out: Entity[] = [];
-              for (let i = 1; i < cnt; i++) out.push(...previewMove(ents, { x: (p.x - base!.x) * i, y: (p.y - base!.y) * i }));
+              for (let i = 1; i < cnt; i++) for (const e of previewMove(ents, { x: (p.x - base!.x) * i, y: (p.y - base!.y) * i })) out.push(e);
               return pv(out, 'a');
             },
           });
@@ -157,7 +157,7 @@ const COPY: CommandDef = {
           const step = sub(p2, base);
           const k = fit ? 1 / (cnt - 1) : 1;
           const ids: string[] = [];
-          for (let i = 1; i < cnt; i++) ids.push(...applyXform(ctx, ents, matTranslate(step.x * i * k, step.y * i * k), true, 'Copy'));
+          for (let i = 1; i < cnt; i++) for (const id of applyXform(ctx, ents, matTranslate(step.x * i * k, step.y * i * k), true, 'Copy')) ids.push(id);
           placed.push(ids);
           first = false;
           if (copyMode === 'Single') break;
@@ -443,7 +443,7 @@ const STRETCH: CommandDef = {
 function copiesPreview(ents: Entity[], mats: Mat[]): Entity[] {
   const out: Entity[] = [];
   const max = Math.max(1, Math.floor(1500 / Math.max(1, ents.length)));
-  for (const m of mats.slice(0, max)) out.push(...ents.map((e) => transformAny(e, m) as Entity));
+  for (const m of mats.slice(0, max)) for (const e of ents) out.push(transformAny(e, m) as Entity);
   return pv(out, 'arr');
 }
 

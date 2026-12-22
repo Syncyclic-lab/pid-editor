@@ -111,6 +111,10 @@ export interface DrawingState {
   dirty: boolean;
 }
 
+/** Ids that count towards the next generated id, and the counter value they can lead to. */
+const ID_COUNTABLE = /^[0-9a-z]{1,8}$/i;
+const ID_LIMIT = 36 ** 8;
+
 const clone = <T>(o: T): T => (o === null || o === undefined ? o : structuredClone(o));
 
 /**
@@ -181,7 +185,10 @@ export class Drawing {
 
   // ------------------------------------------------------------ ids
   newId(): string {
-    return (this.nextId++).toString(36).toUpperCase();
+    let id: string;
+    do id = (this.nextId++).toString(36).toUpperCase();
+    while (this.entities.has(id));
+    return id;
   }
 
   // ------------------------------------------------------- transactions
@@ -235,7 +242,7 @@ export class Drawing {
       return;
     }
     if (ops.length && !this.housekeeping) {
-      if (this.group) this.group.ops.push(...ops);
+      if (this.group) for (const op of ops) this.group.ops.push(op); // no spread: an edit can hold more ops than a call takes arguments
       else this.pushHistory({ label, ops });
     }
     this.revision++;
@@ -682,12 +689,14 @@ export class Drawing {
       ent.z = ++z;
       if (!this.layers.has(ent.layer)) this.layers.set(ent.layer, defaultLayer(ent.layer));
       this.entities.set(ent.id, ent);
-      const n = parseInt(ent.id, 36);
-      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      // only short plain ids move the counter: a long one (e.g. a UUID) would push it past the safe integers
+      if (ID_COUNTABLE.test(ent.id)) maxNum = Math.max(maxNum, parseInt(ent.id, 36));
     }
     this.zMax = z;
     this.zMin = 0;
-    this.nextId = Math.max(j.nextId ?? 1, maxNum + 1);
+    // a counter beyond the limit comes from a file saved after it overflowed
+    const saved = Number.isSafeInteger(j.nextId) && j.nextId <= ID_LIMIT ? j.nextId : 1;
+    this.nextId = Math.max(saved, maxNum + 1);
     if (!this.layers.has(this.settings.currentLayer)) this.settings.currentLayer = '0';
     this.sortedCache = null;
     this.txOps = new Map();

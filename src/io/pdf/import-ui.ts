@@ -5,7 +5,7 @@ import type { App } from '../../app/app';
 import { asNew } from '../../core/entity-utils';
 import type { DrawingJSON, Entity, ImageEnt, NewEntity } from '../../core/types';
 import { type FormField, confirmDialog, formDialog, promptText } from '../../ui/dialog';
-import { escapeHtml } from '../../ui/dom';
+import { h } from '../../ui/dom';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import {
   type PdfJsLike,
@@ -186,7 +186,7 @@ export async function importOptionsDialog(pdf: PDFDocumentProxy, fileName: strin
     pageInfos.push(`page ${n}: ${last.paper}`);
   }
   const fields: FormField[] = [
-    { key: 'info', type: 'info', label: `<b>${escapeHtml(fileName)}</b> — ${n} page${n === 1 ? '' : 's'}. ${escapeHtml(pageInfos.join('; '))}.` },
+    { key: 'info', type: 'info', label: h('span', null, h('b', null, fileName), ` — ${n} page${n === 1 ? '' : 's'}. ${pageInfos.join('; ')}.`) },
     { key: 'page', label: `Page (1–${n})`, type: 'number', value: 1, min: 1, max: n, step: 1 },
     ...importOptionFields(prefs, opts.scale ?? 1),
   ];
@@ -324,7 +324,7 @@ export async function pdfUnderlayFromFile(app: App, file: File): Promise<{ asset
     const r = await formDialog(
       'Attach PDF Underlay',
       [
-        { key: 'info', type: 'info', label: `<b>${escapeHtml(file.name)}</b> — ${n} page${n === 1 ? '' : 's'}. Page 1: ${escapeHtml(info.paper)}.` },
+        { key: 'info', type: 'info', label: h('span', null, h('b', null, file.name), ` — ${n} page${n === 1 ? '' : 's'}. Page 1: ${info.paper}.`) },
         { key: 'page', label: `Page (1–${n})`, type: 'number', value: 1, min: 1, max: n, step: 1 },
         { key: 'dpi', label: 'Resolution (DPI)', type: 'number', value: prefs.dpi, min: 36, max: 600, step: 1 },
         {

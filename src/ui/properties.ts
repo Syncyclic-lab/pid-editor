@@ -5,6 +5,7 @@ import { LINEWEIGHTS, STANDARD_COLORS } from '../core/colors';
 import { entityLabel } from '../core/entity-utils';
 import { arcSweep, deg, dist, polygonArea, polylineLength, rad } from '../core/geom';
 import type { Entity } from '../core/types';
+import { formDialog } from './dialog';
 import { clear, h } from './dom';
 
 const VARIES = '*VARIES*';
@@ -372,7 +373,6 @@ export class PropertiesPanel {
     const addBtn = h('button', {
       class: 'btn small',
       onclick: async () => {
-        const { formDialog } = await import('./dialog');
         const r = await formDialog('Add data field', [
           { key: 'k', label: 'Field name', type: 'text', placeholder: 'e.g. Service' },
           { key: 'v', label: 'Value', type: 'text' },

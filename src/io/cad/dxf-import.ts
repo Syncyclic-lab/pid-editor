@@ -456,8 +456,9 @@ class DxfImporter {
       const recs: [DxfRecord, DxfRecord[]][] = [];
       const end = this.readEntityList(rr, new Set(['ENDBLK', 'ENDSEC', 'EOF']), (r, kids) => recs.push([r, kids]));
       const up = name.toUpperCase();
-      if (up === '*MODEL_SPACE' || up === '$MODEL_SPACE') this.blockModelRecs.push(...recs);
-      else if (up === '*PAPER_SPACE' || up === '$PAPER_SPACE') this.blockPaperRecs.push(...recs);
+      // no spread: a layout can hold more records than a call takes arguments
+      if (up === '*MODEL_SPACE' || up === '$MODEL_SPACE') for (const r of recs) this.blockModelRecs.push(r);
+      else if (up === '*PAPER_SPACE' || up === '$PAPER_SPACE') for (const r of recs) this.blockPaperRecs.push(r);
       else if (/^\*PAPER_SPACE\d+$/.test(up)) {
         /* other layouts: not imported */
       } else if (name) {

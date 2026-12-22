@@ -4,6 +4,7 @@ import type { CommandContext, CommandDef } from '../../app/commands';
 import type { Vec2 } from '../../core/geom';
 import type { AttribVal, Entity, NewEntity, PolylineEnt } from '../../core/types';
 import { formDialog } from '../../ui/dialog';
+import { h } from '../../ui/dom';
 import { EXPLODABLE, explodeEntity } from './geo/explode';
 import { joinEntities } from './geo/join';
 import { ALL_MATCH, type MatchSettings, matchProps } from './geo/matchprop';
@@ -409,13 +410,13 @@ const OVERKILL: CommandDef = {
       'Delete Duplicate Objects',
       [
         { key: 'tol', label: 'Tolerance', type: 'number', value: ok.tol, min: 0, help: 'Objects within this distance are considered equal.' },
-        { key: 'h1', label: '<b>Ignore object property</b>', type: 'info' },
+        { key: 'h1', label: h('b', null, 'Ignore object property'), type: 'info' },
         { key: 'layer', label: 'Layer', type: 'checkbox', value: ok.layer },
         { key: 'color', label: 'Color', type: 'checkbox', value: ok.color },
         { key: 'linetype', label: 'Linetype', type: 'checkbox', value: ok.linetype },
         { key: 'lineweight', label: 'Lineweight', type: 'checkbox', value: ok.lineweight },
         { key: 'ltscale', label: 'Linetype scale', type: 'checkbox', value: ok.ltscale },
-        { key: 'h2', label: '<b>Options</b>', type: 'info' },
+        { key: 'h2', label: h('b', null, 'Options'), type: 'info' },
         { key: 'optimize', label: 'Optimize segments within polylines', type: 'checkbox', value: ok.optimize },
         { key: 'partial', label: 'Combine co-linear objects that partially overlap', type: 'checkbox', value: ok.partial },
         { key: 'endToEnd', label: 'Combine co-linear objects when aligned end to end', type: 'checkbox', value: ok.endToEnd },
