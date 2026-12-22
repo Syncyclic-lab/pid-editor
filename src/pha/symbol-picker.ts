@@ -9,7 +9,8 @@ import { getPrefs, refKey } from '../pid/library/store';
 import { shortLabel } from '../pid/library/symbols';
 import { thumbSvg } from '../pid/library/thumbs';
 import { h } from '../ui/dom';
-import { matches } from './redline-symbol';
+import { isRedline } from './context';
+import { SIZES, matches, sizeFromCircles } from './redline-symbol';
 
 export interface Family {
   cmd: string;
@@ -19,9 +20,18 @@ export interface Family {
   kinds: PidKind[];
 }
 
-/** Kept while the page is open: drawings of one job share their symbol size. */
-export const pickerState = { size: 1, tag: '' };
-const SIZES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+/** Kept while the page is open. Size 0: like the drawing's own symbols. */
+export const pickerState = { size: 0, tag: '' };
+
+export function drawingSize(app: App): number {
+  const unit = app.doc.settings.symbolScale || 1;
+  const radii: number[] = [];
+  for (const e of app.doc.entities.values()) {
+    if (isRedline(e)) continue;
+    for (const p of app.scene.prims(e)) if (p.k === 'arc' && p.full) radii.push(p.r / unit);
+  }
+  return sizeFromCircles(radii);
+}
 
 /** Symbols of a family: recently used first, then the catalogue, My Library and the drawing's own blocks. */
 export function familyItems(app: App, f: Family): PickItem[] {
@@ -41,19 +51,21 @@ export function findItem(app: App, f: Family, text: string): PickItem | undefine
   return exact ?? [...familyItems(app, f), ...all].find((i) => matches(i.def, t));
 }
 
+const percent = (s: number) => `${Math.round(s * 100)}%`;
+
 /** Show the palette; returns what closes it. */
 export function openPicker(app: App, f: Family): () => void {
   const search = h('input', { type: 'search', class: 'rls-search', placeholder: 'Search all symbols', spellcheck: false });
   const tag = h('input', { type: 'text', class: 'rls-tag', placeholder: 'e.g. HV-2205', value: pickerState.tag, spellcheck: false });
-  const size = h('select', { class: 'rls-size' }, SIZES.map((s) => h('option', { value: String(s) }, `${s * 100}%`)));
-  size.value = String(SIZES.includes(pickerState.size) ? pickerState.size : 1);
+  const size = h('select', { class: 'rls-size' }, h('option', { value: '0' }, `Auto (${percent(drawingSize(app))})`), SIZES.map((s) => h('option', { value: String(s) }, percent(s))));
+  size.value = String(pickerState.size);
   const grid = h('div', { class: 'rls-grid' });
   const el = h(
     'div',
     { class: 'rls-picker', role: 'dialog', 'aria-label': `Pick a ${f.what}` },
     search,
     grid,
-    h('div', { class: 'rls-foot' }, h('label', { title: 'Shown on the first symbol you place' }, 'Tag (optional)', tag), h('label', { title: 'Size compared with the standard symbols' }, 'Size', size)),
+    h('div', { class: 'rls-foot' }, h('label', { title: 'Shown on the first symbol you place' }, 'Tag (optional)', tag), h('label', { title: 'Compared with the library symbols. Auto matches the instrument bubbles on this sheet.' }, 'Size', size)),
   );
   const pick = (key: string) => app.input.submitText(key);
   const fill = () => {

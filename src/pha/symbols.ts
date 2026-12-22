@@ -7,8 +7,8 @@ import { buildAttribs, collectDeps } from '../pid/library/logic';
 import { type PlaceOptions, type ResolvedSym, placeSymbol, resolveSym, setPlaceRedirect } from '../pid/library/place';
 import { type PhaCtx, REDLINE_LAYER, ensureLayer, isNodeGraphic, isRedline, newGroupId } from './context';
 import { PHA_ICONS } from './icons';
-import { freeName, redlineDef, tagValues } from './redline-symbol';
-import { type Family, findItem, openPicker, pickerState } from './symbol-picker';
+import { freeName, pipesAmong, redlineDef, squareUp, tagValues } from './redline-symbol';
+import { type Family, drawingSize, findItem, openPicker, pickerState } from './symbol-picker';
 import { tagCard } from './tag-card';
 import { markupData, tagGroup } from './tools';
 
@@ -29,12 +29,13 @@ async function placeRedlines(c: PhaCtx, ctx: CommandContext, sym: ResolvedSym, o
       point: o.point,
       rotDeg: o.rotDeg,
       // (the drawing's own blocks already have its size)
-      scale: o.scale ?? (sym.ref.source === 'drawing' ? 1 : pickerState.size),
+      scale: o.scale ?? (sym.ref.source === 'drawing' ? 1 : pickerState.size || drawingSize(app)),
       target: {
         layer: REDLINE_LAYER,
         source: sym.def,
         // pipes and new red lines, not highlights, clouds or note leaders
-        alignsTo: (e) => !isNodeGraphic(e) && (!isRedline(e) || e.data!['rl.kind'] === 'add'),
+        pipes: (near) => pipesAmong(near.filter((e) => !isNodeGraphic(e) && (!isRedline(e) || e.data!['rl.kind'] === 'add')), unit),
+        pipeRotation: squareUp,
         values: () => tagValues(def, tag),
         commit: (pl, values) => {
           const id = newGroupId('m');

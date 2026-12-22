@@ -134,8 +134,10 @@ export interface PlaceTarget {
   layer: string;
   /** The library definition that sym.def was made from: name, alignment and flow sense come from it. */
   source: BlockDef;
-  /** Objects a symbol may align to. */
-  alignsTo(e: Entity): boolean;
+  /** The objects near the cursor that a symbol may align to. */
+  pipes(near: Entity[]): Entity[];
+  /** Rotation to use for one taken from a pipe. */
+  pipeRotation(rot: number): number;
   values(): Record<string, string>;
   commit(pl: Placement, values: Record<string, string>): void;
 }
@@ -179,9 +181,12 @@ export async function placeSymbol(ctx: CommandContext, sym: ResolvedSym, o: Plac
 
   const near = (cur: Vec2) => {
     const ents = [...app.scene.near(cur, alignTol(app))];
-    return target ? ents.filter((e) => target.alignsTo(e)) : ents;
+    return target ? target.pipes(ents) : ents;
   };
-  const placeAt = (cur: Vec2): Placement => computePlacement(def, cur, st, near(cur), alignTol(app), mode, directional);
+  const placeAt = (cur: Vec2): Placement => {
+    const pl = computePlacement(def, cur, st, near(cur), alignTol(app), mode, directional);
+    return target && pl.aligned ? { ...pl, rot: target.pipeRotation(pl.rot) } : pl;
+  };
   const preview = (cur: Vec2): Entity[] => {
     lastCursor = cur;
     const pl = placeAt(cur);

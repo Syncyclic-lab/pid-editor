@@ -1,8 +1,9 @@
 // Red versions of library symbols, for proposing valves and equipment without changing the drawing.
 
 import type { BlockDef, Entity } from '../core/types';
-import { attdefRoles } from '../pid/library/logic';
-import { alignModeOf } from '../pid/library/symbols';
+import { dist } from '../core/geom';
+import { attdefRoles, cleanAngle } from '../pid/library/logic';
+import { alignModeOf, builtinSymbol } from '../pid/library/symbols';
 
 /** Half height (plotted mm) of the strip that hides the pipe behind an inline symbol. */
 const MASK = 1;
@@ -56,6 +57,42 @@ export function tagValues(def: BlockDef, tag: string): Record<string, string> {
     vals[r.loop.tag] = m ? m[2] ?? '' : t;
   } else if (r.tag) vals[r.tag.tag] = t;
   return vals;
+}
+
+/** Pipes among nearby linework: long strokes when there are any, else whatever is there (lettering, short stubs). */
+export function pipesAmong(near: Entity[], unitsPerMm: number): Entity[] {
+  const long = near.filter((e) => {
+    const pts = e.type === 'line' ? [e.p1, e.p2] : e.type === 'polyline' ? e.pts : [];
+    return pts.some((p, i) => i > 0 && dist(p, pts[i - 1]) >= 5 * unitsPerMm);
+  });
+  return long.length ? long : near;
+}
+
+/** Plotters draw a thick pipe as several strokes, each a little askew: within 3 degrees of square is square. */
+export function squareUp(rot: number): number {
+  const q = Math.round(rot / (Math.PI / 2)) * (Math.PI / 2);
+  return Math.abs(rot - q) <= Math.PI / 60 ? cleanAngle(q) : rot;
+}
+
+export const SIZES = [0.4, 0.5, 0.6, 0.75, 1, 1.25, 1.5, 2, 3];
+/** Radius of an instrument bubble in the library (plotted mm). */
+const BUBBLE = Math.max(...(builtinSymbol('PID_INST_FIELD')?.entities ?? []).map((e) => (e.type === 'circle' ? e.r : 0)));
+
+/**
+ * Size of the drawing's own symbols compared with the library, judged by its instrument bubbles:
+ * the most common circle of a plausible size (radii in plotted mm). 1 when there is no clear answer.
+ */
+export function sizeFromCircles(radii: number[]): number {
+  const bins = new Map<number, number[]>();
+  for (const r of radii) {
+    if (r < BUBBLE * 0.35 || r > BUBBLE * 2) continue;
+    const k = Math.round(r / (BUBBLE * 0.05));
+    bins.set(k, [...(bins.get(k) ?? []), r]);
+  }
+  const best = [...bins.values()].sort((a, b) => b.length - a.length)[0];
+  if (!best || best.length < 3) return 1;
+  const s = best[0] / BUBBLE;
+  return SIZES.reduce((a, b) => (Math.abs(b - s) < Math.abs(a - s) ? b : a));
 }
 
 /** Every word typed is somewhere in the name, description or category. */

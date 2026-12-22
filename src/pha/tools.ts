@@ -172,9 +172,9 @@ export function markupData(c: PhaCtx, kind: string, id: string): Record<string, 
 }
 
 /** Tag bubble (circle + ref) at the top-right corner of the markup. */
-function bubble(doc: Drawing, pts: Vec2[], ref: string, data: Record<string, string>): NewEntity[] {
+function bubble(doc: Drawing, pts: Vec2[], ref: string, data: Record<string, string>, size = 1): NewEntity[] {
   const b = bboxOfPts(pts);
-  const k = paper(doc, 1);
+  const k = paper(doc, size);
   const th = 2.8 * k;
   const r = Math.max(4.2 * k, (ref.length * 0.72 * 2.8 * k) / 2 + 1.4 * k);
   const c = { x: b.maxX + r * 0.6, y: b.maxY + r * 0.6 };
@@ -218,9 +218,12 @@ export function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice,
   applyTag(c, choice);
   const ents = groupEntities(doc, 'rl.id', id);
   const body = ents.filter((e) => e.data?.['rl.part'] !== 'bubble');
+  // the bubble of a symbol is as small as the symbol, on sheets with small symbols
+  const unit = paper(doc, 1);
+  const size = Math.min(1, ...body.map((e) => (e.type === 'insert' && isRedlineSymbol(e) ? Math.max(0.4, Math.abs(e.sx) / unit) : 1)));
   const pts = extent ?? body.flatMap((e) => {
     // (a symbol is small and often on a pipe: its bubble keeps clear of both)
-    const b = bboxExpand(c.app.scene.bbox(e), isRedlineSymbol(e) ? paper(doc, 2.5) : 0);
+    const b = bboxExpand(c.app.scene.bbox(e), isRedlineSymbol(e) ? paper(doc, 2.5 * size) : 0);
     return [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }];
   });
   doc.tx('Tag markup', () => {
@@ -233,7 +236,7 @@ export function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice,
         x.data = { ...data, ...(x.data?.['rl.part'] ? { 'rl.part': x.data['rl.part'] } : {}) };
       });
     }
-    if (pts.length) for (const e of bubble(doc, pts, choice.ref, data)) doc.add(e);
+    if (pts.length) for (const e of bubble(doc, pts, choice.ref, data, size)) doc.add(e);
   });
 }
 

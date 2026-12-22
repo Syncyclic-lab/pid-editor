@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BlockDef } from '../../src/core/types';
-import { freeName, matches, redlineDef, tagValues } from '../../src/pha/redline-symbol';
+import { freeName, matches, pipesAmong, redlineDef, sizeFromCircles, squareUp, tagValues } from '../../src/pha/redline-symbol';
 import { builtinSymbol } from '../../src/pid/library/symbols';
 
 const gate = builtinSymbol('PID_VALVE_GATE')!;
@@ -40,6 +40,26 @@ describe('redline symbols', () => {
     const r = redlineDef(gate, 1, 1);
     expect(freeName(new Map([[r.name, structuredClone(r)]]), r).name).toBe(r.name);
     expect(freeName(new Map([[r.name, { ...r, entities: [] }]]), r).name).toBe(`${r.name}-2`);
+  });
+
+  it('squares up a pipe plotted as skewed strokes, not a sloped one', () => {
+    expect(squareUp(0.02)).toBe(0);
+    expect(squareUp(Math.PI / 2 - 0.03)).toBe(Math.PI / 2);
+    expect(squareUp(0.2)).toBe(0.2);
+  });
+
+  it('prefers a pipe to the lettering next to it', () => {
+    const line = (id: string, x: number) => ({ id, type: 'line', layer: '0', p1: { x: 0, y: 0 }, p2: { x, y: 0 } }) as any;
+    expect(pipesAmong([line('t', 1), line('p', 30)], 1).map((e) => e.id)).toEqual(['p']);
+    expect(pipesAmong([line('t', 1)], 1).map((e) => e.id)).toEqual(['t']);
+    expect(pipesAmong([line('t', 30)], 25.4).length).toBe(1);
+  });
+
+  it('takes the symbol size from the instrument bubbles', () => {
+    const r = (bubble.entities.find((e) => e.type === 'circle') as { r: number }).r;
+    expect(sizeFromCircles([...Array(9).fill(r / 2), r, r, 0.3, 0.3, 0.3, 0.3])).toBe(0.5);
+    expect(sizeFromCircles([r / 2])).toBe(1);
+    expect(sizeFromCircles([])).toBe(1);
   });
 
   it('finds symbols by words in any order', () => {
