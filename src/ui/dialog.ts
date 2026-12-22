@@ -11,6 +11,7 @@ export interface DialogButton {
 
 export interface DialogOpts {
   title: string;
+  /** A string is shown as plain text (file, block and tag names are not trusted); pass an element for markup. */
   content: HTMLElement | string;
   buttons?: DialogButton[];
   width?: number;
@@ -30,7 +31,7 @@ export function closeAllDialogs() {
 export function openDialog(o: DialogOpts): Promise<string | null> {
   return new Promise((resolve) => {
     openCount++;
-    const body = typeof o.content === 'string' ? h('div', { class: 'dlg-text', html: o.content }) : o.content;
+    const body = typeof o.content === 'string' ? h('div', { class: 'dlg-text' }, o.content) : o.content;
     const buttons = o.buttons ?? [{ label: 'OK', value: 'ok', primary: true }];
     let done = false;
     const close = async (v: string | null) => {
@@ -86,7 +87,8 @@ export type FieldType = 'text' | 'number' | 'select' | 'checkbox' | 'textarea' |
 
 export interface FormField {
   key: string;
-  label: string;
+  /** Strings are plain text. An info row can hold markup as an element. */
+  label: string | HTMLElement;
   type: FieldType;
   value?: any;
   options?: { label: string; value: string }[];
@@ -108,7 +110,7 @@ export async function formDialog(
   const rows = fields.map((f) => {
     let input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null = null;
     if (f.type === 'info') {
-      return h('div', { class: 'form-info', html: f.label });
+      return h('div', { class: 'form-info' }, f.label);
     }
     if (f.type === 'select') {
       const s = h('select', null, (f.options ?? []).map((o) => h('option', { value: o.value }, o.label)));
@@ -142,7 +144,7 @@ export async function formDialog(
       f.help ? h('div', { class: 'form-help' }, f.help) : null,
     );
   });
-  const content = h('div', { class: 'form' }, opts.intro ? h('p', { class: 'form-intro', html: opts.intro }) : null, rows);
+  const content = h('div', { class: 'form' }, opts.intro ? h('p', { class: 'form-intro' }, opts.intro) : null, rows);
   const r = await openDialog({
     title,
     content,

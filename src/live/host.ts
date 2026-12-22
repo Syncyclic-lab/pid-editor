@@ -206,6 +206,8 @@ export function installLiveHost(app: App, shell: Shell) {
       try {
         const link = newLiveLink();
         const t = await openTransport(link);
+        // viewers follow the peer named in the link, so another viewer cannot take over the session
+        link.host = await t.self();
         s = new HostSession(app, t, link);
         session = s;
         s.onViewers = () => updBadge();

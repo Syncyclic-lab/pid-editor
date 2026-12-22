@@ -12,7 +12,7 @@ import { CancelError, type CommandContext } from '../../app/commands';
 import { type Vec2, bboxIsEmpty, deg, rad } from '../../core/geom';
 import type { Entity } from '../../core/types';
 import { confirmDialog, formDialog, pickFile } from '../../ui/dialog';
-import { escapeHtml } from '../../ui/dom';
+import { h } from '../../ui/dom';
 import type { Shell } from '../../ui/shell';
 import './cad.css';
 import type { DxfVersion } from './dxf-export';
@@ -106,7 +106,16 @@ async function insertDialog(app: App, r: DxfImportResult, fileName: string): Pro
     [
       {
         key: 'info',
-        label: `<div class="cad-io-note"><b>${n}</b> objects, <b>${r.json.blocks.length}</b> block definitions, ${r.json.layers.length} layers · ${escapeHtml(r.versionName)}<br>Source units: ${escapeHtml(r.units.units)} (${escapeHtml(r.units.how)})</div>`,
+        label: h(
+          'div',
+          { class: 'cad-io-note' },
+          h('b', null, n),
+          ' objects, ',
+          h('b', null, r.json.blocks.length),
+          ` block definitions, ${r.json.layers.length} layers · ${r.versionName}`,
+          h('br'),
+          `Source units: ${r.units.units} (${r.units.how})`,
+        ),
         type: 'info',
       },
       {
@@ -284,8 +293,11 @@ async function exportOptions(app: App): Promise<{ version: DxfVersion; wipeouts:
       },
       {
         key: 'note',
-        label:
-          '<div class="cad-io-note">Flow arrows are written as SOLIDs, dimensions with their *D blocks, data fields as XDATA (PIDSTUDIO) so the file re-imports losslessly. Raster images are not embedded.</div>',
+        label: h(
+          'div',
+          { class: 'cad-io-note' },
+          'Flow arrows are written as SOLIDs, dimensions with their *D blocks, data fields as XDATA (PIDSTUDIO) so the file re-imports losslessly. Raster images are not embedded.',
+        ),
         type: 'info',
       },
     ],
@@ -441,7 +453,7 @@ async function openWithSpaceChoice(ctx: CommandContext, f: File) {
     const c = await formDialog(
       `Open ${f.name}`,
       [
-        { key: 'info', type: 'info', label: `<div class="cad-io-note">Model space: <b>${r.modelCount}</b> objects · Layout (paper space): <b>${r.paperCount}</b> objects</div>` },
+        { key: 'info', type: 'info', label: h('div', { class: 'cad-io-note' }, 'Model space: ', h('b', null, r.modelCount), ' objects · Layout (paper space): ', h('b', null, r.paperCount), ' objects') },
         {
           key: 'space',
           label: 'Import',

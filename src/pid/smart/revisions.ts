@@ -295,7 +295,7 @@ function installOverlay(app: App) {
         if (!e) continue;
         const bb = app.scene.bbox(e);
         if (bboxIsEmpty(bb) || !bboxIntersects(bb, vis)) continue;
-        out.push(...app.scene.prims(e));
+        for (const p of app.scene.prims(e)) out.push(p);
         frames.push({ box: bb, color: COLORS[kind] });
       }
       return out;
@@ -305,7 +305,7 @@ function installOverlay(app: App) {
       const p = ghostPrims(doc, b, id);
       const bb = primsBBox(p);
       if (bboxIsEmpty(bb) || !bboxIntersects(bb, vis)) continue;
-      ghosts.push(...p);
+      for (const q of p) ghosts.push(q);
       frames.push({ box: bb, color: COLORS.deleted });
     }
     draw(ghosts, COLORS.deleted, true);

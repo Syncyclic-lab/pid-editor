@@ -79,7 +79,7 @@ try {
     const dlg = await __t.dialog();
     return dlg?.querySelector('.live-url')?.value;
   });
-  check(/#live=[\w-]+\.[\w-]+$/.test(url ?? ''), 'Share live (PHA Update toolbar) shows a live link: ' + url);
+  check(/#live=[\w-]+\.[\w-]+\.[\w-]+$/.test(url ?? ''), 'Share live (PHA Update toolbar) shows a live link: ' + url);
   const badge = await host.evaluate(() => !document.querySelector('.live-badge').hidden && document.querySelector('.live-badge').textContent);
   check(/LIVE/.test(badge || ''), 'status bar shows the LIVE badge: ' + badge);
 
@@ -209,6 +209,22 @@ try {
   const caught = await viewer.evaluate((n) => __t.until(() => app.doc.entities.size === n), hostN2);
   const known = await host.evaluate(() => window.liveHost.session.viewers.size);
   check(missed && caught && known >= 1, `a viewer missed by the host recovers with a snapshot request (${known} viewer(s) known)`);
+
+  // another peer with the link cannot replace the drawing, change it or end the session
+  if (!NET) {
+    await v2.evaluate((hash) => {
+      const [room, key] = hash.replace('#live=', '').split('.');
+      const ch = new BroadcastChannel(`pid-live-${room}.${key}`);
+      const send = (msg) => ch.postMessage({ from: 'intruder', kind: 'msg', msg: { v: 1, ...msg } });
+      const doc = app.doc.snapshotJSON();
+      send({ t: 'full', title: 'Taken over', doc: { ...doc, assets: {}, entities: [] } });
+      send({ t: 'ops', patch: { removed: [...app.doc.entities.keys()] } });
+      send({ t: 'bye' });
+    }, new URL(url).hash);
+    await viewer.waitForTimeout(500);
+    const kept = await viewer.evaluate(() => ({ n: app.doc.entities.size, host: window.liveViewer.hostId, banner: document.querySelector('.live-banner').textContent }));
+    check(kept.n === hostN2 && kept.host !== 'intruder' && !/Taken over|ended/.test(kept.banner), `another peer cannot take over the session (${JSON.stringify(kept)})`);
+  }
 
   // stop sharing: viewers are told the session ended
   await host.evaluate(() => window.liveHost.stop());
