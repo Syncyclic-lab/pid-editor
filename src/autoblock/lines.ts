@@ -36,6 +36,37 @@ const median = (v: number[]) => v.slice().sort((x, y) => x - y)[v.length >> 1];
 /** A circle, whole or in arcs. */
 const circleOf = (it: Item) => it.circle ?? (it.e.type === 'circle' ? { c: it.e.c, r: it.e.r } : null);
 
+/** Points in square cells: many thousands of ends, each asked for its neighbours. */
+class Points {
+  private cells = new Map<number, number[]>();
+  constructor(
+    private pts: Vec2[],
+    private cell: number,
+  ) {
+    pts.forEach((p, k) => {
+      const key = this.key(Math.floor(p.x / cell), Math.floor(p.y / cell));
+      const at = this.cells.get(key);
+      if (at) at.push(k);
+      else this.cells.set(key, [k]);
+    });
+  }
+  private key(i: number, j: number) {
+    return i * 4194304 + j;
+  }
+  /** The points in a box, `pad` wider all round. */
+  in(b: BBox, pad: number): number[] {
+    const out: number[] = [];
+    const [x0, x1, y0, y1] = [b.minX - pad, b.maxX + pad, b.minY - pad, b.maxY + pad];
+    for (let i = Math.floor(x0 / this.cell); i <= Math.floor(x1 / this.cell); i++)
+      for (let j = Math.floor(y0 / this.cell); j <= Math.floor(y1 / this.cell); j++)
+        for (const k of this.cells.get(this.key(i, j)) ?? []) {
+          const p = this.pts[k];
+          if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) out.push(k);
+        }
+    return out;
+  }
+}
+
 interface Link {
   /** End it leads to: 2 x piece + 0 / 1. */
   to: number;
@@ -48,17 +79,18 @@ interface Link {
 
 export function joinLines(items: Item[], unit: number): JoinedLine[] {
   const eps = 0.06 * unit;
-  const all = new Grid(5 * unit);
+  const all = new Grid(2 * unit);
   items.forEach((it, k) => {
     if (it.kind !== 'text') all.add(k, it.box);
   });
-  const near = (p: Vec2, r: number) => [...all.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, r)].map((k) => items[k]);
+  const near = (p: Vec2, r: number) => [...all.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, r)].map((k) => items[k]).filter(({ box: b }) => b.minX <= p.x + r && b.maxX >= p.x - r && b.minY <= p.y + r && b.maxY >= p.y - r);
   const plain = items.filter((it) => (it.e.type === 'line' || it.e.type === 'polyline') && it.kind === 'open' && it.curves.length <= 6 && it.curves.every((c) => c.k === 'seg') && it.len > 0.15 * unit && /^(|BYLAYER|CONTINUOUS)$/i.test(it.e.linetype ?? ''));
   const look = (it: Item) => `${it.e.layer}|${it.e.color ?? ''}|${it.e.lineweight ?? ''}`;
   const marks = items.filter((it) => {
     const c = circleOf(it);
     return !!c && c.r >= MARK_R[0] * unit && c.r <= MARK_R[1] * unit;
   });
+  const markSet = new Set(marks);
   const markGrid = new Grid(5 * unit);
   marks.forEach((m, k) => markGrid.add(k, m.box));
   const bubbles = items.flatMap((it) => {
@@ -68,7 +100,8 @@ export function joinLines(items: Item[], unit: number): JoinedLine[] {
 
   // the short slanted strokes across a pneumatic line
   const slashes = plain.filter((it) => it.straight === 'd' && it.len >= 0.6 * unit && it.len <= 3 * unit);
-  const slashGrid = new Grid(5 * unit);
+  const slashSet = new Set(slashes);
+  const slashGrid = new Grid(2 * unit);
   slashes.forEach((s, k) => slashGrid.add(k, s.box));
   const across = (it: Item) =>
     it.curves.flatMap((c) => {
@@ -81,7 +114,7 @@ export function joinLines(items: Item[], unit: number): JoinedLine[] {
       });
     });
 
-  const strokes = new Set(plain.filter((it) => !slashes.includes(it)).flatMap(across));
+  const strokes = new Set(plain.filter((it) => !slashSet.has(it)).flatMap(across));
   // a signal ends at a bubble or on top of a diaphragm
   const atInstrument = (p: Vec2) =>
     bubbles.some((c) => Math.abs(dist(p, c.c) - c.r) <= 4 * eps) ||
@@ -103,24 +136,26 @@ export function joinLines(items: Item[], unit: number): JoinedLine[] {
       const d = dist(p, q);
       return { x: (p.x - q.x) / d, y: (p.y - q.y) / d };
     });
-    const grid = new Grid(5 * unit);
-    ends.forEach((p, k) => grid.add(k, { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }));
-    const at = (p: Vec2, r: number) => [...grid.query({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, r)].filter((k) => dist(ends[k], p) <= r);
+    const grid = new Points(ends, unit);
+    const at = (p: Vec2, r: number) => grid.in({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, r).filter((k) => dist(ends[k], p) <= r);
     // an end where nothing else is drawn (but the circle that follows it)
-    const free = ends.map((p, k) => !near(p, eps).some((it) => it !== pieces[k >> 1] && !marks.includes(it) && !aside.has(it) && it.curves.some((c) => distPointCurve(p, c) <= eps)));
+    const freeAt: (boolean | undefined)[] = [];
+    const free = (k: number) => (freeAt[k] ??= !near(ends[k], eps).some((it) => it !== pieces[k >> 1] && !markSet.has(it) && !aside.has(it) && it.curves.some((c) => distPointCurve(ends[k], c) <= eps)));
     const link: (Link | undefined)[] = ends.map(() => undefined);
     const pairs: { a: number; b: number; gap: number; mark?: Item[]; over?: boolean }[] = [];
     ends.forEach((p, a) => {
-      if (!free[a]) return;
-      for (const b of at(p, GAP_OVER * unit)) {
-        if (b <= a || a >> 1 === b >> 1 || !free[b] || look(pieces[a >> 1]) !== look(pieces[b >> 1])) continue;
+      // straight ahead
+      const far = { x: p.x + dir[a].x * GAP_OVER * unit, y: p.y + dir[a].y * GAP_OVER * unit };
+      const ahead = { minX: Math.min(p.x, far.x), minY: Math.min(p.y, far.y), maxX: Math.max(p.x, far.x), maxY: Math.max(p.y, far.y) };
+      for (const b of grid.in(ahead, 0.3 * unit)) {
+        if (b <= a || a >> 1 === b >> 1 || look(pieces[a >> 1]) !== look(pieces[b >> 1])) continue;
         const q = ends[b];
         const gap = dist(p, q);
-        if (gap < GAP[0] * unit) continue;
+        if (gap < GAP[0] * unit || gap > GAP_OVER * unit) continue;
         const u = { x: (q.x - p.x) / gap, y: (q.y - p.y) / gap };
         const off = (d: Vec2) => Math.abs(d.x * u.y - d.y * u.x);
         // in line, facing each other
-        if (off(dir[a]) > 0.05 || off(dir[b]) > 0.05 || dir[a].x * u.x + dir[a].y * u.y < 0 || dir[b].x * u.x + dir[b].y * u.y > 0) continue;
+        if (off(dir[a]) > 0.05 || off(dir[b]) > 0.05 || dir[a].x * u.x + dir[a].y * u.y < 0 || dir[b].x * u.x + dir[b].y * u.y > 0 || !free(a) || !free(b)) continue;
         let mark: Item[] | undefined;
         const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
         const over = near(m, gap / 2).some((it) => it.kind !== 'text' && it !== pieces[a >> 1] && it !== pieces[b >> 1] && it.curves.some((c) => distPointCurve(m, c) <= 0.35 * gap));
@@ -241,11 +276,12 @@ export function joinLines(items: Item[], unit: number): JoinedLine[] {
       out.push({ path: { pts, linetype, ltscale }, used });
     }
   };
-  pass(plain, 'data');
-  pass(
-    plain.filter((it) => !taken.has(it) && !slashes.includes(it)),
-    'pneumatic',
-  );
+  if (marks.length > 1) pass(plain, 'data');
+  if (strokes.size > 1)
+    pass(
+      plain.filter((it) => !taken.has(it) && !slashSet.has(it)),
+      'pneumatic',
+    );
   pass(
     plain.filter((it) => !taken.has(it) && it.len <= DASH_MAX * unit),
     'dashed',
