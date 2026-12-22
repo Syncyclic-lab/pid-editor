@@ -199,10 +199,36 @@ export class PropertiesPanel {
     this.header = h('div', { class: 'pp-head' });
     this.body = h('div', { class: 'pp-body' });
     this.el = h('div', { class: 'props' }, this.header, this.body);
+    this.installEscape();
     app.on('selection', () => this.schedule());
     app.doc.on('change', () => this.schedule());
     app.on('command-end', () => this.schedule());
     this.render();
+  }
+
+  /** Escape leaves the field: it takes back what was typed there, or else does what it does on the drawing. */
+  private installEscape() {
+    type TextField = HTMLInputElement | HTMLTextAreaElement;
+    const isText = (t: EventTarget | null): t is TextField => t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && t.type === 'text');
+    let entered = '';
+    this.el.addEventListener('focusin', (e) => {
+      if (isText(e.target)) entered = e.target.value;
+    });
+    // capture: the fields keep their keys from the global shortcuts
+    this.el.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key !== 'Escape' || e.isComposing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const t = e.target;
+        const typed = isText(t) && t.value !== entered;
+        if (typed) t.value = entered;
+        this.app.renderer.over.focus();
+        if (!typed) this.app.escape();
+      },
+      true,
+    );
   }
 
   private schedule() {
