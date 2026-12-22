@@ -348,6 +348,65 @@ export function groupedSymbols(getBlock: (n: string) => BlockDef | undefined, e:
   });
 }
 
+/** The next name of a kind: GROUP-1, GROUP-2. */
+export function freeGroupName(doc: Pick<Drawing, 'blocks'>, stem: string): string {
+  const taken = new Set([...doc.blocks.keys()].map((n) => n.toUpperCase()));
+  let n = 1;
+  while (taken.has(`${stem}-${n}`.toUpperCase())) n++;
+  return `${stem}-${n}`;
+}
+
+/**
+ * The definition this group may change: its own, or a copy under a new name when other groups look
+ * like it, or when it is a symbol that will be placed again.
+ */
+export function ownDefinition(doc: Pick<Drawing, 'blocks' | 'entities'>, ins: InsertEnt, def: BlockDef): BlockDef {
+  let uses = 0;
+  const count = (e: Entity) => e.type === 'insert' && e.block === def.name && uses++;
+  for (const e of doc.entities.values()) if (e.id !== ins.id) count(e);
+  for (const b of doc.blocks.values()) b.entities.forEach(count);
+  if (def.auto && !uses) return def;
+  return { ...def, name: freeGroupName(doc, def.name.replace(/-\d+$/, '')), auto: true };
+}
+
+/** An attribute of a symbol inside a group. `key` says where it is: the ids on the way in, then the tag. */
+export interface InnerAttrib {
+  key: string;
+  attrib: AttribVal;
+  /** The symbol it belongs to. */
+  of: BlockDef;
+}
+
+export function innerAttribs(getBlock: (n: string) => BlockDef | undefined, e: InsertEnt, path = '', depth = 0): InnerAttrib[] {
+  return (getBlock(e.block)?.entities ?? []).flatMap((x) => {
+    const of = x.type === 'insert' && x.data?.[GROUPED] && depth < 8 ? getBlock(x.block) : undefined;
+    if (x.type !== 'insert' || !of) return [];
+    const at = `${path}${x.id}|`;
+    const own = x.attribs.filter((a) => !of.attdefs.some((d) => d.tag === a.tag && d.constant));
+    return [...own.map((attrib) => ({ key: at + attrib.tag, attrib, of })), ...innerAttribs(getBlock, x, at, depth + 1)];
+  });
+}
+
+/** Set attributes of symbols inside a group (by key), in this group only. Call inside a transaction. */
+export function setInnerAttribs(doc: Drawing, ins: InsertEnt, values: Record<string, string>): InsertEnt {
+  const def = doc.blocks.get(ins.block);
+  const keys = Object.keys(values).filter((k) => k.includes('|'));
+  if (!def || !keys.length) return ins;
+  const own = ownDefinition(doc, ins, def);
+  doc.setBlock(own); // takes the name before the ones inside look for theirs
+  const entities = def.entities.map((x) => {
+    const mine = keys.filter((k) => k.startsWith(x.id + '|')).map((k) => [k.slice(x.id.length + 1), values[k]]);
+    if (x.type !== 'insert' || !mine.length) return x;
+    const v = Object.fromEntries(mine);
+    return { ...setInnerAttribs(doc, x, v), attribs: x.attribs.map((a) => ({ ...a, value: v[a.tag] ?? a.value })) };
+  });
+  doc.setBlock({ ...own, entities });
+  return { ...ins, block: own.name };
+}
+
+/** Has words that can be edited, itself or in the symbols that were put in it. */
+export const hasAttribs = (getBlock: (n: string) => BlockDef | undefined, e: InsertEnt): boolean => e.attribs.length > 0 || innerAttribs(getBlock, e).length > 0;
+
 // ------------------------------------------------------------------ tag numbering
 
 const TAG_RE = /^\s*([A-Za-z]{1,8})\s*-?\s*(\d{1,7})/;

@@ -1,4 +1,4 @@
-// Browser test: Add and Remove on a group, by mouse and by touch.
+// Browser test: Create Group, and Add and Remove on a group, by mouse and by touch.
 // Run: node tests/autoblock/e2e-groups.mjs (server at APP_URL or http://localhost:5173/). SHOTS=<dir> saves pictures.
 import { clickWorld, closeApp, openApp, worldToClient } from '../../scripts/e2e-helpers.mjs';
 
@@ -173,6 +173,75 @@ const hint = (page) => page.textContent('.hint-text');
 }
 
 {
+  console.log('create');
+  const { browser, page, errors } = await openApp();
+  const ids = await setup(page);
+  const box = async (a, b) => {
+    const [p, q] = [await worldToClient(page, a), await worldToClient(page, b)];
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await page.mouse.move(q.x, q.y, { steps: 5 });
+    await page.mouse.up();
+    await settle(page);
+  };
+  const picked = async () => (await state(page, '')).selected;
+  await box({ x: 25, y: 160 }, { x: 145, y: 70 });
+  check((await picked()).length === 4 && (await page.textContent('.ctxbar')).includes('Group'), 'several picked things offer Group', await page.textContent('.ctxbar'));
+  await shot(page, '6-group-button');
+  await page.click('.ctxbar [data-act=GROUP]');
+  await settle(page);
+  let id = (await picked())[0];
+  let s = await state(page, id);
+  check(s.n === 2 && s.block === 'GROUP-1' && s.attribs.join() === 'TAG=P-101' && s.parts === 3, 'one click makes a group, its text an attribute', s);
+
+  await page.click('.ctxbar [data-act=TEXTEDIT]');
+  await page.waitForSelector('.pidlib-att');
+  await shot(page, '7-edit');
+  const inputs = page.locator('.pidlib-att input[type=text]');
+  check((await inputs.count()) === 2, 'the text and the tag of the valve inside can both be edited', await inputs.count());
+  await inputs.nth(0).fill('P-205');
+  await inputs.nth(1).fill('HV-9');
+  await page.click('button:has-text("OK"):visible');
+  await settle(page);
+  s = await state(page, id);
+  const shown = await page.evaluate((id) => window.app.scene.prims(window.app.doc.get(id)).filter((p) => p.k === 'text').map((p) => p.text).sort(), id);
+  check(shown.join() === 'HV-9,P-205', 'and both change on the sheet', shown);
+
+  // text written in the opened group
+  await page.keyboard.press('Escape');
+  await page.evaluate((id) => (window.app.select([id], false), void window.app.run('BEDIT')), id);
+  await settle(page);
+  await page.keyboard.press('t');
+  await settle(page);
+  await clickWorld(page, { x: 60, y: 60 });
+  await settle(page);
+  await page.keyboard.type('IN EDIT');
+  await page.keyboard.press('Enter');
+  await settle(page);
+  await page.click('.ab-banner button:has-text("Save group")');
+  await settle(page);
+  s = await state(page, id);
+  check(s.attribs.includes('TEXT1=IN EDIT'), 'text written in Edit Group can be edited too', s);
+
+  // by keyboard, starting with nothing picked
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+g');
+  await settle(page);
+  check(/^Click what belongs together/.test(await hint(page)), 'without a selection it asks what to group', await hint(page));
+  await clickWorld(page, { x: 230, y: 122 });
+  await settle(page);
+  await page.click('.hint .done');
+  await settle(page);
+  s = await state(page, (await picked())[0]);
+  check(s.block === 'GROUP-2' && s.n === 2, 'Done makes the group', s);
+  await page.keyboard.press('Control+z');
+  await settle(page);
+  check((await state(page, ids.twin)).block === 'PUMP-1', 'one undo takes it apart again');
+  check(!errors.length, 'no errors', errors);
+  await closeApp(browser);
+}
+
+{
   console.log('touch');
   const { browser, page, errors } = await openApp({ page: { viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true } });
   const ids = await setup(page);
@@ -200,6 +269,13 @@ const hint = (page) => page.textContent('.hint-text');
   await settle(page);
   s = await state(page, ids.pump);
   check(s.parts === 3 && !s.attribs.length && s.n === 5, 'taps remove', s);
+  await tap({ x: 80, y: 122 });
+  await page.tap('.ctx-btn[data-act=PICKMORE]');
+  await tap({ x: 72, y: 142 });
+  await page.tap('.ctxbar [data-act=GROUP]');
+  await settle(page);
+  s = await page.evaluate(() => window.app.selectedEntities().map((e) => `${e.block} ${e.attribs.map((a) => a.value)}`));
+  check(s.join() === 'GROUP-1 P-101', 'Pick more, then Group', s);
   const wide = await page.evaluate(() => [...document.querySelectorAll('.ctxbar, .hint')].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth + 1));
   check(wide, 'the buttons fit on the screen');
   check(!errors.length, 'no errors', errors);

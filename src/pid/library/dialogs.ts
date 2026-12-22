@@ -47,7 +47,7 @@ export async function attributeDialog(def: BlockDef, values: Record<string, stri
         if (li && !loopTouched) li.value = o.loopFor!(inp.value);
       });
     }
-    const cells: HTMLElement[] = [h('label', { class: 'pidlib-att-label', title: ad.tag }, h('span', null, ad.prompt || ad.tag), h('small', null, ad.tag)), inp];
+    const cells: HTMLElement[] = [h('label', { class: 'pidlib-att-label', title: ad.tag }, h('span', null, ad.prompt || ad.tag), h('small', null, ad.tag.split('|').pop())), inp];
     if (o.enhanced) {
       const hi = h('input', { type: 'number', step: '0.1', min: '0.1', value: String(o.heights?.[ad.tag] ?? (ad as AttDef).height ?? 2.5), class: 'pidlib-att-h', title: 'Text height' });
       const iv = h('input', { type: 'checkbox', title: 'Invisible' });

@@ -5,6 +5,7 @@ import { pivotOf, scaleAbout, turnAbout } from '../app/box-grips';
 import { transformEntity } from '../core/entity-utils';
 import { type BBox, type Vec2, bboxUnion, matMul, matRotate, matScale, matTranslate } from '../core/geom';
 import type { Entity } from '../core/types';
+import { hasAttribs } from '../pid/library/logic';
 import { h, svgIcon } from './dom';
 import { duplicate } from './keyboard';
 import { TOOL_ICONS } from './tool-icons';
@@ -60,7 +61,7 @@ export class ContextBar {
     const red = new Set(ents.map((e) => e.data?.['rl.id']));
     const markup = red.size === 1 && !red.has(undefined);
     const out: Action[] = [];
-    const words = one && (text(one) || (one.type === 'insert' && one.attribs.length > 0)) ? one : markup ? ents.find((e) => e.data!['rl.kind'] === 'note' && text(e)) : undefined;
+    const words = one && (text(one) || (one.type === 'insert' && hasAttribs((n) => app.doc.blocks.get(n), one))) ? one : markup ? ents.find((e) => e.data!['rl.kind'] === 'note' && text(e)) : undefined;
     if (words) out.push({ label: words.type === 'insert' ? 'Edit tag' : 'Edit text', icon: TOOL_ICONS.text, cmd: 'TEXTEDIT', text: true, run: () => void app.editEntity(words) });
     if (symbols.length || ents.every(text)) {
       out.push({ label: 'Turn', icon: TOOL_ICONS.turn, cmd: 'ROTATE', run: () => {
@@ -81,6 +82,9 @@ export class ContextBar {
       out.push({ label: 'Smaller', icon: TOOL_ICONS.smaller, cmd: 'SCALE', run: size(1 / 1.15) }, { label: 'Bigger', icon: TOOL_ICONS.bigger, cmd: 'SCALE', run: size(1.15) });
     }
     if (one?.type === 'insert' && !markup && app.doc.blocks.get(one.block)?.pid?.gap) out.push({ label: 'Remove and join pipe', icon: TOOL_ICONS.join, cmd: 'HEAL' });
+    // (what belongs to the PHA register cannot be in a group)
+    const pha = ents.some((e) => Object.keys(e.data ?? {}).some((k) => /^(rl|pha)\./.test(k)));
+    if (ents.length > 1 && !pha) out.push({ label: 'Create group', icon: TOOL_ICONS.group, cmd: 'GROUP', text: 'Group' });
     if (one?.type === 'insert' && !markup)
       out.push({ label: 'Add to group', icon: TOOL_ICONS.groupAdd, cmd: 'GROUPADD', text: 'Add' }, { label: 'Remove from group', icon: TOOL_ICONS.groupRemove, cmd: 'GROUPREMOVE', text: 'Remove' });
     if (markup) out.push({ label: ents[0].data!['rl.ref'] ?? 'Link', icon: TOOL_ICONS.link, cmd: 'RLTAG', text: true });

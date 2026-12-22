@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { addToGroup, closeOpenGroups, groupParts, ownDefinition, removeFromGroup } from '../../src/autoblock/group';
+import { addToGroup, closeOpenGroups, groupParts, makeGroup, removeFromGroup } from '../../src/autoblock/group';
 import { Drawing } from '../../src/core/document';
 import type { BlockDef, Entity, InsertEnt, LineEnt, TextEnt } from '../../src/core/types';
-import { groupedSymbols, usedTagNumbers } from '../../src/pid/library/logic';
+import { groupedSymbols, innerAttribs, ownDefinition, setInnerAttribs, usedTagNumbers } from '../../src/pid/library/logic';
 import { flattenRoot } from '../../src/render/flatten';
 
 const line = (id: string, x1: number, y1: number, x2: number, y2: number): LineEnt => ({ id, type: 'line', layer: 'VALVES', p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
@@ -108,5 +108,58 @@ describe('groups', () => {
     const g = ins('G');
     const parts = groupParts(g, def).map((p, i) => ({ ...p.entity, id: 'p' + i, data: { 'grp.part': p.key, ...(i ? {} : { 'grp.open': JSON.stringify(g) }) } }) as Entity);
     expect(closeOpenGroups({ entities: [...parts, line('L', 0, 0, 1, 1)] }).entities).toEqual([g, line('L', 0, 0, 1, 1)]);
+  });
+
+  it('a new group looks like what it was made of, and all its text can be edited', () => {
+    const d = drawing(
+      line('A', 0, 0, 30, 0),
+      { ...line('B', 0, 5, 30, 5), layer: 'RED' },
+      { ...line('C', 0, 9, 30, 9), layer: '0' },
+      text('P-101', 5, 12),
+      { id: 'M', type: 'mtext', layer: 'RED', p: { x: 0, y: 40 }, text: 'COOLING WATER SUPPLY\nSPARE', height: 2, rot: 0.3, width: 18, attach: 5 },
+      ins('V', { p: { x: 60, y: 0 } }),
+    );
+    d.tx('x', () => d.setLayer({ ...d.layerOf({ layer: 'RED' }), name: 'RED', color: '#ff0000' }));
+    const before = look(d);
+    const r = makeGroup(d, [...d.entities.values()], { x: 20, y: 10 }, color(d));
+    d.tx('group', () => {
+      d.setBlock(r.def);
+      d.removeMany([...d.entities.keys()]);
+      d.add({ ...r.ins, id: undefined });
+    });
+    expect(d.entities.size).toBe(1);
+    expect(look(d)).toEqual(before);
+    expect(r.def.name).toBe('GROUP-1');
+    expect(r.def.entities.some((e) => e.type === 'text' || e.type === 'mtext')).toBe(false);
+    expect(r.ins.attribs.find((a) => a.tag === 'TAG')?.value).toBe('P-101');
+    expect(r.ins.attribs.map((a) => a.value).join(' ')).toMatch(/COOLING.*WATER.*SUPPLY.*SPARE/);
+  });
+
+  it('something added on layer 0 keeps its color', () => {
+    const d = drawing(ins('G'), { ...line('L', 0, 0, 1, 1), layer: '0' });
+    d.tx('x', () => d.setLayer({ ...d.layerOf({ layer: 'VALVES' }), name: 'VALVES', color: '#00ff00' }));
+    const before = look(d);
+    add(d, 'G', ['L']);
+    expect(look(d)).toEqual(before);
+  });
+
+  it('the tag of a symbol in a group can be changed, there and nowhere else', () => {
+    const valve = ins('V', { p: { x: 130, y: 50 }, attribs: [{ tag: 'TAG', value: 'HV-7', p: { x: 0, y: 3 }, height: 1, rot: 0, align: 'center', valign: 'bottom' }] });
+    const d = drawing(ins('G'), valve);
+    add(d, 'G', ['V']);
+    // and that group in another one, twice
+    const outer = makeGroup(d, [d.get('G')!], { x: 0, y: 0 }, color(d));
+    d.tx('x', () => {
+      d.setBlock(outer.def);
+      d.remove('G');
+      d.add({ ...outer.ins, id: 'O' });
+      d.add({ ...outer.ins, id: 'O2' });
+    });
+    const get = (n: string) => d.blocks.get(n);
+    const [inner] = innerAttribs(get, d.get('O') as InsertEnt);
+    expect(inner.attrib.value).toBe('HV-7');
+    d.tx('x', () => d.update(setInnerAttribs(d, d.get('O') as InsertEnt, { [inner.key]: 'HV-8' })));
+    expect(innerAttribs(get, d.get('O') as InsertEnt).map((x) => x.attrib.value)).toEqual(['HV-8']);
+    expect(innerAttribs(get, d.get('O2') as InsertEnt).map((x) => x.attrib.value)).toEqual(['HV-7']);
   });
 });
