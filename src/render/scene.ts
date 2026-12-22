@@ -193,6 +193,9 @@ export class Scene {
   /** Limits picking to some entities (App.setScope). */
   pickable: ((e: Entity) => boolean) | null = null;
 
+  /** Comes before whatever else is at a point (App.setScope). */
+  first: ((p: Vec2) => Entity | null) | null = null;
+
   isSelectable(e: Entity): boolean {
     if (this.pickable && !this.pickable(e)) return false;
     const l = this.doc.layers.get(e.layer);
@@ -202,6 +205,8 @@ export class Scene {
 
   /** Topmost selectable entity within tol (world units) of p. */
   hitTest(p: Vec2, tol: number, filter?: (e: Entity) => boolean): Entity | null {
+    const first = this.first?.(p);
+    if (first && this.isSelectable(first) && (!filter || filter(first))) return first;
     const ids = this.query(bboxExpand({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol));
     let best: Entity | null = null;
     let bestD = Infinity;

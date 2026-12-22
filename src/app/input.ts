@@ -534,7 +534,8 @@ export class InputManager {
     }
     if (!unselected) return null;
     const hit = this.hitAt(sp);
-    return hit && hit.type !== 'line' && hit.type !== 'polyline' && hit.type !== 'hatch' && hit.type !== 'image' && app.canGrab(hit) ? hit : null;
+    const solid = !!hit && ((hit.type !== 'line' && hit.type !== 'polyline' && hit.type !== 'hatch' && hit.type !== 'image') || !!app.clickAction(hit));
+    return solid && app.canGrab(hit) ? hit : null;
   }
 
   private startMove(hit: Entity, sp: Vec2) {
@@ -708,6 +709,8 @@ export class InputManager {
   /** A click or tap with nothing running: pick what is there, or nothing. */
   private clickAt(sp: Vec2, shift: boolean) {
     const hit = this.hitAt(sp) ?? this.grabAt(sp, false);
+    const act = hit && !shift && this.app.clickAction(hit);
+    if (act) return act();
     if (hit) this.pickEntity(hit, shift);
     else if (!shift) this.app.clearSelection();
   }

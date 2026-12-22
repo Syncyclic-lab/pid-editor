@@ -27,6 +27,8 @@ export interface SheetMeta {
   /** Lower-cased search text. */
   search: string;
   status: SheetStatus;
+  /** Edited, but only with PHA working checkboxes and notes: exports can use the original page. */
+  marksOnly?: boolean;
   flagged: boolean;
   /** How the sheet was converted when it was opened. */
   mode?: Exclude<SheetMode, 'auto'>;

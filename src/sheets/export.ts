@@ -5,6 +5,7 @@
 import type { PDFDocument as PDFDocumentT, PDFPage } from 'pdf-lib';
 import type { App } from '../app/app';
 import { Drawing } from '../core/document';
+import { WORK_OPTIONS, type WorkMarks } from '../io/pdf/layout';
 import type { PdfExportOptions } from '../io/pdf/pdf-export';
 import { formDialog } from '../ui/dialog';
 import { type SheetManager, sheetName, shortName } from './manager';
@@ -22,6 +23,8 @@ interface SetExportPrefs {
   lineweights: boolean;
   embed: boolean;
   bookmarks: boolean;
+  /** PHA working checkboxes and notes (default: left out). */
+  workMarks?: WorkMarks;
 }
 
 const DEFAULTS: SetExportPrefs = { scope: 'full', overlay: true, mono: false, keepRevision: true, lineweights: true, embed: true, bookmarks: true };
@@ -43,7 +46,7 @@ export async function exportSetDialog(mgr: SheetManager, app: App, scope?: Expor
   }
   await mgr.persistActive();
   const p = loadPrefs();
-  const edited = set.sheets.filter((s) => s.status === 'edited').length;
+  const edited = set.sheets.filter((s) => s.status === 'edited' && !s.marksOnly).length;
   const cur = mgr.sheet(mgr.active);
   const r = await formDialog(
     'Export Drawing Set',
@@ -71,12 +74,14 @@ export async function exportSetDialog(mgr: SheetManager, app: App, scope?: Expor
       { key: 'lineweights', label: 'Plot lineweights', type: 'checkbox', value: p.lineweights },
       { key: 'embed', label: 'Editable: embed edited sheets so the package re-opens losslessly (full package)', type: 'checkbox', value: p.embed },
       { key: 'bookmarks', label: 'Bookmark every sheet (drawing number – title)', type: 'checkbox', value: p.bookmarks },
+      { key: 'workMarks', label: 'PHA working checkboxes and notes', type: 'select', value: 'none', options: WORK_OPTIONS },
     ],
     { okLabel: 'Export', width: 560 },
   );
   if (!r) return;
   const o: SetExportPrefs = { scope: r.scope, overlay: !!r.overlay, mono: !!r.mono, keepRevision: !!r.keepRevision, lineweights: !!r.lineweights, embed: !!r.embed, bookmarks: !!r.bookmarks };
   localStorage.setItem(PREFS, JSON.stringify(o));
+  o.workMarks = r.workMarks; // (asked every time, not remembered)
   app.emit('busy', 'Preparing export…');
   try {
     const res = await exportSet(mgr, app, o);
@@ -103,7 +108,8 @@ export async function exportSet(mgr: SheetManager, app: App, o: SetExportPrefs):
   const set = mgr.set!;
   const t0 = performance.now();
   await mgr.persistActive();
-  const editedPages = new Set(set.sheets.filter((s) => s.status === 'edited').map((s) => s.page));
+  // a sheet with nothing but working marks on it is still the original page, unless they are printed
+  const editedPages = new Set(set.sheets.filter((s) => s.status === 'edited' && (!s.marksOnly || o.workMarks === 'print')).map((s) => s.page));
   let pages: number[];
   if (o.scope === 'current') pages = mgr.active ? [mgr.active] : [];
   else if (o.scope === 'modified') pages = [...editedPages].sort((a, b) => a - b);
@@ -148,7 +154,7 @@ export async function exportSet(mgr: SheetManager, app: App, o: SetExportPrefs):
   const copiedPages = untouched.length ? await out.copyPages(src, untouched.map((p) => p - 1)) : [];
   const copied = new Map<number, PDFPage>(untouched.map((p, i) => [p, copiedPages[i]]));
 
-  const opts: PdfExportOptions = { ...DEFAULT_PLOT, area: 'extents', mono: o.mono, keepRevision: o.keepRevision, lineweights: o.lineweights, honourLayers: true, embed: false, overlay };
+  const opts: PdfExportOptions = { ...DEFAULT_PLOT, area: 'extents', mono: o.mono, keepRevision: o.keepRevision, lineweights: o.lineweights, honourLayers: true, embed: false, overlay, workMarks: o.workMarks };
   const bookmarks: { title: string; page: PDFPage }[] = [];
   let plotted = 0;
   let n = 0;
@@ -169,10 +175,19 @@ export async function exportSet(mgr: SheetManager, app: App, o: SetExportPrefs):
         const r = await appendSheet(out, { doc, opts, pdfjs, sourceDoc: overlay ? src : null, sourceBytes: overlay ? srcBytes : null, sourcePdf: overlay ? mgr.pdf : null });
         page = r.page;
         for (const w of r.stats.warnings) warnings.push(`${sheetName(s, false)}: ${w}`);
-        if (o.embed && o.scope === 'full') await attachPidx(out, doc, `sheet-${p}.pidx`, now);
+        if (o.embed && o.scope === 'full') await attachPidx(out, doc, `sheet-${p}.pidx`, now, o.workMarks);
         plotted++;
       }
-    } else out.addPage(page);
+    } else {
+      out.addPage(page);
+      // the page itself is unchanged, but its marks travel in the editable copy when asked for
+      const json = s.marksOnly && o.workMarks === 'copy' && o.embed && o.scope === 'full' ? await store.getSheet(set.id, p) : null;
+      if (json) {
+        const doc = new Drawing();
+        doc.load(json);
+        await attachPidx(out, doc, `sheet-${p}.pidx`, now, 'copy');
+      }
+    }
     bookmarks.push({ title: sheetName(s), page });
   }
   if (o.bookmarks) addBookmarks(out, bookmarks, PDFName, PDFHexString);

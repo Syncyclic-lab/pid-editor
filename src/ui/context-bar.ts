@@ -62,6 +62,7 @@ export class ContextBar {
     const out: Action[] = [];
     const words = one && (text(one) || (one.type === 'insert' && one.attribs.length > 0)) ? one : markup ? ents.find((e) => e.data!['rl.kind'] === 'note' && text(e)) : undefined;
     if (words) out.push({ label: words.type === 'insert' ? 'Edit tag' : 'Edit text', icon: TOOL_ICONS.text, cmd: 'TEXTEDIT', text: true, run: () => void app.editEntity(words) });
+    if (ents.some((e) => e.data?.['pha.kind'] === 'memo') && new Set(ents.map((e) => e.data?.['pha.id'])).size === 1) out.push({ label: 'Edit text', icon: TOOL_ICONS.text, cmd: 'WORKNOTEEDIT', text: true });
     if (symbols.length || ents.every(text)) {
       out.push({ label: 'Turn', icon: TOOL_ICONS.turn, cmd: 'ROTATE', run: () => {
         const c = this.pivot(ents);

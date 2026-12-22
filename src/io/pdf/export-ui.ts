@@ -3,11 +3,12 @@
 import type { App, Exporter } from '../../app/app';
 import type { CommandDef } from '../../app/commands';
 import type { Entity } from '../../core/types';
+import { hasWorkMarks } from '../../pha/work-marks';
 import { type FormField, formDialog, openDialog } from '../../ui/dialog';
 import { h } from '../../ui/dom';
 import { closePdfDocument, getPdfDocParams } from './import';
 import { getPdfJs } from './import-ui';
-import { DEFAULT_PLOT, PAPERS, scaleLabel } from './layout';
+import { DEFAULT_PLOT, PAPERS, WORK_OPTIONS, scaleLabel } from './layout';
 import type { PdfExportOptions, PdfExportResult } from './pdf-export';
 import { liveSource, readTracking } from './tracking';
 import { ASSET_PDF_SOURCE } from './options';
@@ -40,6 +41,9 @@ const SCALES: [string, number][] = [
   ['1:200', 200],
   ['1:500', 500],
 ];
+
+const WORK_LABEL = 'PHA working checkboxes and notes';
+const workField = (app: App): FormField[] => (hasWorkMarks(app.doc) ? [{ key: 'workMarks', label: `Include ${WORK_LABEL}`, type: 'checkbox', value: false }] : []);
 
 const toBlob = (bytes: Uint8Array, type: string) => new Blob([bytes.slice().buffer as ArrayBuffer], { type });
 
@@ -89,6 +93,7 @@ export async function pdfOptionsDialog(app: App, title = 'Plot to PDF'): Promise
     { key: 'honourLayers', label: 'Honour layer on / frozen / plot settings', type: 'checkbox', value: p.honourLayers },
     { key: 'embed', label: 'Editable PDF: embed the drawing (.pidx) so it re-opens losslessly', type: 'checkbox', value: p.embed },
   ];
+  if (hasWorkMarks(app.doc)) fields.push({ key: 'workMarks', label: WORK_LABEL, type: 'select', value: 'none', options: WORK_OPTIONS });
   if (tracking) {
     fields.push({
       key: 'overlay',
@@ -122,7 +127,7 @@ export async function pdfOptionsDialog(app: App, title = 'Plot to PDF'): Promise
     overlay: tracking ? !!r.overlay : p.overlay,
   };
   savePrefs(PDF_PREFS, o);
-  return o;
+  return { ...o, workMarks: r.workMarks };
 }
 
 // Original PDF of a drawing-set sheet, read from the browser store (kept briefly for previews).
@@ -204,12 +209,14 @@ const svgExporter: Exporter = {
         { key: 'lineweights', label: 'Lineweights', type: 'checkbox', value: p.lineweights },
         { key: 'honourLayers', label: 'Honour layer on / frozen / plot settings', type: 'checkbox', value: p.honourLayers },
         { key: 'images', label: 'Include images / underlays', type: 'checkbox', value: p.images },
+        ...workField(app),
       ],
       { okLabel: 'Export' },
     );
     if (!r) return null;
     const o: SvgExportOptions = { ...p, area: r.area, background: r.background, margin: Number.isFinite(r.margin) ? Math.max(0, r.margin) : 2, mono: !!r.mono, lineweights: !!r.lineweights, honourLayers: !!r.honourLayers, images: !!r.images };
     savePrefs(SVG_PREFS, o);
+    o.workMarks = !!r.workMarks;
     app.emit('busy', 'Writing SVG…');
     const res = buildSvg(app.doc, o, { primsOf: (e) => app.scene.prims(e), displayArea: app.view.visibleBBox() });
     app.message(`SVG ${res.widthMm.toFixed(0)} × ${res.heightMm.toFixed(0)} mm.`);
@@ -234,6 +241,7 @@ const pngExporter: Exporter = {
         { key: 'mono', label: 'Monochrome', type: 'checkbox', value: p.mono },
         { key: 'lineweights', label: 'Lineweights', type: 'checkbox', value: p.lineweights },
         { key: 'honourLayers', label: 'Honour layer on / frozen / plot settings', type: 'checkbox', value: p.honourLayers },
+        ...workField(app),
       ],
       { okLabel: 'Export' },
     );
@@ -249,6 +257,7 @@ const pngExporter: Exporter = {
       honourLayers: !!r.honourLayers,
     };
     savePrefs(PNG_PREFS, o);
+    o.workMarks = !!r.workMarks;
     app.emit('busy', 'Rendering PNG…');
     const res = await buildPng(app, o);
     app.message(`PNG ${res.w} × ${res.h} px at ${Math.round(res.dpi)} dpi.`);
@@ -302,7 +311,7 @@ function printBlob(blob: Blob) {
 export async function printPreview(app: App) {
   const p = loadPrefs<PdfExportOptions>(PDF_PREFS, DEFAULT_PDF);
   const tracking = readTracking(app.doc);
-  const o: PdfExportOptions = { ...p, overlay: tracking ? p.overlay : false };
+  const o: PdfExportOptions = { ...p, overlay: tracking ? p.overlay : false, workMarks: 'none' };
   const sel = (key: keyof PdfExportOptions, label: string, options: { label: string; value: string }[]) => {
     const s = h('select', { 'data-key': key }, options.map((x) => h('option', { value: x.value }, x.label)));
     s.value = String(o[key]);
@@ -321,6 +330,7 @@ export async function printPreview(app: App) {
     });
     return h('label', { class: 'check' }, c, label);
   };
+  const remember = () => savePrefs(PDF_PREFS, { ...o, workMarks: undefined });
   const canvas = h('canvas', { width: 10, height: 10 });
   const msg = h('div', { class: 'pdfpv-msg' }, 'Rendering…');
   const info = h('div', { class: 'pdfpv-info' });
@@ -342,6 +352,7 @@ export async function printPreview(app: App) {
     chk('lineweights', 'Lineweights'),
     chk('embed', 'Editable PDF (.pidx)'),
     tracking ? chk('overlay', 'Overlay on original PDF') : null,
+    hasWorkMarks(app.doc) ? sel('workMarks', WORK_LABEL, WORK_OPTIONS) : null,
     info,
   );
   if (o.paper === 'CUSTOM') o.paper = 'FIT';
@@ -429,7 +440,7 @@ export async function printPreview(app: App) {
         printBlob(blob);
         return false;
       }
-      savePrefs(PDF_PREFS, o);
+      remember();
       await app.saveBlob(blob, app.baseName() + '.pdf');
       app.message(`Exported ${app.baseName()}.pdf`, 'success');
       return true;
@@ -437,7 +448,7 @@ export async function printPreview(app: App) {
   });
   clearTimeout(timer);
   gen++;
-  if (res === 'download' || res === 'close') savePrefs(PDF_PREFS, o);
+  if (res === 'download' || res === 'close') remember();
 }
 
 export function exportCommands(app: App): CommandDef[] {

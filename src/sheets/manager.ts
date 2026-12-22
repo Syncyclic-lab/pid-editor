@@ -12,13 +12,14 @@
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { App } from '../app/app';
-import { Drawing, type DrawingState } from '../core/document';
+import { type ChangeSet, Drawing, type DrawingState } from '../core/document';
 import type { DrawingJSON } from '../core/types';
 import { type PdfJsLike, closePdfDocument } from '../io/pdf/import';
 import { shxPageText, shxTexts } from '../io/pdf/cad-plot';
 import { DEFAULT_IMPORT_OPTIONS, type PdfImportOptions } from '../io/pdf/options';
 import { registerLiveSource } from '../io/pdf/tracking';
 import { resetFileHandle } from '../io/project';
+import { NODE_LAYER, REDLINE_LAYER, WORK_LAYER, isWorkMark } from '../pha/context';
 import { confirmDialog } from '../ui/dialog';
 import * as store from './store';
 import type { SetMeta, SheetMeta, SheetMode } from './store';
@@ -81,6 +82,7 @@ export class SheetManager {
   constructor(public app: App) {
     app.doc.on('beforeload', () => this.onBeforeLoad());
     app.doc.on('change', (ch) => {
+      const marksOnly = this.onlyMarks(ch);
       if (this.switching || !this.attached || ch.full) return;
       // checked after the current task: automatic housekeeping (e.g. the change-tracking
       // baseline captured after a load) marks the drawing clean again right after its change
@@ -89,7 +91,11 @@ export class SheetManager {
         const s = this.sheet(this.active);
         if (s && s.status !== 'edited') {
           s.status = 'edited';
+          if (marksOnly) s.marksOnly = true;
           this.emit('meta');
+          this.saveMetaSoon();
+        } else if (s?.marksOnly && !marksOnly) {
+          delete s.marksOnly;
           this.saveMetaSoon();
         }
         clearTimeout(this.persistTimer);
@@ -102,6 +108,26 @@ export class SheetManager {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') void this.persistActive();
     });
+  }
+
+  /** Ids of the PHA working marks on the open sheet (a removed one can no longer be looked up). */
+  private marks = new Set<string>();
+
+  /** The change touched nothing but PHA working marks. */
+  private onlyMarks(ch: ChangeSet): boolean {
+    const doc = this.app.doc;
+    if (ch.full) this.marks = new Set([...doc.entities.values()].filter(isWorkMark).map((e) => e.id));
+    let only = !ch.full;
+    for (const id of ch.entities) {
+      const e = doc.get(id);
+      if (e && isWorkMark(e)) this.marks.add(id);
+      else if (e || !this.marks.has(id)) only = false;
+    }
+    // (the PHA workspaces add their layers and choose the current one by themselves)
+    const pha = [WORK_LAYER, NODE_LAYER, REDLINE_LAYER];
+    if ([...ch.layerNames].some((n) => !pha.includes(n)) || (ch.layers && !ch.layerNames.size)) only = false;
+    if ([...ch.settingKeys].some((k) => k !== 'currentLayer') || (ch.settings && !ch.settingKeys.size)) only = false;
+    return only && !ch.blocks.size && !ch.linetypes && !ch.assets;
   }
 
   // ------------------------------------------------------------ events
@@ -448,6 +474,7 @@ export class SheetManager {
       this.views.delete(page);
       const s = set.sheets[page - 1];
       s.status = 'source';
+      delete s.marksOnly;
       s.mode = undefined;
       if (this.attached && this.active === page) {
         this.app.doc.savedRevision = this.app.doc.revision; // nothing to keep

@@ -14,6 +14,8 @@ export const PHA_ICONS = {
   inst: '<circle cx="12" cy="10" r="6.5"/><path d="M5.5 10h13M12 16.5V21"/>',
   del: '<rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 9l8 6M16 9l-8 6"/>',
   note: '<path d="M4 20l6-6"/><path d="M10 14h10V5H10z"/><path d="M13 8h4M13 11h3"/>',
+  check: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12.5l3 3 5.5-7"/>',
+  memo: '<path d="M4 4h16v11l-5 5H4z"/><path d="M20 15h-5v5"/><path d="M8 9h8M8 12.5h5"/>',
   tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
   panel: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/>',
   share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/>',

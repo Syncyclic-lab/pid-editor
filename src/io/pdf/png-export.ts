@@ -17,6 +17,8 @@ export interface PngExportOptions {
   keepRevision: boolean;
   lineweights: boolean;
   honourLayers: boolean;
+  /** Include PHA working checkboxes and notes. */
+  workMarks?: boolean;
   /** Margin in paper mm. */
   margin: number;
 }
@@ -64,7 +66,7 @@ export async function buildPng(app: App, o: PngExportOptions): Promise<{ blob: B
   const doc = app.doc;
   const primsOf = (e: Entity) => app.scene.prims(e);
   const s = doc.settings.symbolScale || 1;
-  let area = o.area === 'display' ? app.view.visibleBBox() : plotExtents(doc, primsOf, o.honourLayers);
+  let area = o.area === 'display' ? app.view.visibleBBox() : plotExtents(doc, primsOf, o.honourLayers, o.workMarks);
   if (bboxIsEmpty(area)) area = { minX: 0, minY: 0, maxX: 420 * s, maxY: 297 * s };
   const m = Math.max(0, o.margin || 0) * s;
   area = { minX: area.minX - m, minY: area.minY - m, maxX: area.maxX + m, maxY: area.maxY + m };
@@ -86,7 +88,7 @@ export async function buildPng(app: App, o: PngExportOptions): Promise<{ blob: B
   view.height = size.h / dpr;
   view.ox = -area.minX * view.scale;
   view.oy = area.maxY * view.scale;
-  const ents = plotEntities(doc, o.honourLayers);
+  const ents = plotEntities(doc, o.honourLayers, o.workMarks);
   const keys = new Set<string>();
   for (const e of ents) for (const p of primsOf(e)) if (p.k === 'image') keys.add(p.asset);
   const images = await loadImages(app, keys);

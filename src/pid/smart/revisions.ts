@@ -5,6 +5,7 @@ import type { Drawing } from '../../core/document';
 import { entityLabel } from '../../core/entity-utils';
 import { type BBox, type Vec2, bboxContains, bboxEmpty, bboxExpand, bboxIntersects, bboxIsEmpty, bboxUnion } from '../../core/geom';
 import type { BlockDef, DrawingJSON, Entity, NewEntity } from '../../core/types';
+import { isWorkMark } from '../../pha/context';
 import { drawPrims } from '../../render/canvas-draw';
 import { type Prim, flattenRoot, primsBBox } from '../../render/flatten';
 import { openDialog } from '../../ui/dialog';
@@ -177,7 +178,7 @@ export function captureBaseline(doc: Drawing): Baseline {
   return b;
 }
 
-const trackable = (e: Entity) => !isRevisionMark(e) && e.layer !== 'REVISION';
+const trackable = (e: Entity) => !isRevisionMark(e) && !isWorkMark(e) && e.layer !== 'REVISION';
 
 export function computeChanges(doc: Drawing, b: Baseline): Diff {
   const d = diffSnapshot(b, doc.entities.values(), trackable);

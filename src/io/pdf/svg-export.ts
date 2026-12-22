@@ -15,6 +15,8 @@ export interface SvgExportOptions {
   keepRevision: boolean;
   lineweights: boolean;
   honourLayers: boolean;
+  /** Include PHA working checkboxes and notes. */
+  workMarks?: boolean;
   /** 'white' paints a background rectangle; 'none' is transparent. */
   background: 'white' | 'none';
   /** Margin around the area in paper mm. */
@@ -32,7 +34,7 @@ const NO_LW_MM = 0.18;
 export function buildSvg(doc: Drawing, o: SvgExportOptions, deps: { primsOf?: PrimsOf; displayArea?: BBox } = {}): { svg: string; area: BBox; widthMm: number; heightMm: number } {
   const primsOf = deps.primsOf ?? defaultPrimsOf(doc);
   const s = doc.settings.symbolScale || 1; // drawing units per paper mm
-  let area = o.area === 'display' && deps.displayArea ? { ...deps.displayArea } : plotExtents(doc, primsOf, o.honourLayers);
+  let area = o.area === 'display' && deps.displayArea ? { ...deps.displayArea } : plotExtents(doc, primsOf, o.honourLayers, o.workMarks);
   if (bboxIsEmpty(area)) area = { minX: 0, minY: 0, maxX: 420 * s, maxY: 297 * s };
   const m = Math.max(0, o.margin || 0) * s;
   area = { minX: area.minX - m, minY: area.minY - m, maxX: area.maxX + m, maxY: area.maxY + m };
@@ -136,7 +138,7 @@ export function buildSvg(doc: Drawing, o: SvgExportOptions, deps: { primsOf?: Pr
   };
 
   // group by layer, layers ordered by their lowest draw order
-  const ents = plotEntities(doc, o.honourLayers);
+  const ents = plotEntities(doc, o.honourLayers, o.workMarks);
   const groups = new Map<string, Entity[]>();
   for (const e of ents) {
     let g = groups.get(e.layer);

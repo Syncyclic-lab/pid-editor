@@ -8,6 +8,7 @@ import type { CommandContext } from '../app/commands';
 import { type Curve, toCurves, transformEntity } from '../core/entity-utils';
 import { type BBox, bboxEmpty, bboxIsEmpty, bboxUnion, matMul, matScale, matTranslate } from '../core/geom';
 import type { Entity, InsertEnt, PidKind } from '../core/types';
+import { isWorkMark } from '../pha/context';
 import { explodeInsert } from '../pid/library/logic';
 import { confirmDialog, formDialog, openDialog, toast } from '../ui/dialog';
 import { h } from '../ui/dom';
@@ -203,7 +204,7 @@ function workingEntities(app: App, only?: (e: InsertEnt) => boolean): Entity[] {
       const def = d.blocks.get(e.block);
       if (!def) continue;
       for (const x of explodeInsert(e, def, { getBlock: (b) => d.blocks.get(b) })) out.push({ ...(x as any), id: `x${++n}`, data: { ...(x.data ?? {}), 'ab.from': e.id } });
-    } else out.push(e);
+    } else if (!isWorkMark(e)) out.push(e);
   }
   return out;
 }
@@ -279,7 +280,7 @@ function legendCandidates(app: App): LegendCand[] {
     cands.push({ geom: geom.filter((g) => g.type !== 'text' && g.type !== 'mtext'), box: scene.bbox(e), kind: kindOf(def.pid?.kind ?? e.data[AB_KIND]) });
   }
   // loose geometry not blocked yet
-  const loose: Entity[] = [...d.entities.values()].filter((e) => e.type !== 'insert');
+  const loose: Entity[] = [...d.entities.values()].filter((e) => e.type !== 'insert' && !isWorkMark(e));
   const res = detect(loose, { unit, categories: { frame: true, clouds: false, lines: false, instruments: true, valves: true, equipment: true, symbols: true, unknown: true } });
   const byId = new Map(loose.map((e) => [e.id, e]));
   const used = new Set<string>();

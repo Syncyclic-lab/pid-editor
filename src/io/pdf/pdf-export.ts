@@ -12,10 +12,11 @@ import type { Entity } from '../../core/types';
 import { type Prim, type TextPrim, textCorners } from '../../render/flatten';
 import { arcToCubics } from './curves';
 import { type ImportTracking, type PdfJsLike, closePdfDocument, entityHash, importPageVectors, importedId, openPdfDocument } from './import';
-import { type Layout, type PlotOptions, type PrimsOf, computeLayout, defaultPrimsOf, isRevisionLayer, plotEntities, plotExtents, plottable } from './layout';
+import { type Layout, type PlotOptions, type PrimsOf, type WorkMarks, computeLayout, defaultPrimsOf, isRevisionLayer, plotEntities, plotExtents, plottable } from './layout';
 import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE } from './options';
 import { AB_SRC, autoUnchanged } from '../../autoblock/apply';
 import { readTracking } from './tracking';
+import { stripWorkMarks } from '../../pha/work-marks';
 export { readTracking };
 import { PT_PER_MM, dataUrlToBytes, dataUrlToText, hexToRgb01, yieldToUI } from './util';
 
@@ -24,6 +25,8 @@ export interface PdfExportOptions extends PlotOptions {
   embed: boolean;
   /** Use the original imported PDF page as background and draw only the changes. */
   overlay: boolean;
+  /** PHA working checkboxes and notes (default: left out). */
+  workMarks?: WorkMarks;
 }
 
 export interface PdfExportInput {
@@ -427,7 +430,7 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
   const r = await appendSheet(pdf, inp);
   if (opts.embed) {
     progress('Embedding editable drawing…');
-    await attachPidx(pdf, doc, inp.pidxName ?? `${(doc.info.fileName || title).replace(/\.[^.]+$/, '')}.pidx`, now);
+    await attachPidx(pdf, doc, inp.pidxName ?? `${(doc.info.fileName || title).replace(/\.[^.]+$/, '')}.pidx`, now, opts.workMarks);
   }
   progress('Saving PDF…');
   const bytes = await pdf.save({ useObjectStreams: true });
@@ -435,8 +438,9 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
 }
 
 /** Embed a drawing as a .pidx attachment (editable PDF). */
-export async function attachPidx(pdf: PDFDocument, doc: Drawing, name: string, when = new Date()) {
-  const json = JSON.stringify(doc.toJSON());
+export async function attachPidx(pdf: PDFDocument, doc: Drawing, name: string, when = new Date(), work: WorkMarks = 'none') {
+  const full = doc.toJSON();
+  const json = JSON.stringify(work === 'none' ? stripWorkMarks(full) : full);
   await pdf.attach(new TextEncoder().encode(json), name, {
     mimeType: 'application/json',
     description: 'P&ID Studio drawing – open this PDF in P&ID Studio to edit it losslessly',
@@ -451,6 +455,7 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
   const primsOf = inp.primsOf ?? defaultPrimsOf(doc);
   const progress = inp.progress ?? (() => undefined);
   const warnings: string[] = [];
+  const work = opts.workMarks === 'print';
   const tracking = opts.overlay ? readTracking(doc) : null;
   if (opts.overlay && !tracking) warnings.push('Overlay requested but the drawing has no imported PDF source; plotting normally.');
 
@@ -479,7 +484,7 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
   }
   const overlay = !!(tracking && embedded);
   if (!overlay) {
-    const area = opts.area === 'display' && inp.displayArea ? inp.displayArea : plotExtents(doc, primsOf, opts.honourLayers);
+    const area = opts.area === 'display' && inp.displayArea ? inp.displayArea : plotExtents(doc, primsOf, opts.honourLayers, work);
     layout = computeLayout(area, opts, doc.settings.symbolScale || 1);
   }
   layout = layout!;
@@ -496,7 +501,7 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
   }
 
   // ------------------------------------------------ entities to draw
-  let toDraw: Entity[] = plotEntities(doc, opts.honourLayers);
+  let toDraw: Entity[] = plotEntities(doc, opts.honourLayers, work);
   let masked = 0;
   if (overlay && tracking) {
     const n = tracking.count;
