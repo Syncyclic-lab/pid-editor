@@ -442,7 +442,11 @@ export class InputManager {
     this.cornerDown = null;
     if (!this.win) return;
     if (dist(sp, this.win.startScreen) > 4) this.finishWindow(this.app.view.toWorld(sp), e.shiftKey || this.win.shift);
-    else if (this.app.dragOnly) this.cancelWindow();
+    else if (!this.app.active && !this.win.shift && this.app.selection.size) {
+      // a click on blank space leaves the selection; only a drag or a Shift click windows on from it
+      this.cancelWindow();
+      this.app.clearSelection();
+    } else if (this.app.dragOnly) this.cancelWindow();
     else this.win.clickMode = true;
   }
 
