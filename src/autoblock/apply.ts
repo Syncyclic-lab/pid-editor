@@ -123,6 +123,16 @@ export function buildObjects(dets: Detection[], byId: Map<string, Entity>, usedN
       continue;
     }
 
+    if (det.kind === 'line' && det.line) {
+      const first = src[0];
+      const pl: PolylineEnt = { id: '', type: 'polyline', layer: first.layer, pts: det.line.pts, closed: false, linetype: det.line.linetype, ltscale: det.line.ltscale };
+      for (const k of ['color', 'lineweight'] as const) if (first[k] !== undefined) (pl as any)[k] = first[k];
+      pl.data = data;
+      pl.data[AB_HASH] = autoHash(pl);
+      objects.push({ det, entity: pl });
+      continue;
+    }
+
     const q = unit * 0.01;
     const gb = det.gbox ?? det.box;
     const center = { x: (gb.minX + gb.maxX) / 2, y: (gb.minY + gb.maxY) / 2 };
@@ -258,6 +268,7 @@ const LABELS: Record<DetKind, [string, string]> = {
   equipment: ['equipment item', 'equipment items'],
   valve: ['valve', 'valves'],
   instrument: ['instrument', 'instruments'],
+  line: ['dashed or signal line', 'dashed or signal lines'],
   symbol: ['other symbol', 'other symbols'],
 };
 
