@@ -99,7 +99,10 @@ export function installWorkspace(c: PhaCtx) {
         ns.el,
         sep(),
         tool('RLCLOUD', 'Cloud', PHA_ICONS.cloud),
-        tool('RLADD', 'Add', PHA_ICONS.add),
+        tool('RLVALVE', 'Valve', PHA_ICONS.valve),
+        tool('RLEQUIP', 'Equipment', PHA_ICONS.equip),
+        tool('RLINST', 'Instrument', PHA_ICONS.inst),
+        tool('RLADD', 'Add line', PHA_ICONS.add),
         tool('RLDELETE', 'Delete', PHA_ICONS.del),
         tool('RLNOTE', 'Note', PHA_ICONS.note),
         tool('RLTAG', 'Tag', PHA_ICONS.tag),
@@ -126,7 +129,7 @@ export function installWorkspace(c: PhaCtx) {
   // ---------------------------------------------------------------- applying a workspace
   let prevLayer: string | null = null;
   /**
-   * In PHA Update every drawing tool (and library symbol) draws on REDLINE; restored when leaving.
+   * In PHA Update every drawing tool draws on REDLINE (library symbols: symbols.ts); restored when leaving.
    * In PHA Prep the highlights must be visible and editable.
    */
   const syncLayer = () => {

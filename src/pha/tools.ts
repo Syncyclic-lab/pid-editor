@@ -4,7 +4,7 @@
 
 import { CancelError, type CommandContext, type CommandDef } from '../app/commands';
 import type { Drawing } from '../core/document';
-import { type Vec2, dist } from '../core/geom';
+import { type Vec2, bboxExpand, dist } from '../core/geom';
 import type { Entity, NewEntity } from '../core/types';
 import { cloudFromPath } from '../features/draw/geometry';
 import { formDialog, toast } from '../ui/dialog';
@@ -17,6 +17,7 @@ import {
   groupEntities,
   isNodeGraphic,
   isRedline,
+  isRedlineSymbol,
   newGroupId,
   paper,
   rectPts,
@@ -25,6 +26,7 @@ import { type PhaNode, styleOf } from './register';
 import { type TagChoice, tagCard } from './tag-card';
 import { PHA_ICONS } from './icons';
 import { SELECT_TOOL } from './prep';
+import { symbolCommands } from './symbols';
 
 let previewSeq = 0;
 const preview = (e: NewEntity): Entity => ({ ...(e as any), id: '_pha_prev_' + ++previewSeq }) as Entity;
@@ -162,7 +164,7 @@ function cloudEnt(doc: Drawing, pts: Vec2[], data: Record<string, string>): NewE
   return { type: 'polyline', ...RL(doc), pts: c.pts, bulges: c.bulges, closed: true, cloud: true, data } as NewEntity;
 }
 
-function markupData(c: PhaCtx, kind: string, id: string): Record<string, string> {
+export function markupData(c: PhaCtx, kind: string, id: string): Record<string, string> {
   const d: Record<string, string> = { 'rl.id': id, 'rl.kind': kind, 'rl.at': new Date().toISOString() };
   const node = c.store.reg.current.node;
   if (node) d['rl.node'] = node;
@@ -170,9 +172,9 @@ function markupData(c: PhaCtx, kind: string, id: string): Record<string, string>
 }
 
 /** Tag bubble (circle + ref) at the top-right corner of the markup. */
-function bubble(doc: Drawing, pts: Vec2[], ref: string, data: Record<string, string>): NewEntity[] {
+function bubble(doc: Drawing, pts: Vec2[], ref: string, data: Record<string, string>, size = 1): NewEntity[] {
   const b = bboxOfPts(pts);
-  const k = paper(doc, 1);
+  const k = paper(doc, size);
   const th = 2.8 * k;
   const r = Math.max(4.2 * k, (ref.length * 0.72 * 2.8 * k) / 2 + 1.4 * k);
   const c = { x: b.maxX + r * 0.6, y: b.maxY + r * 0.6 };
@@ -212,12 +214,16 @@ async function commitMarkup(c: PhaCtx, ctx: CommandContext, label: string, kind:
 }
 
 /** Write the tag into every entity of a markup and (re)place its bubble. */
-function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice, extent?: Vec2[]) {
+export function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice, extent?: Vec2[]) {
   applyTag(c, choice);
   const ents = groupEntities(doc, 'rl.id', id);
   const body = ents.filter((e) => e.data?.['rl.part'] !== 'bubble');
+  // the bubble of a symbol is as small as the symbol, on sheets with small symbols
+  const unit = paper(doc, 1);
+  const size = Math.min(1, ...body.map((e) => (e.type === 'insert' && isRedlineSymbol(e) ? Math.max(0.4, Math.abs(e.sx) / unit) : 1)));
   const pts = extent ?? body.flatMap((e) => {
-    const b = c.app.scene.bbox(e);
+    // (a symbol is small and often on a pipe: its bubble keeps clear of both)
+    const b = bboxExpand(c.app.scene.bbox(e), isRedlineSymbol(e) ? paper(doc, 2.5 * size) : 0);
     return [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY }];
   });
   doc.tx('Tag markup', () => {
@@ -230,7 +236,7 @@ function tagGroup(c: PhaCtx, doc: Drawing, id: string, choice: TagChoice, extent
         x.data = { ...data, ...(x.data?.['rl.part'] ? { 'rl.part': x.data['rl.part'] } : {}) };
       });
     }
-    if (pts.length) for (const e of bubble(doc, pts, choice.ref, data)) doc.add(e);
+    if (pts.length) for (const e of bubble(doc, pts, choice.ref, data, size)) doc.add(e);
   });
 }
 
@@ -315,7 +321,7 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
     },
     {
       name: 'RLADD',
-      label: 'Add',
+      label: 'Add line',
       icon: PHA_ICONS.add,
       description: 'Redline new linework (red polyline): click points, Enter to finish.',
       run: async (ctx) => {
@@ -324,6 +330,7 @@ export function phaCommands(c: PhaCtx): CommandDef[] {
         if (pts) await commitMarkup(c, ctx, 'Redline add', 'add', (d) => make(pts).map((e) => ({ ...e, data: d }) as NewEntity), pts);
       },
     },
+    ...symbolCommands(c),
     {
       name: 'RLDELETE',
       label: 'Delete',

@@ -8,7 +8,7 @@ import type { HistoryEntry } from '../core/document';
 import { entityGrips, moveGrip, translateEntity } from '../core/entity-utils';
 import { type Vec2, sub } from '../core/geom';
 import type { Entity } from '../core/types';
-import { NODE_LAYER, type PhaCtx, groupEntities, isNodeGraphic } from './context';
+import { NODE_LAYER, type PhaCtx, groupEntities, isNodeGraphic, isRedlineSymbol } from './context';
 import { PHA_ICONS } from './icons';
 
 export const SELECT_TOOL = 'NODESELECT';
@@ -61,8 +61,14 @@ export function installPrep(c: PhaCtx, changed: () => void): PrepMode {
   };
   const scope: PickScope = {
     picks: (e) => store.readOnly || isNodeGraphic(e) === inPrep(),
-    group: (e) => (isNodeGraphic(e) ? e.data!['pha.id'] : undefined),
-    moveGrip: (e, index, p) => (isNodeGraphic(e) ? movePart(groupEntities(app.doc, 'pha.id', e.data!['pha.id']), e, index, p) : undefined),
+    group: (e) => (isNodeGraphic(e) ? e.data!['pha.id'] : isRedlineSymbol(e) ? e.data!['rl.id'] : undefined),
+    moveGrip: (e, index, p) => {
+      if (isNodeGraphic(e)) return movePart(groupEntities(app.doc, 'pha.id', e.data!['pha.id']), e, index, p);
+      // a proposed symbol takes its bubble along; the bubble can be moved by itself
+      if (!isRedlineSymbol(e)) return;
+      const d = sub(p, entityGrips(e)[index]);
+      return groupEntities(app.doc, 'rl.id', e.data!['rl.id']).filter((x) => e.type === 'insert' || x.type !== 'insert').map((x) => translateEntity(x, d));
+    },
     dragOnly: () => !store.readOnly && inPrep(),
     refuses,
   };

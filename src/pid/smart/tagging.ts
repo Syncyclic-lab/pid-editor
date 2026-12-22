@@ -5,7 +5,7 @@ import type { Drawing } from '../../core/document';
 import type { InsertEnt } from '../../core/types';
 import { openDialog } from '../../ui/dialog';
 import { h } from '../../ui/dom';
-import { blockOf, pidKindOf, readTag, sym, writeTagNumber } from './common';
+import { blockOf, isProposed, pidKindOf, readTag, sym, writeTagNumber } from './common';
 import { orderByPosition } from './geo';
 import { SMART_ICONS } from './icons';
 import { LINE_COUNTER } from './linetag';
@@ -75,7 +75,7 @@ export function tagProblems(doc: Drawing): { duplicates: Map<string, InsertEnt[]
   const byTag = new Map<string, InsertEnt[]>();
   const untagged: InsertEnt[] = [];
   for (const e of doc.entities.values()) {
-    if (e.type !== 'insert') continue;
+    if (e.type !== 'insert' || isProposed(e)) continue;
     const t = readTag(doc, e);
     if (!t.expects) continue;
     if (!t.assigned) {
