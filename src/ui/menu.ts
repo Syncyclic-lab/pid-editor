@@ -55,6 +55,7 @@ export function installMenu(app: App, shell: Shell, hint: HintBar, openTools: ()
         'Screen',
         check('Dark mode', () => app.settings.theme === 'dark', () => void app.run('THEME')),
         check('Map of the sheet when zoomed in', () => app.settings.overview, () => app.setSetting('overview', !app.settings.overview)),
+        app.settings.pencil === 'none' ? null : check('Draw with a finger too, not only the pencil', () => app.settings.pencil === 'both', () => app.setSetting('pencil', app.settings.pencil === 'both' ? 'only' : 'both')),
         h('label', { class: 'menu-item' }, h('span', { class: 'grow' }, 'Scrolling'), wheel),
       ),
       section('Drawing help', ...shell.aids.map((a) => check(a.label, a.get, a.toggle)), item('More drawing settings', () => void app.run('OSNAP')), item('Units and symbol size', () => void app.run('UNITS'))),

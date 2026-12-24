@@ -71,6 +71,9 @@ automatically.
 ## Input (`app/input.ts`)
 * One state machine turns mouse, pen and touch into the same few things: a point, a pick, a dragged object, a box, a stroke,
   or moving the sheet. A drag from the first point to the second counts as both (`dragStart` in the point options).
+* `app/palm.ts` hears every pointer event first and drops those of the hand that holds a pencil, on the sheet and on
+  buttons. The setting `pencil` turns to `only` when a pencil is first used: fingers then move the sheet and do not draw.
+  A pencil aims like a finger (the point is where it is lifted), without the magnifier.
 * With no command running, dragging an object moves it (`App.dragged`): pipes that end on it follow, using `app.anchorsOf`.
   A `PickScope` may refuse (`grabs`) or do the move itself (`drag`).
 * `view.insets` is how much of the canvas the bars and drawers cover; `zoomExtents` keeps clear of it.

@@ -35,6 +35,8 @@ export interface AppSettings {
   autosave: boolean;
   /** What scrolling over the drawing does ('auto' tells a trackpad from a wheel). */
   wheel: WheelMode;
+  /** A pencil was used on this tablet: it draws alone, or fingers draw too. */
+  pencil: 'none' | 'only' | 'both';
 }
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -53,6 +55,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   autosave: true,
   wheel: 'auto',
   overview: true,
+  pencil: 'none',
 };
 
 export interface Importer {

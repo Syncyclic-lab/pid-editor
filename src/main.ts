@@ -207,7 +207,11 @@ async function boot() {
   installKeyboard(app, { hint, openTools, tool: (k) => belt.key(k) });
   new ContextBar(app);
   installLoupe(app);
-  app.on('pointer', (p: string) => (app.renderer.coarse = p === 'touch'));
+  app.on('pointer', (p: string) => (app.renderer.coarse = p === 'touch' || (p === 'pen' && navigator.maxTouchPoints > 0)));
+
+  // Safari zooms the whole page in a pinch over a bar, and leaves it pushed up when its keyboard closes
+  for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('focusout', () => setTimeout(() => !document.activeElement?.matches('input, textarea, select') && window.scrollTo(0, 0), 60));
 
   app.on('busy', (t: string | null) => setBusy(t));
 
