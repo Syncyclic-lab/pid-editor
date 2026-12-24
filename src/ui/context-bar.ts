@@ -63,6 +63,12 @@ export class ContextBar {
     const out: Action[] = [];
     const words = one && (text(one) || (one.type === 'insert' && hasAttribs((n) => app.doc.blocks.get(n), one))) ? one : markup ? ents.find((e) => e.data!['rl.kind'] === 'note' && text(e)) : undefined;
     if (words) out.push({ label: words.type === 'insert' ? 'Edit tag' : 'Edit text', icon: TOOL_ICONS.text, cmd: 'TEXTEDIT', text: true, run: () => void app.editEntity(words) });
+    const group = one?.type === 'insert' && !markup;
+    if (group && !words) out.push({ label: 'Add text', icon: TOOL_ICONS.textAdd, cmd: 'GROUPTEXT', text: true });
+    if (group) out.push({ label: 'Edit group', icon: TOOL_ICONS.groupEdit, cmd: 'BEDIT', text: true });
+    // in an open group
+    if (app.guide && ents.length && ents.every(text))
+      out.push({ label: 'Center in the shape around it', icon: TOOL_ICONS.center, cmd: 'CENTERTEXT', text: 'Center' }, { label: 'Line up with a part', icon: TOOL_ICONS.alignTo, cmd: 'ALIGNTEXT', text: 'Align' });
     if (ents.some((e) => e.data?.['pha.kind'] === 'memo') && new Set(ents.map((e) => e.data?.['pha.id'])).size === 1) out.push({ label: 'Edit text', icon: TOOL_ICONS.text, cmd: 'WORKNOTEEDIT', text: true });
     if (symbols.length || ents.every(text)) {
       out.push({ label: 'Turn', icon: TOOL_ICONS.turn, cmd: 'ROTATE', run: () => {
@@ -86,7 +92,7 @@ export class ContextBar {
     // (what belongs to the PHA register cannot be in a group)
     const pha = ents.some((e) => Object.keys(e.data ?? {}).some((k) => /^(rl|pha)\./.test(k)));
     if (ents.length > 1 && !pha) out.push({ label: 'Create group', icon: TOOL_ICONS.group, cmd: 'GROUP', text: 'Group' });
-    if (one?.type === 'insert' && !markup)
+    if (group)
       out.push({ label: 'Add to group', icon: TOOL_ICONS.groupAdd, cmd: 'GROUPADD', text: 'Add' }, { label: 'Remove from group', icon: TOOL_ICONS.groupRemove, cmd: 'GROUPREMOVE', text: 'Remove' });
     if (markup) out.push({ label: ents[0].data!['rl.ref'] ?? 'Link', icon: TOOL_ICONS.link, cmd: 'RLTAG', text: true });
     out.push({ label: 'Duplicate', icon: TOOL_ICONS.copy, cmd: 'DUPLICATE', run: () => duplicate(app) });

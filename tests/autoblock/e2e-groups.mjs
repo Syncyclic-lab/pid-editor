@@ -1,4 +1,4 @@
-// Browser test: Create Group, and Add and Remove on a group, by mouse and by touch.
+// Browser test: Create Group, Add and Remove on a group, and its texts, by mouse and by touch.
 // Run: node tests/autoblock/e2e-groups.mjs (server at APP_URL or http://localhost:5173/). SHOTS=<dir> saves pictures.
 import { clickWorld, closeApp, openApp, worldToClient } from '../../scripts/e2e-helpers.mjs';
 
@@ -278,6 +278,118 @@ const hint = (page) => page.textContent('.hint-text');
   check(s.join() === 'GROUP-1 P-101', 'Pick more, then Group', s);
   const wide = await page.evaluate(() => [...document.querySelectorAll('.ctxbar, .hint')].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth + 1));
   check(wide, 'the buttons fit on the screen');
+  check(!errors.length, 'no errors', errors);
+  await closeApp(browser);
+}
+
+{
+  console.log('text in a group');
+  const { browser, page, errors } = await openApp();
+  await setup(page);
+  // two tanks that look the same, drawn as loose lines and arcs, with a nozzle
+  const [id, twin] = await page.evaluate(() => {
+    const { app } = window;
+    const out = app.doc.tx('tanks', () => {
+      app.doc.removeMany([...app.doc.entities.keys()]);
+      const line = (id, x1, y1, x2, y2) => ({ id, type: 'line', layer: '0', p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+      const arc = (id, y, a0, a1) => ({ id, type: 'arc', layer: '0', c: { x: 30, y }, r: 30, a0, a1 });
+      app.doc.setBlock({ name: 'TANK-1', base: { x: 0, y: 0 }, auto: true, attdefs: [], entities: [line('l', 0, 0, 0, 80), line('r', 60, 0, 60, 80), arc('t', 80, 0, Math.PI), arc('b', 0, Math.PI, 2 * Math.PI), line('n', 60, 60, 75, 60)] });
+      return [40, 180].map((x) => app.doc.add({ type: 'insert', layer: '0', block: 'TANK-1', p: { x, y: 60 }, sx: 1, sy: 1, rot: 0, attribs: [] }).id);
+    });
+    return out;
+  });
+  const tank = { x: 40, y: 100 };
+  const values = () => page.evaluate((id) => window.app.doc.get(id).attribs.map((a) => ({ v: a.value, x: a.p.x, y: a.p.y, h: a.height, align: a.align, valign: a.valign })), id);
+  const near = (a, b) => Math.abs(a - b) < 0.01;
+  await clickWorld(page, tank);
+  await settle(page);
+  await page.click('.ctxbar [data-act=GROUPTEXT]');
+  await settle(page);
+  check(/^Click where the new text goes/.test(await hint(page)), 'a group without text offers Add text', await hint(page));
+  await clickWorld(page, { x: 71, y: 99.5 }); // (close to the middle of the tank, 70,100)
+  await settle(page);
+  await page.keyboard.type('TK-101');
+  await page.keyboard.press('Enter');
+  await settle(page);
+  let v = await values();
+  check(v.length === 1 && v[0].v === 'TK-101' && near(v[0].x, 30) && near(v[0].y, 40) && v[0].align === 'center', 'text written near the middle of the tank is centered in it', v);
+  await page.click('.hint .done');
+  await settle(page);
+
+  // from Edit tag
+  await page.click('.ctxbar [data-act=TEXTEDIT]');
+  await page.waitForSelector('.pidlib-att');
+  await page.locator('.pidlib-att input[type=text]').first().fill('TK-205');
+  await shot(page, '8-edit-tag');
+  await page.click('button:has-text("Add text"):visible >> nth=-1');
+  await settle(page);
+  await clickWorld(page, { x: 48, y: 130 });
+  await settle(page);
+  await page.keyboard.type('CAUSTIC');
+  await page.keyboard.press('Enter');
+  await settle(page);
+  await clickWorld(page, { x: 118, y: 126 });
+  await settle(page);
+  await page.keyboard.type('N1');
+  await page.keyboard.press('Enter');
+  await settle(page);
+  check(/^Click where the next text goes/.test(await hint(page)), 'it goes on until Done', await hint(page));
+  await page.keyboard.press('Escape');
+  await settle(page);
+  v = await values();
+  check(v.map((a) => a.v).join() === 'TK-205,CAUSTIC,N1', 'Edit tag changes a text and adds others where clicked', v);
+  let s = await state(page, id);
+  check(s.n === 2 && s.selected.join() === id && (await state(page, twin)).attribs.length === 0, 'they belong to this group only', s);
+
+  // in the opened group
+  await page.click('.ctxbar [data-act=BEDIT]');
+  await settle(page);
+  const find = (text) => page.evaluate((t) => [...window.app.doc.entities.values()].find((e) => e.text === t), text);
+  const middle = (text) => page.evaluate((t) => { const b = window.app.scene.bbox([...window.app.doc.entities.values()].find((e) => e.text === t)); return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }; }, text);
+  const drag = async (text, to) => {
+    const [p, q] = [await worldToClient(page, await middle(text)), await worldToClient(page, to)];
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await page.mouse.move(q.x, q.y, { steps: 6 });
+    await shot(page, `9-drag-${text}`);
+    await page.mouse.up();
+    await settle(page);
+  };
+  await drag('TK-205', { x: 71.2, y: 70 });
+  let e = await find('TK-205');
+  check(near(e.p.x, 70) && e.p.y < 75 && e.align === 'center', 'dragged text stays on the middle line of the tank', e);
+  await drag('CAUSTIC', { x: 85, y: 112 });
+  await page.click('.ctxbar [data-act=CENTERTEXT]');
+  await settle(page);
+  e = await find('CAUSTIC');
+  check(near(e.p.x, 70) && near(e.p.y, 100), 'Center puts it in the middle of the tank', e);
+  await shot(page, '10-center');
+  await page.click('.ctxbar [aria-label=Smaller]');
+  await settle(page);
+  const small = await find('CAUSTIC');
+  check(small.height < e.height && near(small.p.x, 70) && near(small.p.y, 100), 'and it stays there when it gets smaller', small);
+  await page.keyboard.press('Escape');
+  await clickWorld(page, await middle('N1'));
+  await settle(page);
+  await page.click('.ctxbar [data-act=ALIGNTEXT]');
+  await settle(page);
+  await clickWorld(page, { x: 108, y: 120 });
+  await settle(page);
+  await shot(page, '11-align');
+  await page.click('.hint [data-opt="Above"]');
+  await settle(page);
+  e = await find('N1');
+  check(near(e.p.x, 107.5) && e.p.y > 120 && e.align === 'center', 'Align puts it above the nozzle', e);
+  await page.keyboard.press('Escape');
+  await clickWorld(page, await middle('TK-205'));
+  await page.keyboard.press('Delete');
+  await settle(page);
+  await page.click('.ab-banner button:has-text("Save group")');
+  await settle(page);
+  v = await values();
+  check(v.map((a) => a.v).sort().join() === 'CAUSTIC,N1' && near(v[0].x, 30) && near(v[0].y, 40), 'the group is saved like that', v);
+  s = await state(page, twin);
+  check(s.attribs.length === 0 && s.parts === 5, 'and the tank that looks the same did not change', s);
   check(!errors.length, 'no errors', errors);
   await closeApp(browser);
 }

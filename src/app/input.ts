@@ -554,14 +554,16 @@ export class InputManager {
     if (!m) return;
     const app = this.app;
     const w = app.view.toWorld(sp);
-    const d = steady({ x: w.x - m.start.x, y: w.y - m.start.y }, app.view.px(7), shift);
-    m.next = app.dragged(m.hit, d);
+    const straight = steady({ x: w.x - m.start.x, y: w.y - m.start.y }, app.view.px(7), shift);
+    const lined = shift ? null : (app.guide?.(app.selectedEntities(), straight) ?? null);
+    m.next = app.dragged(m.hit, lined?.d ?? straight);
+    if (lined) m.next = m.next.map((e) => lined.settle(e));
     const hidden = new Set([...app.selection, ...m.next.map((e) => e.id)]);
     if (hidden.size !== app.renderer.hidden?.size) app.renderer.requestRender();
     app.renderer.hidden = hidden;
     // (parts of the selection that stay where they are, like the arrow of a note, are drawn too)
     const changed = new Set(m.next.map((e) => e.id));
-    app.renderer.overlay.preview = [...app.selectedEntities().filter((e) => !changed.has(e.id)), ...m.next];
+    app.renderer.overlay.preview = [...app.selectedEntities().filter((e) => !changed.has(e.id)), ...m.next, ...(lined?.show ?? [])];
     app.renderer.requestOverlay();
   }
 
