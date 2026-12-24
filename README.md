@@ -88,6 +88,8 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 - `AUTOBLOCK` runs it on demand (on the selection or the whole drawing); `BEDIT` edits a group in place with the rest of the drawing faded, `BCLOSE` saves or discards. `EXPLODE` turns an object back into loose geometry.
 - Pick several things and press Group (or Ctrl+G) to make a new group. Any text in it, or added to it later, becomes an attribute you can edit with Edit tag. `BLOCK` (Create Symbol) makes a reusable library symbol instead.
 - Pick a group and press Add to make text, lines or equipment part of it, picked from the sheet or made on the spot. Remove opens the group: pick what should come out. Other groups that look the same do not change.
+- **Edit tag** has an Add text button: click a spot and type, and the text belongs to the group.
+- **Edit group** opens a group. Text you drag lines up with the shapes, sides and texts around it (Shift drags freely). Center puts it in the middle of the tank or other shape it is in; Align puts it in, above, below or beside a part you pick. Text stays centered when it is resized or changed. Only that group changes, never others that look the same.
 - Auto-group only changes drawing geometry; PHA nodes, redlines and the register are not touched. A large sheet takes well under a second.
 
 ## Performance

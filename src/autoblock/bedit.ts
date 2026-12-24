@@ -1,20 +1,23 @@
 // In-place block editor (BEDIT / BCLOSE). The picked reference is swapped for its definition's
 // geometry, drawn where the reference sits, with the rest of the drawing faded. Attributes become
-// editable texts showing the reference's values. Saving rebuilds the definition (in block space),
-// restores the reference with the same id and refreshes the other references' attributes.
+// editable texts showing the reference's values, where they are in this reference. Saving rebuilds
+// the definition (in block space) and restores the reference with the same id. Other references
+// that look the same do not change: this one gets a definition of its own.
 
+import { registerAlignTools, textGuide } from './align-tools';
 import { addToGroup } from './group';
 import type { App } from '../app/app';
 import type { CommandContext } from '../app/commands';
 import type { Drawing } from '../core/document';
 import { transformEntity } from '../core/entity-utils';
-import { type Mat, matApply, matInvert, matScaleFactor } from '../core/geom';
-import type { AttDef, BlockDef, Entity, InsertEnt, TextEnt } from '../core/types';
+import { type Mat, matApply, matApplyVec, matInvert, matScaleFactor } from '../core/geom';
+import type { AttDef, AttribVal, BlockDef, Entity, InsertEnt, TextEnt } from '../core/types';
 import { readableRotation } from '../render/flatten';
 import { confirmDialog } from '../ui/dialog';
 import { h } from '../ui/dom';
+import { TOOL_ICONS } from '../ui/tool-icons';
 import type { Shell } from '../ui/shell';
-import { buildAttribs, insertMatrix, syncAttribs } from '../pid/library/logic';
+import { insertMatrix, ownDefinition } from '../pid/library/logic';
 
 const TAG = 'bedit';
 const L0 = 'bedit.l0';
@@ -51,39 +54,49 @@ export function openEntities(ins: InsertEnt, def: BlockDef, sid: string): Omit<E
     }
     out.push(e);
   }
-  const vals = new Map(ins.attribs.map((a) => [a.tag.toUpperCase(), a.value]));
-  for (const ad of def.attdefs) {
+  const here = new Map(ins.attribs.map((a) => [a.tag.toUpperCase(), a]));
+  const defs = new Map(def.attdefs.map((a) => [a.tag.toUpperCase(), a]));
+  for (const tag of new Set([...defs.keys(), ...here.keys()])) {
+    const own = here.get(tag);
+    const of = defs.get(tag);
+    const ad = { ...of, ...own } as AttDef & AttribVal;
+    if (!own?.color) delete ad.color;
+    if (of?.color && !own) ad.color = of.color;
+    if (own && !own.invisible) delete ad.invisible;
+    const value = of?.value ?? '';
     const t: Omit<TextEnt, 'id'> = {
       type: 'text',
       layer: ins.layer,
       p: matApply(M, ad.p),
-      text: (ad.constant ? ad.value : vals.get(ad.tag.toUpperCase()) ?? ad.value) || `{${ad.tag}}`,
+      text: (of?.constant ? value : own ? own.value : value) || `{${ad.tag}}`,
       height: ad.height * k,
       rot: readableRotation(M, ad.rot),
       align: ad.align,
       valign: ad.valign,
+      ...(ad.widthFactor && ad.widthFactor !== 1 ? { widthFactor: ad.widthFactor } : {}),
       ...(ad.color ? { color: ad.color } : {}),
-      data: { [TAG]: sid, attdef: ad.tag, default: ad.value, prompt: ad.prompt ?? ad.tag, ...(ad.invisible ? { invisible: '1' } : {}), ...(ad.constant ? { constant: '1' } : {}) },
+      data: { [TAG]: sid, attdef: ad.tag, default: value, prompt: ad.prompt ?? ad.tag, ...(ad.invisible ? { invisible: '1' } : {}), ...(ad.constant ? { constant: '1' } : {}) },
     };
     out.push(t);
   }
   return out;
 }
 
-/** Definition rebuilt from the edited world entities, plus the reference's attribute values. */
-export function closeDefinition(def: BlockDef, ins: InsertEnt, ents: Entity[]): { def: BlockDef; values: Record<string, string> } {
+/** Definition rebuilt from the edited world entities, plus the attributes of the reference, exactly where they are drawn. */
+export function closeDefinition(def: BlockDef, ins: InsertEnt, ents: Entity[]): { def: BlockDef; attribs: AttribVal[] } {
   const M = insertMatrix(ins, def);
   const Mi = matInvert(M);
   const k = matScaleFactor(M) || 1;
   const entities: Entity[] = [];
   const attdefs: AttDef[] = [];
-  const values: Record<string, string> = {};
+  const attribs: AttribVal[] = [];
   let i = 0;
   for (const src of ents) {
     const tag = src.data?.attdef;
     if (tag && (src.type === 'text' || src.type === 'mtext')) {
       const T = tag.toUpperCase();
       if (attdefs.some((a) => a.tag === T)) continue;
+      const dir = matApplyVec(Mi, { x: Math.cos(src.rot), y: Math.sin(src.rot) });
       const old = def.attdefs.find((a) => a.tag === T);
       const ad: AttDef = {
         ...(old ?? { prompt: src.data?.prompt || T }),
@@ -91,7 +104,7 @@ export function closeDefinition(def: BlockDef, ins: InsertEnt, ents: Entity[]): 
         value: src.data?.default ?? old?.value ?? '',
         p: matApply(Mi, src.p),
         height: src.height / k,
-        rot: src.rot - ins.rot,
+        rot: Math.atan2(dir.y, dir.x),
         align: src.type === 'text' ? src.align : 'left',
         valign: src.type === 'text' ? src.valign : 'top',
       } as AttDef;
@@ -102,8 +115,19 @@ export function closeDefinition(def: BlockDef, ins: InsertEnt, ents: Entity[]): 
       if (src.data?.constant === '1') ad.constant = true;
       attdefs.push(ad);
       const v = src.text === `{${T}}` ? '' : src.text;
-      values[T] = v;
       if (ad.constant) ad.value = v;
+      attribs.push({
+        tag: T,
+        value: v,
+        p: ad.p,
+        height: ad.height,
+        rot: ad.rot,
+        align: ad.align,
+        valign: ad.valign,
+        ...(ad.invisible ? { invisible: true } : {}),
+        ...(src.type === 'text' && src.widthFactor && src.widthFactor !== 1 ? { widthFactor: src.widthFactor } : {}),
+        ...(src.color ? { color: src.color } : {}),
+      });
       continue;
     }
     const e: any = transformEntity(structuredClone(src), Mi);
@@ -117,7 +141,7 @@ export function closeDefinition(def: BlockDef, ins: InsertEnt, ents: Entity[]): 
     }
     entities.push(e);
   }
-  return { def: { ...structuredClone(def), entities, attdefs }, values };
+  return { def: { ...structuredClone(def), entities, attdefs }, attribs };
 }
 
 export function registerBlockEditor(app: App, shell: Shell) {
@@ -133,6 +157,7 @@ export function registerBlockEditor(app: App, shell: Shell) {
     banner.hidden = !session;
     nameEl.textContent = session?.def.name ?? '';
     app.renderer.focus = session ? focus : null;
+    app.guide = session ? textGuide(app, focus) : null;
     app.renderer.requestRender();
   };
   const end = () => {
@@ -168,8 +193,7 @@ export function registerBlockEditor(app: App, shell: Shell) {
     });
     session = { id: sid, ins, def, M: insertMatrix(ins, def), before };
     show();
-    const others = [...doc.entities.values()].filter((e) => e.type === 'insert' && e.block === def.name).length;
-    ctx.print(`Editing group ${def.name}${others ? ` (${others} other reference(s) will update)` : ''}. Edit, add or erase objects, then BCLOSE to save.`);
+    ctx.print(`Editing group ${def.name}. Change, add or delete what is in it, then press Save group.`);
   }
 
   async function close(ctx: CommandContext) {
@@ -191,28 +215,23 @@ export function registerBlockEditor(app: App, shell: Shell) {
     if (!geo.length && !(await confirmDialog('Empty group', `Group ${s.def.name} has no objects left. Save it anyway?`, 'Save'))) return;
     // text written while the group was open can be edited like the rest of its texts
     const written = working.filter((e) => !isTemp(e, s.id) && !e.data?.attdef && (e.type === 'text' || e.type === 'mtext'));
-    const closed = closeDefinition(s.def, s.ins, working.filter((e) => !written.includes(e)));
-    const { def, ins } = addToGroup({ ...s.ins, attribs: buildAttribs(closed.def, closed.values, s.ins) }, closed.def, written, (e) => e.color ?? doc.layerOf(e).color);
-    let synced = 0;
+    const closed = closeDefinition(ownDefinition(doc, s.ins, s.def), s.ins, working.filter((e) => !written.includes(e)));
+    const { def, ins } = addToGroup({ ...s.ins, attribs: closed.attribs }, closed.def, written, (e) => e.color ?? doc.layerOf(e).color);
     doc.tx(`Save group ${def.name}`, () => {
       doc.removeMany(working.map((e) => e.id));
       doc.setBlock(def);
       doc.add(ins);
-      for (const e of [...doc.entities.values()]) {
-        if (e.type !== 'insert' || e.block !== def.name || e.id === s.ins.id) continue;
-        doc.update({ ...e, attribs: syncAttribs(def, e) });
-        synced++;
-      }
     });
     end();
-    ctx.print(`Group ${def.name} saved: ${def.entities.length} object(s), ${def.attdefs.length} attribute(s)${synced ? `, ${synced} other reference(s) updated` : ''}.`);
+    ctx.print(`Group ${def.name} saved: ${def.entities.length} object(s), ${def.attdefs.length} attribute(s).`);
   }
 
   app.register({
     name: 'BEDIT',
     aliases: ['BE', 'EDITBLOCK'],
     label: 'Edit Group',
-    description: 'Edit a group definition in place (BCLOSE to save)',
+    icon: TOOL_ICONS.groupEdit,
+    description: 'Open a group to move, resize, line up, write or delete what is in it',
     repeatable: false,
     run: (ctx) => open(ctx),
   });
@@ -223,6 +242,7 @@ export function registerBlockEditor(app: App, shell: Shell) {
     repeatable: false,
     run: (ctx) => close(ctx),
   });
+  registerAlignTools(app, () => (session ? focus : null));
   app.contextMenuProviders.push((a) => {
     if (session) return [{ label: `Save group ${session.def.name}`, cmd: 'BCLOSE' }];
     const sel = a.selectedEntities();

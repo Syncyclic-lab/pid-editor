@@ -234,7 +234,9 @@ async function attEdit(ctx: CommandContext, enhanced: boolean) {
     fake.attdefs.push({ ...attrib, tag: key, prompt: of.description || of.name });
     values[key] = attrib.value;
   }
-  const res = await attributeDialog(fake, values, { thumbDeps: def ? collectDeps((n) => doc.blocks.get(n), def) : [], title: enhanced ? `Enhanced Attribute Editor — ${ins.block}` : `Edit Attributes — ${ins.block}`, enhanced, heights, invisible });
+  // (GROUPTEXT is not everywhere: a markup of the PHA register is no group)
+  const adder = !enhanced && !Object.keys(ins.data ?? {}).some((k) => /^(rl|pha)\./.test(k)) && !ctx.app.refuses('GROUPTEXT') ? ctx.app.commands.get('GROUPTEXT') : undefined;
+  const res = await attributeDialog(fake, values, { canAdd: !!adder, thumbDeps: def ? collectDeps((n) => doc.blocks.get(n), def) : [], title: enhanced ? `Enhanced Attribute Editor — ${ins.block}` : `Edit Attributes — ${ins.block}`, enhanced, heights, invisible });
   ctx.clearHighlight();
   if (!res) return;
   const cur = doc.get(ins.id);
@@ -258,6 +260,10 @@ async function attEdit(ctx: CommandContext, enhanced: boolean) {
     }
   });
   ctx.print(`Attributes of ${ins.block} updated.`);
+  if (res.add) {
+    ctx.app.select([ins.id], false);
+    await adder!.run(ctx);
+  }
 }
 
 // ATTDISP: show invisible attributes (display only).

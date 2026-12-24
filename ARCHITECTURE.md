@@ -186,7 +186,8 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   paper mm) in IndexedDB under `autoblock.profile:<id>`. `window.autoBlock` exposes them for tests.
 * Block editor (`bedit.ts`): `BEDIT` replaces the reference with its definition's geometry tagged
   `data.bedit` (attributes as texts with `data.attdef`), `renderer.focus` fades the rest; `BCLOSE` rebuilds the
-  definition through the inverse insert matrix, restores the reference (same id) and syncs other references.
+  definition through the inverse insert matrix and restores the reference (same id). Texts open where this reference shows
+  them and are saved exactly there; other references do not change (`ownDefinition`).
 
 ## Groups
 * What the code calls a block (`BlockDef` + `insert`, as in DWG/DXF) is called a **group** everywhere in the UI. Command
@@ -197,6 +198,11 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
 * `GROUP` (Ctrl+G, Group beside several picked things) makes a new group with `makeGroup`. All text that joins a group, when it
   is made, with Add or in Edit Group, becomes an attribute; wrapped text gives one per drawn line. `innerAttribs` lists the tags
   of symbols inside a group so they can be edited too. The dialog for a reusable library symbol, `BLOCK`, is "Create Symbol".
+* `GROUPTEXT` (Add text in the Edit tag dialog, or beside a group without text) writes attributes where the user clicks.
+* `autoblock/align.ts` (geometry) + `align-tools.ts`: text in an open group lines up. `app.guide`, set while a group is open,
+  adjusts a drag and draws the guide lines; `CENTERTEXT` uses `roomAt`, the smallest closed shape around the text (loose lines
+  and arcs that meet end to end count) or else the lines around it; `ALIGNTEXT` offers the `spotsAt` a picked part.
+  Lined-up text is held by that side or middle (`holdBy`), so it stays lined up when its value or size changes.
 * `GROUPREMOVE` swaps the group for its parts (`doc.silently`) while it is open; `closeOpenGroups` (an `openTransform`)
   puts the group back in a drawing that was saved in between.
 

@@ -28,5 +28,9 @@ export const TOOL_ICONS = {
   group: '<rect x="3" y="3" width="18" height="18" rx="1.5" stroke-dasharray="3 2.4"/><path d="M7 7.5h5v5H7z"/><circle cx="15" cy="15" r="2.6"/>',
   groupAdd: '<rect x="3" y="3" width="13" height="13" rx="1.5" stroke-dasharray="2.6 2.2"/><path d="M18 14v8M14 18h8"/>',
   groupRemove: '<rect x="3" y="3" width="13" height="13" rx="1.5" stroke-dasharray="2.6 2.2"/><path d="M14 18.5h8"/>',
+  groupEdit: '<path d="M10 20.5H4.5A1.5 1.5 0 013 19V4.5A1.5 1.5 0 014.5 3H19a1.5 1.5 0 011.5 1.5V9" stroke-dasharray="3 2.4"/><path d="M12 20l.8-3.4 6-6a1.6 1.6 0 012.3 0l.3.3a1.6 1.6 0 010 2.3l-6 6z"/>',
+  textAdd: '<path d="M3 6.5V4h12v2.5M9 4v13M6.5 17h5"/><path d="M18 13v8M14 17h8"/>',
+  center: '<circle cx="12" cy="12" r="9"/><path d="M7.5 12h9M9.5 9h5M9.5 15h5"/>',
+  alignTo: '<path d="M4 3v18"/><path d="M8 7h12M8 12h8M8 17h10"/>',
   link: '<path d="M10 14a4 4 0 005.7 0l3-3A4 4 0 0013 5.3l-1 1M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0011 18.7l1-1"/>',
 } as const;

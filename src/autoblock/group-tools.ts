@@ -5,12 +5,14 @@
 
 import type { App } from '../app/app';
 import { CancelError, type CommandContext } from '../app/commands';
-import type { BBox } from '../core/geom';
 import type { Entity, InsertEnt } from '../core/types';
 import type { Shell } from '../ui/shell';
 import { TOOL_ICONS } from '../ui/tool-icons';
-import { bboxCenter, bboxUnion } from '../core/geom';
-import { ownDefinition } from '../pid/library/logic';
+import { type BBox, type Vec2, bboxCenter, bboxUnion, matScaleFactor } from '../core/geom';
+import { typeAt, usualHeight } from '../features/draw/cmd-text';
+import { lineUp } from './align';
+import { guideLines, partsAround } from './align-tools';
+import { insertMatrix, ownDefinition } from '../pid/library/logic';
 import { OPEN_GROUP, OPEN_PART, addToGroup, canJoin, closeOpenGroups, groupParts, isGroup, makeGroup, removeFromGroup } from './group';
 
 /** What can be made on the spot, and which of the new objects are meant (a valve also cuts the pipe in two). */
@@ -115,6 +117,56 @@ async function add(ctx: CommandContext) {
   }
 }
 
+/** Click a spot and type: the text is part of the group from the start. Goes on until Done. */
+async function addText(ctx: CommandContext) {
+  const { app, doc } = ctx;
+  const group = await pickGroup(ctx, 'Select the group to write in');
+  if (!group) return;
+  const id = group.id;
+  let added = 0;
+  try {
+    for (;;) {
+      const ins = doc.get(id);
+      const def = isGroup(ins) ? doc.blocks.get(ins.block) : undefined;
+      if (!isGroup(ins) || !def) return;
+      app.clearSelection();
+      // it looks like the texts that are there
+      const shown = ins.attribs.filter((a) => a.value && !a.invisible);
+      const like = [...shown].sort((a, b) => a.height - b.height)[shown.length >> 1];
+      const height = like ? like.height * matScaleFactor(insertMatrix(ins, def)) : usualHeight(doc);
+      const color = like ? (like.color ?? ins.color) : ins.color;
+      const near = partsAround(app, [ins], height);
+      const lined = (p: Vec2) => lineUp(near, { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, app.view.px(8));
+      const box = outline(app, app.scene.bbox(ins));
+      const r = await ctx.getPoint({
+        prompt: added ? 'Specify where the next text goes' : 'Specify where the new text goes',
+        noSnap: true,
+        preview: (p) => {
+          const l = lined(p);
+          return [...box, ...guideLines(l.show)];
+        },
+      });
+      if (r.kind !== 'point') return;
+      const l = lined(r.p);
+      app.renderer.overlay.preview = box;
+      // on a middle line it is written from the middle
+      const e = await typeAt(ctx, { x: r.p.x + l.d.x, y: r.p.y + l.d.y }, height, { layer: ins.layer, ...(color ? { color } : {}) }, (l.y === 0 ? 3 : 6) + (l.x === 0 ? 2 : 1));
+      if (!e) continue;
+      const own = ownDefinition(doc, ins, def);
+      const next = addToGroup(ins, own, [{ ...e, id: '_new' } as Entity], colorIn(app));
+      doc.tx('Add text to group', () => {
+        doc.setBlock(next.def);
+        doc.update(next.ins);
+      });
+      added++;
+    }
+  } finally {
+    app.renderer.overlay.preview = [];
+    if (doc.get(id)) app.select([id], false);
+    if (added) app.message(`${added} text${added > 1 ? 's' : ''} added to the group.`, 'success');
+  }
+}
+
 async function remove(ctx: CommandContext) {
   const { app, doc } = ctx;
   const ins = await pickGroup(ctx, 'Select the group to remove from');
@@ -186,6 +238,14 @@ export function registerGroupTools(app: App, shell: Shell) {
     run: add,
   });
   app.register({
+    name: 'GROUPTEXT',
+    label: 'Add Text to Group',
+    icon: TOOL_ICONS.textAdd,
+    description: 'Click a spot and type: the text becomes an attribute of the group',
+    repeatable: false,
+    run: addText,
+  });
+  app.register({
     name: 'GROUPREMOVE',
     label: 'Remove from Group',
     icon: TOOL_ICONS.groupRemove,
@@ -198,5 +258,7 @@ export function registerGroupTools(app: App, shell: Shell) {
   app.contextMenuProviders.push((a) => (a.selection.size > 1 && a.selectedEntities().every((e) => canJoin(e)) ? [{ label: 'Create group', cmd: 'GROUP' }] : []));
   shell.addButton('insert', 'block', { cmd: 'GROUPADD', size: 'sm' });
   shell.addButton('insert', 'block', { cmd: 'GROUPREMOVE', size: 'sm' });
+  shell.addButton('insert', 'block', { cmd: 'GROUPTEXT', size: 'sm' });
+  shell.addButton('insert', 'block', { cmd: 'BEDIT', size: 'sm' });
   app.openTransforms.push(closeOpenGroups);
 }

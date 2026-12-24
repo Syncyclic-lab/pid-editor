@@ -5,7 +5,7 @@ import type { CommandContext, CommandDef } from '../../app/commands';
 import type { Drawing } from '../../core/document';
 import { type Vec2, add, deg, dist, fmt, rad, rotate, sub } from '../../core/geom';
 import { textWidth } from '../../core/text-metrics';
-import type { DimensionEnt, Entity, MTextEnt, NewEntity, TextEnt } from '../../core/types';
+import type { DimensionEnt, Entity, EntityBase, MTextEnt, NewEntity, TextEnt } from '../../core/types';
 import { flattenRoot } from '../../render/flatten';
 import { asPreview, boxPts, cssColor, curProps, fmtNum, isAnnotation, state, textHeightDefault } from './common';
 import {
@@ -88,7 +88,7 @@ async function cmdDtext(ctx: CommandContext) {
 // ------------------------------------------------------------------ WRITE
 
 /** The text height used most in the drawing, so that new text looks like it belongs there. */
-function usualHeight(doc: Drawing): number {
+export function usualHeight(doc: Drawing): number {
   const count = new Map<number, number>();
   for (const e of doc.entities.values()) if (e.type === 'text' || e.type === 'mtext') count.set(e.height, (count.get(e.height) ?? 0) + 1);
   const [most] = [...count].sort((a, b) => b[1] - a[1]);
@@ -100,17 +100,24 @@ async function cmdWrite(ctx: CommandContext) {
   const { app, doc } = ctx;
   const r = await ctx.getPoint({ prompt: 'Specify start point of text', noSnap: true });
   if (r.kind !== 'point') return;
-  const props = curProps(doc);
-  const height = usualHeight(doc);
-  const ed = new InlineEditor(app, { p: r.p, height, rot: 0, width: 0, attach: 7, color: cssColor(app, props), placeholder: 'Type here', minPx: 16, enterFinishes: true, opaque: true }, 'block');
-  ctx.onCleanup(() => ed.destroy());
-  const done = await readEditor(ctx, ed, 'Enter text', { clickAway: true });
-  const text = done.kind === 'text' ? done.value.trimEnd() : '';
-  if (!text.trim()) return;
-  const e: NewEntity = text.includes('\n') ? { type: 'mtext', ...props, p: r.p, text, height, rot: 0, width: 0, attach: 7 } : { type: 'text', ...props, p: r.p, text, height, rot: 0, align: 'left', valign: 'baseline' };
+  const e = await typeAt(ctx, r.p, usualHeight(doc), curProps(doc));
+  if (!e) return;
   let id = '';
   doc.tx('Text', () => (id = doc.add(e).id));
   app.select([id], false);
+}
+
+/** Type a text on the sheet. `attach`: which part of it is at p, like that of an mtext. Null when nothing was typed. */
+export async function typeAt(ctx: CommandContext, p: Vec2, height: number, props: Pick<EntityBase, 'layer' | 'color'>, attach = 7): Promise<Omit<TextEnt, 'id'> | Omit<MTextEnt, 'id'> | null> {
+  const ed = new InlineEditor(ctx.app, { p, height, rot: 0, width: 0, attach, color: cssColor(ctx.app, props), placeholder: 'Type here', minPx: 16, enterFinishes: true, opaque: true }, 'block');
+  ctx.onCleanup(() => ed.destroy());
+  const done = await readEditor(ctx, ed, 'Enter text', { clickAway: true });
+  ed.destroy();
+  const text = done.kind === 'text' ? done.value.trimEnd() : '';
+  if (!text.trim()) return null;
+  if (text.includes('\n')) return { type: 'mtext', ...props, p, text, height, rot: 0, width: 0, attach };
+  const { align, valign } = justifyToAlign(attachToJustify(attach));
+  return { type: 'text', ...props, p, text, height, rot: 0, align, valign: valign === 'bottom' ? 'baseline' : valign };
 }
 
 // ------------------------------------------------------------------ MTEXT

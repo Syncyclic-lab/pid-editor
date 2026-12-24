@@ -21,12 +21,16 @@ export interface AttrDialogOpts {
   heights?: Record<string, number>;
   invisible?: Record<string, boolean>;
   okLabel?: string;
+  /** A button that keeps what was changed and goes on to add text. */
+  canAdd?: boolean;
 }
 
 export interface AttrDialogResult {
   values: Record<string, string>;
   heights: Record<string, number>;
   invisible: Record<string, boolean>;
+  /** Add text was pressed. */
+  add?: boolean;
 }
 
 /** Edit attribute values of a block (placement prompt, ATTEDIT, EATTEDIT). */
@@ -76,12 +80,13 @@ export async function attributeDialog(def: BlockDef, values: Record<string, stri
     content,
     width: o.enhanced ? 560 : 440,
     buttons: [
+      ...(o.canAdd ? [{ label: 'Add text', value: 'add' }] : []),
       { label: 'Cancel', value: 'cancel' },
       { label: o.okLabel ?? 'OK', value: 'ok', primary: true },
     ],
   });
-  if (r !== 'ok') return null;
-  const out: AttrDialogResult = { values: {}, heights: {}, invisible: {} };
+  if (r !== 'ok' && r !== 'add') return null;
+  const out: AttrDialogResult = { values: {}, heights: {}, invisible: {}, add: r === 'add' };
   for (const [tag, inp] of inputs) out.values[tag] = inp.value;
   for (const [tag, inp] of hIn) {
     const v = parseFloat(inp.value);

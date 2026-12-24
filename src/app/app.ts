@@ -115,6 +115,15 @@ export interface PickScope {
   refuses(def: CommandDef): string | undefined;
 }
 
+/** Things that are being dragged line up with what is around them. */
+export interface Guided {
+  d: Vec2;
+  /** Drawn while it is lined up. */
+  show: Entity[];
+  /** What becomes of a dragged thing when it is let go there. */
+  settle(e: Entity): Entity;
+}
+
 export type EntityEditor = (e: Entity, app: App) => boolean | Promise<boolean>;
 
 export interface ContextMenuItem {
@@ -179,6 +188,8 @@ export class App {
   openTransforms: ((json: DrawingJSON) => DrawingJSON)[] = [];
   exporters: Exporter[] = [];
   contextMenuProviders: ((app: App) => ContextMenuItem[])[] = [];
+  /** Set while a group is open: where the things dragged by d should go (null: just there). */
+  guide: ((moving: Entity[], d: Vec2) => Guided | null) | null = null;
   prompt: PromptState | null = null;
   private scope: PickScope | null = null;
   private handlers = new Map<string, Set<Handler>>();

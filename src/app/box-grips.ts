@@ -1,5 +1,5 @@
 // Handles around a single symbol or text: a corner makes it bigger or smaller (the opposite corner
-// stays), the round one above turns it.
+// stays, or the middle of centered text), the round one above turns it.
 
 import { transformEntity } from '../core/entity-utils';
 import { type BBox, type Vec2, angleOf, dist, matMul, matRotate, matScale, matTranslate } from '../core/geom';
@@ -29,6 +29,9 @@ export function pivotOf(e: Entity, b: BBox): Vec2 {
   return e.type === 'insert' ? e.p : { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
 }
 
+/** Text that is held by its middle is sized about it, so that it stays centered. */
+const centered = (e: Entity) => (e.type === 'text' && e.align === 'center' && e.valign === 'middle') || (e.type === 'mtext' && e.attach === 5);
+
 /** `gap`: px between the object and its handles. */
 export function boxGrips(e: Entity, b: BBox, gap = 9): Grip[] {
   const corners: Vec2[] = [
@@ -40,8 +43,9 @@ export function boxGrips(e: Entity, b: BBox, gap = 9): Grip[] {
   const size = dist(corners[0], corners[2]);
   if (!(size > 0)) return [];
   const out: Grip[] = corners.map((p, i) => {
-    const fixed = corners[(i + 2) % 4];
+    const fixed = centered(e) && 'p' in e ? (e.p as Vec2) : corners[(i + 2) % 4];
     const diag = { x: p.x - fixed.x, y: p.y - fixed.y };
+    const len2 = diag.x * diag.x + diag.y * diag.y;
     return {
       id: e.id,
       index: i,
@@ -50,7 +54,7 @@ export function boxGrips(e: Entity, b: BBox, gap = 9): Grip[] {
       dy: p.y === b.minY ? gap : -gap,
       cursor: i % 2 ? 'nwse-resize' : 'nesw-resize',
       hint: 'Drag to change the size',
-      edit: (q: Vec2) => scaleAbout(e, fixed, Math.max(0.05, ((q.x - fixed.x) * diag.x + (q.y - fixed.y) * diag.y) / (size * size))),
+      edit: (q: Vec2) => scaleAbout(e, fixed, Math.max(0.05, ((q.x - fixed.x) * diag.x + (q.y - fixed.y) * diag.y) / len2)),
     };
   });
   const top = { x: (b.minX + b.maxX) / 2, y: b.maxY };
