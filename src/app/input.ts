@@ -16,6 +16,7 @@ import {
   matchKeyword,
 } from './commands';
 import { steady } from './drag-move';
+import { PalmGuard } from './palm';
 import type { SnapResult } from './snap';
 import { WheelReader } from './wheel';
 
@@ -27,7 +28,7 @@ export type Req =
   | { kind: 'string'; opts: StringOpts }
   | { kind: 'number'; opts: NumberOpts };
 
-/** One finger, or the mouse on something it can drag, that is down and has not done anything yet. */
+/** One finger or pencil, or the mouse on something it can drag, that is down and has not done anything yet. */
 interface Press {
   sp: Vec2;
   /** What it does when it moves. 'aim' places a point where it is released. */
@@ -35,6 +36,8 @@ interface Press {
   moved?: boolean;
   grip?: Grip | null;
   grab?: Entity | null;
+  /** Where it is now, while it aims. */
+  at?: Vec2;
 }
 
 interface Pending {
@@ -72,9 +75,11 @@ export class InputManager {
   private wheel = new WheelReader();
   /** What the drawing was last touched with. */
   pointer: 'mouse' | 'pen' | 'touch' = 'mouse';
-  /** With a pen around, fingers only move the sheet while drawing freehand. */
-  private penSeen = false;
-  private lastPen = 0;
+  /** The pen since it came down: a tap, or held still for the menu. */
+  private pen: { sp: Vec2; moved: boolean; held: boolean } | null = null;
+  /** The last moves of a finger that slides the sheet, and the sheet gliding on after it. */
+  private slid: { t: number; dx: number; dy: number }[] = [];
+  private glide = 0;
   /** The space bar is down: the mouse moves the sheet. */
   private spaceHeld = false;
   private spacePanned = false;
@@ -376,6 +381,17 @@ export class InputManager {
   // ------------------------------------------------------------ mouse, pen and fingers
   attach(el: HTMLElement) {
     this.el = el;
+    new PalmGuard(
+      el,
+      () => this.app.settings.pencil !== 'none',
+      () => {
+        if (this.app.settings.pencil !== 'none' || !navigator.maxTouchPoints) return;
+        this.app.setSetting('pencil', 'only');
+        this.app.message('Pencil found: it draws, and fingers move the sheet.');
+      },
+    );
+    // Safari holds back or drops short pencil strokes (it looks for handwriting) unless this is refused
+    for (const type of ['touchstart', 'touchmove'] as const) el.addEventListener(type, (e) => e.preventDefault(), { passive: false });
     const invalidateRect = () => {
       this.rect = null;
     };
@@ -385,7 +401,7 @@ export class InputManager {
     el.addEventListener('pointermove', (e) => (e.pointerType === 'touch' ? this.onTouchMove(e) : this.onMove(e)));
     el.addEventListener('pointerdown', (e) => (e.pointerType === 'touch' ? this.onTouchDown(e) : this.onDown(e)));
     el.addEventListener('pointerup', (e) => (e.pointerType === 'touch' ? this.onTouchUp(e) : this.onUp(e)));
-    el.addEventListener('pointercancel', (e) => (e.pointerType === 'touch' ? this.onTouchCancel(e) : this.dropGesture()));
+    el.addEventListener('pointercancel', (e) => (e.pointerType === 'touch' ? this.onTouchCancel(e) : this.onCancel()));
     el.addEventListener('pointerleave', (e) => {
       if (e.pointerType === 'touch') return;
       this.cursorScreen = null;
@@ -395,12 +411,12 @@ export class InputManager {
     el.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      if (this.pointer === 'touch') return; // a long press selects (onTouchDown)
+      if (this.pointer === 'touch' || this.pen) return; // a long press has its own meaning (onTouchDown, onDown)
       if (this.pending) this.enter();
       else this.menuAt(this.screenPt(e), e.clientX, e.clientY);
     });
     el.addEventListener('dblclick', (e) => {
-      if (this.pointer !== 'touch') void this.openAt(this.screenPt(e));
+      if (this.pointer === 'mouse') void this.openAt(this.screenPt(e)); // (else: twiceAt)
     });
   }
 
@@ -419,7 +435,17 @@ export class InputManager {
 
   /** How far (px) from a thing still counts as on it: a fingertip is less exact than a mouse. */
   get reach(): number {
-    return this.pointer === 'touch' ? 16 : this.app.renderer.pickbox + 1;
+    return this.pointer === 'touch' ? 16 : this.app.renderer.pickbox + (this.pointer === 'pen' ? 5 : 1);
+  }
+
+  /** How far (px) a press may move and still be a click. */
+  private get slop(): number {
+    return this.pointer === 'pen' ? 7 : 4;
+  }
+
+  /** With a pencil in use, fingers move the sheet and leave the drawing to it. */
+  private get fingersDraw(): boolean {
+    return this.app.settings.pencil !== 'only';
   }
 
   private tolWorld(): number {
@@ -428,6 +454,7 @@ export class InputManager {
 
   private onWheel(e: WheelEvent) {
     e.preventDefault();
+    cancelAnimationFrame(this.glide);
     this.setPointer('mouse');
     const sp = this.screenPt(e);
     const v = this.app.view;
@@ -479,7 +506,7 @@ export class InputManager {
   /** Released at sp after a drag that began with the press for the previous point. */
   private giveDragEnd(sp: Vec2) {
     const req = this.pending?.req;
-    if (this.cornerDown && req?.kind === 'point' && req.opts.drag && dist(sp, this.cornerDown) > 4) this.givePoint(sp);
+    if (this.cornerDown && req?.kind === 'point' && req.opts.drag && dist(sp, this.cornerDown) > this.slop) this.givePoint(sp);
     this.cornerDown = null;
   }
 
@@ -595,13 +622,12 @@ export class InputManager {
   // --- mouse and pen
 
   private onDown(e: PointerEvent) {
-    this.setPointer(e.pointerType === 'pen' ? 'pen' : 'mouse');
-    if (e.pointerType === 'pen') {
-      this.penSeen = true;
-      if (this.touches.size) this.onTouchCancel(null); // the hand resting on the screen
-    }
+    const pen = e.pointerType === 'pen';
+    this.setPointer(pen ? 'pen' : 'mouse');
+    cancelAnimationFrame(this.glide);
     this.rect = this.el!.getBoundingClientRect();
     const sp = this.screenPt(e);
+    this.pen = pen && e.button === 0 ? { sp, moved: false, held: false } : null;
     this.el!.focus?.();
     if (e.button === 1 || (e.button === 0 && (this.app.panMode || this.spaceHeld))) {
       e.preventDefault();
@@ -619,6 +645,11 @@ export class InputManager {
     const p = this.pending;
     const w = this.app.view.toWorld(sp);
     if (p && (p.req.kind === 'point' || p.req.kind === 'number')) {
+      if (pen) {
+        // most pencils do not show the spot before they touch: the point is where it is lifted
+        this.press = { sp, mode: 'aim' };
+        return this.aim(sp);
+      }
       if (p.req.kind === 'point') this.cornerDown = sp;
       this.givePoint(sp);
       return;
@@ -634,7 +665,12 @@ export class InputManager {
     // nothing running, or picking things for a command
     const shift = e.shiftKey;
     if (!p) {
+      if (pen) this.holdForMenu();
       const g = this.gripAt(sp);
+      if (g && pen) {
+        this.press = { sp, mode: 'grip', grip: g };
+        return;
+      }
       if (g) {
         this.cornerDown = sp;
         this.app.startGripEdit(g);
@@ -652,7 +688,41 @@ export class InputManager {
     this.win = { start: w, startScreen: sp, shift, moved: false, hit };
   }
 
+  /** Held still, the pencil opens the menu when it is lifted (the mouse has a button for it). */
+  private holdForMenu() {
+    const mine = this.pen!;
+    window.setTimeout(() => {
+      if (this.pen !== mine || mine.moved) return;
+      mine.held = true;
+      this.app.renderer.overlay.hold = mine.sp;
+      this.app.renderer.requestOverlay();
+    }, 500);
+  }
+
   private onUp(e: PointerEvent) {
+    const pen = this.pen;
+    if (!pen || e.button !== 0) return this.release(e);
+    const sp = this.screenPt(e);
+    this.pen = null;
+    this.app.renderer.overlay.hold = null;
+    if (pen.held && !pen.moved) {
+      this.dropGesture();
+      this.menuAt(sp, e.clientX, e.clientY);
+      return;
+    }
+    this.release(e);
+    if (!pen.moved && this.twiceAt(sp, e.timeStamp)) void this.openAt(sp);
+  }
+
+  /** Taken away by the system. What the pencil has drawn so far stays. */
+  private onCancel() {
+    this.pen = null;
+    this.app.renderer.overlay.hold = null;
+    if (this.stroke && this.stroke.length > 1) this.strokeEnd();
+    this.dropGesture();
+  }
+
+  private release(e: PointerEvent) {
     try {
       this.el!.releasePointerCapture(e.pointerId);
     } catch {
@@ -672,14 +742,19 @@ export class InputManager {
       return this.endMove(true);
     }
     if (this.press) {
+      const pr = this.press;
       this.press = null;
+      if (pr.mode === 'aim' || (pr.mode === 'grip' && pr.moved)) {
+        this.cornerDown = null;
+        return this.givePoint(sp);
+      }
       this.clickAt(sp, e.shiftKey);
       return;
     }
     this.giveDragEnd(sp);
     const win = this.win;
     if (!win) return;
-    if (dist(sp, win.startScreen) > 4) this.finishWindow(this.app.view.toWorld(sp), e.shiftKey || win.shift);
+    if (dist(sp, win.startScreen) > this.slop) this.finishWindow(this.app.view.toWorld(sp), e.shiftKey || win.shift);
     else {
       this.cancelWindow();
       if (win.hit) this.pickEntity(win.hit, win.shift);
@@ -691,21 +766,55 @@ export class InputManager {
   private onMove(e: PointerEvent) {
     if (e.pointerType === 'pen' && this.pointer !== 'pen') this.setPointer('pen');
     if (e.pointerType === 'mouse' && this.pointer !== 'mouse') this.setPointer('mouse');
+    const sp = this.screenPt(e);
+    if (this.pen && !this.pen.moved && dist(sp, this.pen.sp) > this.slop) {
+      this.pen.moved = true;
+      this.app.renderer.overlay.hold = null;
+    }
     if (this.pan) {
       this.app.view.panBy(e.clientX - this.pan.x, e.clientY - this.pan.y);
       this.pan = { x: e.clientX, y: e.clientY };
       return;
     }
-    const sp = this.screenPt(e);
     if (this.stroke) {
       const all = e.getCoalescedEvents?.() ?? [];
       for (const c of all.length ? all : [e]) this.strokeTo(this.screenPt(c));
       this.onMoveAt(sp, e.shiftKey);
       return;
     }
-    if (this.press?.grab && !this.move && dist(sp, this.press.sp) > 4) this.startMove(this.press.grab, this.press.sp);
+    if (this.press?.mode === 'aim' || this.press?.mode === 'grip') {
+      if (this.pen?.moved) this.aimFrom(this.press, sp);
+      else if (this.press.mode === 'aim') this.aim(sp);
+      return;
+    }
+    if (this.press?.grab && !this.move && dist(sp, this.press.sp) > this.slop) this.startMove(this.press.grab, this.press.sp);
     if (this.move) return this.moveTo(sp, e.shiftKey);
     this.onMoveAt(sp, e.shiftKey);
+  }
+
+  /** An aiming finger or pencil has moved to sp; the first time, that may give the point it came down on. */
+  private aimFrom(pr: Press, sp: Vec2) {
+    const first = !pr.at;
+    pr.at = sp;
+    if (first && pr.mode === 'grip') {
+      this.cornerDown = pr.sp;
+      pr.moved = true;
+      this.app.startGripEdit(pr.grip!);
+    } else if (first && this.pending?.req.kind === 'point' && this.pending.req.opts.dragStart) {
+      this.cornerDown = pr.sp;
+      this.givePoint(pr.sp);
+      // the next point is asked for in a moment
+      queueMicrotask(() => setTimeout(() => this.press === pr && this.aim(pr.at!), 0));
+      return;
+    }
+    this.aim(sp);
+  }
+
+  /** Whether this tap is the second one at the same spot. */
+  private twiceAt(sp: Vec2, t: number): boolean {
+    const twice = !!this.lastTap && t - this.lastTap.t < 350 && dist(sp, this.lastTap.sp) < 24;
+    this.lastTap = twice ? null : { t, sp };
+    return twice;
   }
 
   /** A click or tap with nothing running: pick what is there, or nothing. */
@@ -720,8 +829,9 @@ export class InputManager {
   // --- fingers: one points, picks or slides the sheet; two always move and zoom the sheet
 
   private onTouchDown(e: PointerEvent) {
-    if (this.pointer === 'pen' && e.timeStamp - this.lastPen < 500) return; // the hand, not a finger
     e.preventDefault();
+    cancelAnimationFrame(this.glide);
+    this.slid = [];
     this.setPointer('touch');
     this.rect = this.el!.getBoundingClientRect();
     const sp = this.screenPt(e);
@@ -729,7 +839,10 @@ export class InputManager {
     this.el!.setPointerCapture(e.pointerId);
     this.touches.set(e.pointerId, sp);
     if (this.touches.size > 1) {
-      if (!this.pinch) this.dropGesture();
+      if (!this.pinch) {
+        this.dropGesture();
+        this.app.renderer.overlay.hold = null;
+      }
       this.pinch = this.pinchState();
       this.app.renderer.overlay.cursor = null;
       return;
@@ -737,10 +850,10 @@ export class InputManager {
     const app = this.app;
     const req = this.pending?.req;
     if (app.panMode) this.press = { sp, mode: 'pan' };
-    else if (req?.kind === 'point' || req?.kind === 'number') {
+    else if (this.fingersDraw && (req?.kind === 'point' || req?.kind === 'number')) {
       this.press = { sp, mode: 'aim' };
       this.aim(sp);
-    } else if (req?.kind === 'stroke') this.press = { sp, mode: this.penSeen ? 'pan' : 'stroke' };
+    } else if (req?.kind === 'stroke') this.press = { sp, mode: this.fingersDraw ? 'stroke' : 'pan' };
     else if (req) this.press = { sp, mode: 'pan' };
     else {
       const grip = this.gripAt(sp);
@@ -782,23 +895,9 @@ export class InputManager {
     const first = !pr.moved;
     pr.moved = true;
     switch (pr.mode) {
-      case 'aim': {
-        const req = this.pending?.req;
-        if (first && req?.kind === 'point' && req.opts.dragStart) {
-          this.cornerDown = pr.sp;
-          this.givePoint(pr.sp);
-          // the next point is asked for in a moment
-          queueMicrotask(() => setTimeout(() => this.press === pr && this.aim(this.touches.get(e.pointerId) ?? sp), 0));
-          return;
-        }
-        return this.aim(sp);
-      }
+      case 'aim':
       case 'grip':
-        if (first) {
-          this.cornerDown = pr.sp;
-          this.app.startGripEdit(pr.grip!);
-        }
-        return this.aim(sp);
+        return this.aimFrom(pr, sp);
       case 'grab':
         if (first) this.startMove(pr.grab!, pr.sp);
         return this.moveTo(sp, false);
@@ -814,6 +913,7 @@ export class InputManager {
         return this.onMoveAt(sp, false);
       case 'pan':
         this.app.view.panBy(sp.x - before.x, sp.y - before.y);
+        this.slid.push({ t: e.timeStamp, dx: sp.x - before.x, dy: sp.y - before.y });
     }
   }
 
@@ -851,15 +951,40 @@ export class InputManager {
         if (!this.pending) this.menuAt(sp, e.clientX, e.clientY);
       }
     } else if (!pr.moved) this.tap(sp, e.timeStamp);
+    else this.glideOn(e.timeStamp);
     o.cursor = null;
     this.cursorScreen = null;
     o.hover = null;
     this.app.renderer.requestOverlay();
   }
 
+  /** Let go of in a swing, the sheet glides on and slows down. */
+  private glideOn(t: number) {
+    const swing = this.slid.filter((s) => t - s.t < 80);
+    this.slid = [];
+    if (swing.length < 2 || t - swing[swing.length - 1].t > 32 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const time = Math.max(16, t - swing[0].t);
+    let vx = swing.reduce((n, s) => n + s.dx, 0) / time;
+    let vy = swing.reduce((n, s) => n + s.dy, 0) / time;
+    if (Math.hypot(vx, vy) < 0.3) return;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.max(0, Math.min(40, now - last));
+      last = now;
+      this.app.view.panBy(vx * dt, vy * dt);
+      const slower = Math.exp(-dt / 220);
+      vx *= slower;
+      vy *= slower;
+      if (Math.hypot(vx, vy) > 0.03) this.glide = requestAnimationFrame(step);
+    };
+    this.glide = requestAnimationFrame(step);
+  }
+
   private tap(sp: Vec2, t: number) {
     const w = this.app.view.toWorld(sp);
     const req = this.pending?.req;
+    if (!this.fingersDraw && !this.app.panMode && (req?.kind === 'stroke' || req?.kind === 'point' || req?.kind === 'number'))
+      return this.app.message('Fingers move the sheet while you use a pencil. To change that, tap Draw with finger.');
     if (req?.kind === 'stroke') {
       this.stroke = [];
       this.strokeTo(sp);
@@ -872,19 +997,13 @@ export class InputManager {
       return;
     }
     if (req && !this.app.panMode) return;
-    if (this.lastTap && t - this.lastTap.t < 350 && dist(sp, this.lastTap.sp) < 24 && (this.app.panMode || this.hitAt(sp))) {
-      this.lastTap = null;
-      void this.openAt(sp);
-      return;
-    }
-    this.lastTap = { t, sp };
+    if (this.twiceAt(sp, t) && (this.app.panMode || this.hitAt(sp))) return void this.openAt(sp);
     if (req) return;
     this.clickAt(sp, this.app.addMode);
   }
 
-  private onTouchCancel(e: PointerEvent | null) {
-    if (e) this.touches.delete(e.pointerId);
-    else this.touches.clear();
+  private onTouchCancel(e: PointerEvent) {
+    if (!this.touches.delete(e.pointerId)) return;
     this.dropGesture();
     if (!this.touches.size) this.pinch = null;
     this.app.renderer.overlay.hold = null;
@@ -895,17 +1014,18 @@ export class InputManager {
     return b ? { d: dist(a, b), c: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } } : null;
   }
 
-  /** Show where the point would go, with a magnifier beside the finger. */
+  /** Show where the point would go, with a magnifier beside a finger. */
   private aim(sp: Vec2) {
     this.onMoveAt(sp, false);
-    this.app.emit('loupe', { finger: sp, at: this.lastSnap ? this.app.view.toScreen(this.lastSnap.p) : sp });
+    if (this.pointer === 'touch') this.app.emit('loupe', { finger: sp, at: this.lastSnap ? this.app.view.toScreen(this.lastSnap.p) : sp });
   }
 
   private onMoveAt(sp: Vec2, _shift: boolean) {
     const app = this.app;
     const o = app.renderer.overlay;
     this.cursorScreen = sp;
-    o.cursor = sp;
+    // (the tip of a pencil shows where it draws)
+    o.cursor = this.stroke && this.pointer === 'pen' ? null : sp;
     this.cursorWorld = app.view.toWorld(sp);
     const p = this.pending;
     o.tooltip = null;
@@ -940,7 +1060,7 @@ export class InputManager {
       o.tracking = null;
       app.emitCursor(this.cursorWorld);
       if (this.win) {
-        if (!this.win.moved && dist(sp, this.win.startScreen) > 4) this.win.moved = true;
+        if (!this.win.moved && dist(sp, this.win.startScreen) > this.slop) this.win.moved = true;
         if (this.win.moved && !(this.win.hit && this.app.doc.readOnly)) {
           const crossing = this.cursorWorld.x < this.win.start.x;
           o.box = { a: this.win.start, b: this.cursorWorld, crossing };
@@ -978,7 +1098,7 @@ export class InputManager {
   }
 
   private gripAt(sp: Vec2) {
-    const reach = this.pointer === 'touch' ? 22 : 8;
+    const reach = this.pointer === 'touch' ? 22 : this.pointer === 'pen' ? 14 : 8;
     let best: Grip | null = null;
     let bestD = reach;
     for (const g of this.app.renderer.grips) {

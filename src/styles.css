@@ -58,7 +58,9 @@ body {
   overflow: hidden;
   /* no page zoom or pull-to-refresh under a finger */
   overscroll-behavior: none;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
   background: var(--bg);
   color: var(--text);
   font: 15px/1.4 var(--font);
@@ -105,8 +107,10 @@ textarea {
   background: transparent;
   cursor: pointer;
 }
-.tbtn:hover:not(:disabled) {
-  background: var(--panel2);
+@media (hover: hover) {
+  .tbtn:hover:not(:disabled) {
+    background: var(--panel2);
+  }
 }
 .tbtn:disabled {
   opacity: 0.3;
@@ -148,8 +152,10 @@ textarea {
   background: transparent;
   cursor: pointer;
 }
-.sheet-open:hover {
-  background: var(--panel2);
+@media (hover: hover) {
+  .sheet-open:hover {
+    background: var(--panel2);
+  }
 }
 .sheet-count {
   color: var(--muted);
@@ -181,9 +187,11 @@ textarea {
   color: var(--muted);
   cursor: pointer;
 }
-.search-btn:hover {
-  border-color: var(--accent);
-  color: var(--text);
+@media (hover: hover) {
+  .search-btn:hover {
+    border-color: var(--accent);
+    color: var(--text);
+  }
 }
 .text-btn {
   height: 36px;
@@ -195,8 +203,10 @@ textarea {
   font-weight: 600;
   cursor: pointer;
 }
-.text-btn:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  .text-btn:hover {
+    border-color: var(--accent);
+  }
 }
 .text-btn.primary {
   border-color: var(--accent);
@@ -336,9 +346,15 @@ body.dragging .stage::after {
   white-space: nowrap;
   cursor: pointer;
 }
-.hint-btn:hover,
-.hint-ok:hover {
-  background: color-mix(in srgb, var(--on-ink) 24%, transparent);
+@media (hover: hover) {
+  .hint-btn:hover,
+  .hint-ok:hover {
+    background: color-mix(in srgb, var(--on-ink) 24%, transparent);
+  }
+}
+.hint-btn[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .hint-btn.done,
 .hint-ok {
@@ -409,8 +425,10 @@ body.dragging .stage::after {
 .tray-btn > span {
   display: grid;
 }
-.belt-btn:hover {
-  background: var(--panel2);
+@media (hover: hover) {
+  .belt-btn:hover {
+    background: var(--panel2);
+  }
 }
 .belt-btn.running {
   background: var(--accent);
@@ -436,8 +454,10 @@ body.dragging .stage::after {
   white-space: nowrap;
   cursor: pointer;
 }
-.tray-btn:hover {
-  background: var(--panel2);
+@media (hover: hover) {
+  .tray-btn:hover {
+    background: var(--panel2);
+  }
 }
 .tray-btn.running {
   background: var(--panel3);
@@ -480,8 +500,10 @@ body.dragging .stage::after {
 .ctx-btn > span:first-child {
   display: grid;
 }
-.ctx-btn:hover {
-  background: var(--panel2);
+@media (hover: hover) {
+  .ctx-btn:hover {
+    background: var(--panel2);
+  }
 }
 .ctx-btn.on {
   background: var(--accent);
@@ -1571,6 +1593,55 @@ body:has(.dlg-backdrop) .busy {
   .ctx-btn {
     min-width: 46px;
     height: 46px;
+  }
+  .hint-btn,
+  .hint-ok,
+  .hint .hint-field,
+  .tray-btn,
+  .tbtn,
+  .topbar .ws-btn,
+  .search-btn,
+  .text-btn,
+  .dock-x {
+    min-height: 44px !important;
+  }
+  .tbtn,
+  .dock-x {
+    min-width: 44px;
+  }
+  .topbar {
+    height: 56px;
+  }
+  .search-btn > span {
+    display: grid;
+  }
+  /* (in the menu too, and the name of the sheet needs the room) */
+  .topbar .keys-btn {
+    display: none;
+  }
+  .lp-row {
+    grid-template-columns: 36px minmax(60px, 1fr) 38px 38px 38px 38px 34px;
+  }
+  .lp-cur,
+  .lp-ico {
+    height: 40px;
+  }
+  .lp-color {
+    width: 28px;
+    height: 28px;
+  }
+  /* a press that lasts is not a wish to select the words on a button */
+  .topbar,
+  .belt-host,
+  .hint,
+  .ctxbar,
+  .ctxmenu,
+  .menu,
+  .dock-head,
+  .overview {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

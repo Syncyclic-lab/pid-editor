@@ -63,7 +63,7 @@ export class Finder {
     this.el.hidden = false;
     this.field.value = '';
     this.search();
-    if (this.app.input.pointer !== 'touch') this.field.focus();
+    if (!this.app.renderer.coarse) this.field.focus();
   }
 
   close() {

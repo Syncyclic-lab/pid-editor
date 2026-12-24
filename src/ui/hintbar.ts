@@ -14,6 +14,7 @@ export class HintBar {
   private opts: HTMLElement;
   private form: HTMLElement;
   private lengthBtn: HTMLButtonElement;
+  private fingerBtn: HTMLButtonElement;
   private doneBtn: HTMLButtonElement;
   private cancelBtn: HTMLButtonElement;
   private prompt: PromptState | null = null;
@@ -28,10 +29,11 @@ export class HintBar {
     this.field = h('input', { class: 'hint-field', type: 'text', spellcheck: false, autocomplete: 'off' });
     this.form = h('form', { class: 'hint-form' }, this.field, h('button', { class: 'hint-ok', type: 'submit' }, 'OK'));
     this.lengthBtn = h('button', { class: 'hint-btn', title: 'Type an exact length (or just start typing it)', onclick: () => this.type('') }, 'Exact length');
+    this.fingerBtn = h('button', { class: 'hint-btn hint-finger', title: 'Off: only the pencil draws, and fingers move the sheet', onclick: () => app.setSetting('pencil', app.settings.pencil === 'both' ? 'only' : 'both') }, 'Draw with finger');
     this.doneBtn = h('button', { class: 'hint-btn done', title: 'Enter', onclick: () => app.input.enter() });
     this.cancelBtn = h('button', { class: 'hint-btn', title: 'Esc', onclick: () => app.escape() }, 'Cancel');
     this.log = h('div', { class: 'cmd-hist', role: 'log' });
-    this.el = h('div', { class: 'hint', hidden: true }, this.text, this.opts, this.lengthBtn, this.form, this.doneBtn, this.cancelBtn);
+    this.el = h('div', { class: 'hint', hidden: true }, this.text, this.opts, this.lengthBtn, this.fingerBtn, this.form, this.doneBtn, this.cancelBtn);
     host.append(this.el, this.log);
     // buttons must not take the keyboard away from the drawing
     this.el.addEventListener('mousedown', (e) => (e.target as HTMLElement).closest('button') && e.preventDefault());
@@ -47,7 +49,7 @@ export class HintBar {
       else this.closeField();
     });
     app.on('prompt', (p: PromptState | null) => this.render(p));
-    app.on('pointer', () => this.prompt && this.render(this.prompt));
+    for (const ev of ['pointer', 'settings']) app.on(ev, () => this.prompt && this.render(this.prompt));
     app.on('message', (m: { text: string; kind: string }) => this.message(m.text, m.kind));
     app.on('contextmenu', (m: { x: number; y: number; items: any[] }) =>
       contextMenu(
@@ -89,6 +91,9 @@ export class HintBar {
     this.doneBtn.textContent = doneLabel(p);
     this.cancelBtn.hidden = this.app.panMode; // nothing to take back
     this.lengthBtn.hidden = p.kind !== 'point' || !p.base;
+    const { pencil } = this.app.settings;
+    this.fingerBtn.hidden = pencil === 'none' || this.app.panMode || (p.kind !== 'point' && p.kind !== 'stroke' && p.kind !== 'number');
+    this.fingerBtn.setAttribute('aria-pressed', String(pencil === 'both'));
     if (p.typed) {
       this.doneBtn.hidden = p.def === undefined || p.def === '';
       this.form.hidden = false;
@@ -97,7 +102,7 @@ export class HintBar {
       this.field.placeholder = p.def ? String(p.def) : '';
       if (!same) this.field.value = '';
       // (a finger that is about to point does not want a keyboard over the sheet)
-      if (p.typed === 'text' || this.app.input.pointer !== 'touch') this.field.focus({ preventScroll: true });
+      if (p.typed === 'text' || !this.app.renderer.coarse) this.field.focus({ preventScroll: true });
     } else if (!same) this.closeField();
   }
 

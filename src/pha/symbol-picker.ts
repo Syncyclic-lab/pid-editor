@@ -102,7 +102,7 @@ export function openPicker(app: App, f: Family): () => void {
   el.style.left = `${Math.max(8, Math.min(shown ? at.left + at.width / 2 - el.offsetWidth / 2 : host.left + 12, window.innerWidth - el.offsetWidth - 8))}px`;
   el.style.bottom = `${window.innerHeight - (shown ? at.top : host.bottom) + 12}px`;
   // (a keyboard would cover the symbols on a tablet)
-  if (app.input.pointer !== 'touch') search.focus();
+  if (!app.renderer.coarse) search.focus();
   return () => {
     el.remove();
     app.renderer.over.focus();
