@@ -5,7 +5,7 @@ import { entityLabel } from '../core/entity-utils';
 import { type Vec2, angleOf, bboxFrom2, bboxIsEmpty, deg, dist, fmt } from '../core/geom';
 import type { Entity } from '../core/types';
 import { clearAutosave, resetFileHandle, saveProject } from '../io/project';
-import { confirmDialog, formDialog, openDialog, pickFile } from '../ui/dialog';
+import { closeAllDialogs, confirmDialog, formDialog, openDialog, pickFile } from '../ui/dialog';
 import { h } from '../ui/dom';
 import { ICONS } from '../ui/icons';
 import { duplicate } from '../ui/keyboard';
@@ -537,7 +537,7 @@ export function registerBuiltins(app: App) {
     },
     {
       name: 'HELP',
-      aliases: ['?', 'COMMANDS'],
+      aliases: ['COMMANDS'],
       label: 'Help',
       icon: ICONS.help,
       transparent: true,
@@ -616,7 +616,7 @@ function showHelp(app: App) {
     const rows = defs.map((d) =>
       h(
         'tr',
-        { class: 'help-row', title: 'Run ' + d.name, onclick: () => (document.querySelector('.dlg-backdrop')?.remove(), app.run(d.name)) },
+        { class: 'help-row', title: 'Run ' + d.name, onclick: () => (closeAllDialogs(), app.run(d.name)) },
         h('td', null, h('b', null, d.name)),
         h('td', null, (d.aliases ?? []).join(', ')),
         h('td', null, d.label + (d.description ? ' — ' + d.description : '')),

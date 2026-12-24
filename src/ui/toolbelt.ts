@@ -8,7 +8,7 @@ import { h, svgIcon } from './dom';
 import type { Shell } from './shell';
 import { TOOL_ICONS } from './tool-icons';
 
-interface Tool {
+export interface Tool {
   label: string;
   icon: string;
   key?: string;
@@ -19,6 +19,18 @@ interface Tool {
 }
 
 const LINES = ['PIPE', 'PIPEMINOR', 'UTILITYLINE', 'SIGELEC', 'SIGPNEU', 'SIGSOFT', 'SIGCAP', 'SIGHYD', 'SIGEM', 'SIGMECH'];
+/** The tools of Edit, in the order of the bar. */
+export const EDIT_TOOLS: Tool[] = [
+  { label: 'Select', icon: TOOL_ICONS.select, key: 'v', tip: 'Pick things, drag them to move them', cmds: [{ cmd: 'POINTER' }] },
+  { label: 'View', icon: TOOL_ICONS.hand, key: 'h', tip: 'Look around without changing anything: drag to move, double-click to zoom in', cmds: [{ cmd: 'PAN' }] },
+  { label: 'Line', icon: TOOL_ICONS.pipe, key: 'p', tip: 'Draw pipes and signal lines', cmds: LINES.map((cmd) => ({ cmd })) },
+  { label: 'Valve', icon: TOOL_ICONS.valve, key: 'a', tip: 'Add a valve or fitting. On a pipe it cuts the pipe for you', cmds: [{ cmd: 'ADDVALVE' }] },
+  { label: 'Instrument', icon: TOOL_ICONS.instrument, key: 'i', tip: 'Add an instrument bubble', cmds: [{ cmd: 'ADDINST' }] },
+  { label: 'Equipment', icon: TOOL_ICONS.equipment, key: 'e', tip: 'Add a pump, vessel, exchanger and so on', cmds: [{ cmd: 'ADDEQUIP' }] },
+  { label: 'Text', icon: TOOL_ICONS.text, key: 't', tip: 'Click a spot and type', cmds: [{ cmd: 'WRITE' }] },
+  { label: 'Markup', icon: TOOL_ICONS.markup, key: 'm', tip: 'Red pen, clouds and notes', cmds: [{ cmd: 'RLPEN', label: 'Pen' }, { cmd: 'RLCLOUD', label: 'Cloud' }, { cmd: 'RLNOTE', label: 'Note' }, { cmd: 'RLADD', label: 'Straight line' }, { cmd: 'RLDELETE', label: 'Cross out' }] },
+  { label: 'Eraser', icon: TOOL_ICONS.eraser, key: 'x', tip: 'Rub over things to remove them', cmds: [{ cmd: 'ERASER' }] },
+];
 /** These may run in between without ending a tool that stays on. */
 const PASSING = new Set(['UNDO', 'REDO', 'SAVE', 'SAVEAS', 'SHEETNEXT', 'SHEETPREV']);
 
@@ -37,17 +49,7 @@ export class Toolbelt {
     openTools: () => void,
   ) {
     const has = (c: { cmd: string }) => !!app.commands.get(c.cmd);
-    this.tools = [
-      { label: 'Select', icon: TOOL_ICONS.select, key: 'v', tip: 'Pick things, drag them to move them', cmds: [{ cmd: 'POINTER' }] },
-      { label: 'View', icon: TOOL_ICONS.hand, key: 'h', tip: 'Look around without changing anything: drag to move, double-click to zoom in', cmds: [{ cmd: 'PAN' }] },
-      { label: 'Line', icon: TOOL_ICONS.pipe, key: 'p', tip: 'Draw pipes and signal lines', cmds: LINES.map((cmd) => ({ cmd })) },
-      { label: 'Valve', icon: TOOL_ICONS.valve, key: 'a', tip: 'Add a valve or fitting. On a pipe it cuts the pipe for you', cmds: [{ cmd: 'ADDVALVE' }] },
-      { label: 'Instrument', icon: TOOL_ICONS.instrument, key: 'i', tip: 'Add an instrument bubble', cmds: [{ cmd: 'ADDINST' }] },
-      { label: 'Equipment', icon: TOOL_ICONS.equipment, key: 'e', tip: 'Add a pump, vessel, exchanger and so on', cmds: [{ cmd: 'ADDEQUIP' }] },
-      { label: 'Text', icon: TOOL_ICONS.text, key: 't', tip: 'Click a spot and type', cmds: [{ cmd: 'WRITE' }] },
-      { label: 'Markup', icon: TOOL_ICONS.markup, key: 'm', tip: 'Red pen, clouds and notes', cmds: [{ cmd: 'RLPEN', label: 'Pen' }, { cmd: 'RLCLOUD', label: 'Cloud' }, { cmd: 'RLNOTE', label: 'Note' }, { cmd: 'RLADD', label: 'Straight line' }, { cmd: 'RLDELETE', label: 'Cross out' }] },
-      { label: 'Eraser', icon: TOOL_ICONS.eraser, key: 'x', tip: 'Rub over things to remove them', cmds: [{ cmd: 'ERASER' }] },
-    ].map((t) => ({ ...t, cmds: t.cmds.filter(has) })).filter((t) => t.cmds.length);
+    this.tools = EDIT_TOOLS.map((t) => ({ ...t, cmds: t.cmds.filter(has) })).filter((t) => t.cmds.length);
 
     this.tray = h('div', { class: 'tray edit-tray', hidden: true });
     this.el = h(

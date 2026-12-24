@@ -13,19 +13,12 @@ export interface KeyTargets {
   openTools(): void;
 }
 
-const CTRL: Record<string, string> = { y: 'REDO', c: 'COPYCLIP', v: 'PASTECLIP', x: 'CUTCLIP', d: 'DUPLICATE', g: 'GROUP', a: 'SELECTALL', s: 'SAVE', o: 'OPEN', n: 'NEW', p: 'PLOT', '1': 'PROPERTIES' };
-const CTRL_SHIFT: Record<string, string> = { c: 'COPYBASE', v: 'PASTEBLOCK', s: 'SAVEAS', z: 'REDO' };
+export const CTRL: Record<string, string> = { y: 'REDO', c: 'COPYCLIP', v: 'PASTECLIP', x: 'CUTCLIP', d: 'DUPLICATE', g: 'GROUP', a: 'SELECTALL', s: 'SAVE', o: 'OPEN', n: 'NEW', p: 'PLOT', '1': 'PROPERTIES' };
+export const CTRL_SHIFT: Record<string, string> = { c: 'COPYBASE', v: 'PASTEBLOCK', s: 'SAVEAS', z: 'REDO' };
+export const FKEYS: Record<string, string> = { F1: 'HELP', F3: 'OSNAPTOGGLE', F7: 'GRID', F8: 'ORTHO', F9: 'SNAP', F10: 'POLAR' };
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 
 export function installKeyboard(app: App, to: KeyTargets) {
-  const fkeys: Record<string, () => void> = {
-    F1: () => app.run('HELP'),
-    F3: () => app.toggle('osnap'),
-    F7: () => app.toggle('grid'),
-    F8: () => app.toggle('ortho'),
-    F9: () => app.toggle('snapMode'),
-    F10: () => app.toggle('polar'),
-  };
   const inField = (t: EventTarget | null) => {
     const el = t as HTMLElement | null;
     return !!el?.tagName && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
@@ -33,9 +26,9 @@ export function installKeyboard(app: App, to: KeyTargets) {
 
   window.addEventListener('keydown', (e) => {
     if (isDialogOpen()) return;
-    if (fkeys[e.key] && !e.ctrlKey && !e.altKey) {
+    if (FKEYS[e.key] && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
-      fkeys[e.key]();
+      void app.run(FKEYS[e.key]);
       return;
     }
     const k = e.key.toLowerCase();
@@ -122,7 +115,8 @@ export function installKeyboard(app: App, to: KeyTargets) {
         return true;
       }
     } else if (req) return false;
-    if (k === '/' || k === '?') return to.openTools(), true;
+    if (k === '?') return void app.run('SHORTCUTS'), true;
+    if (k === '/') return to.openTools(), true;
     if (k === '+' || k === '=') return v.zoomAt(mid, 1.4), true;
     if (k === '-') return v.zoomAt(mid, 1 / 1.4), true;
     if (k === '0') return app.zoomExtents(), true;

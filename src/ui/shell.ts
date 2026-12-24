@@ -190,6 +190,14 @@ export class Shell {
     return el;
   }
 
+  /** The commands of all tools, by subject. */
+  subjects(): { title: string; cmds: string[] }[] {
+    return [...this.tabs.values()]
+      .sort((a, b) => a.order - b.order)
+      .flatMap((t) => [...t.groups.values()])
+      .map((g) => ({ title: g.el.querySelector('h3')!.textContent!, cmds: [...g.items.querySelectorAll<HTMLElement>('[data-cmd]')].map((b) => b.dataset.cmd!) }));
+  }
+
   refreshActive() {
     for (const { el, active } of this.activeButtons) el.classList.toggle('on', !!active());
   }

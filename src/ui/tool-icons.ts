@@ -14,6 +14,7 @@ export const TOOL_ICONS = {
   sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>',
   moon: '<path d="M20 14.2A8.3 8.3 0 119.8 4a6.6 6.6 0 0010.2 10.2z"/>',
   menu: '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
+  keys: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 9.8h.01M9 9.8h.01M12 9.8h.01M15 9.8h.01M18 9.8h.01M6 14.2h.01M18 14.2h.01M9 14.2h6"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
   turn: '<path d="M19.5 12a7.5 7.5 0 11-2.5-5.6"/><path d="M17.5 2.5v4.3h-4.3"/>',
   flip: '<path d="M12 3v18" stroke-dasharray="2.5 2.5"/><path d="M9 7v10H2.5zM15 7v10h6.5z"/>',

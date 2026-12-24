@@ -31,7 +31,7 @@ import { type TagChoice, tagCard } from './tag-card';
 import { PHA_ICONS } from './icons';
 import { type NoteText, isNote, isNoteText, noteCorners, notePlace, rewrite, withText } from './note';
 import { inkCommands } from './ink';
-import { SELECT_TOOL } from './prep';
+import { SELECT_TOOL } from './tool-lists';
 import { drawingSize } from './symbol-picker';
 import { symbolCommands } from './symbols';
 import { workCommands } from './work';

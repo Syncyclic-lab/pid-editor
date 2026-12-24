@@ -1110,6 +1110,112 @@ textarea:focus {
   margin: 8px 0;
 }
 
+/* shortcut index */
+.keys-head {
+  position: sticky;
+  top: -14px; /* (the padding of the dialog) */
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: -14px -14px 0;
+  padding: 14px;
+  background: var(--panel);
+}
+.keys-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--panel3);
+}
+.keys-tab {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+.keys-tab[aria-selected='true'] {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--lift);
+}
+.keys-tab span {
+  margin-left: 6px;
+  font-weight: 400;
+}
+.keys-head input {
+  flex: 1;
+  min-width: 180px;
+}
+.keys-list h3 {
+  margin: 14px 0 0;
+  font-size: 17px;
+}
+.keys-list p {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+.keys-cols {
+  columns: 270px;
+  column-gap: 20px;
+}
+.keys-cols section {
+  break-inside: avoid;
+  padding-top: 10px;
+}
+.keys-cols h4 {
+  margin: 0 8px 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.keys-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+}
+button.keys-row {
+  cursor: pointer;
+}
+button.keys-row:hover,
+button.keys-row:focus-visible {
+  background: var(--hover);
+}
+.keys-row > span:last-child {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+.keys-row kbd {
+  min-width: 24px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--panel2);
+  font: inherit;
+  font-size: 13px;
+  text-align: center;
+}
+@media (pointer: coarse) {
+  .keys-row {
+    min-height: 44px;
+  }
+}
+
 /* toasts */
 .toasts {
   position: fixed;
@@ -1432,6 +1538,7 @@ body:has(.dlg-backdrop) .busy {
   .zoom-ctl,
   .overview,
   .theme-btn,
+  .keys-btn,
   .ctx-btn .lbl {
     display: none;
   }

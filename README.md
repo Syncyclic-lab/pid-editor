@@ -42,6 +42,7 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 
 **Drafting**
 - AutoCAD-style commands and aliases (`L`, `PL`, `C`, `M`, `CO`, `TR`, `O`, …) in the search box, typed coordinates (`x,y`, `@dx,dy`, `@dist<angle`) and direct distance entry.
+- **Shortcut index** (`?`, or the keyboard button at the top): every key and typed shortcut on one page, with a tab each for Edit, PHA Prep and PHA Update. Click one to run it; the search narrows the list.
 - Object snaps (endpoint, midpoint, center, quadrant, intersection, perpendicular, nearest, insertion, node, symbol port), ortho, polar tracking, grid and snap.
 - Selection by pick, window and crossing; dragging, resizing and turning by handles; Details and Layers panels.
 - Draw: line, polyline, rectangle, polygon, circle, arc, ellipse, spline, hatch, wipeout, revision cloud, text, multiline text, dimensions and leaders.
