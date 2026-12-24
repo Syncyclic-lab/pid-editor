@@ -5,8 +5,8 @@ import type { Drawing } from '../../core/document';
 import type { InsertEnt } from '../../core/types';
 import { openDialog } from '../../ui/dialog';
 import { h } from '../../ui/dom';
-import { GROUPED } from '../library/logic';
-import { allInserts, blockOf, isProposed, pidKindOf, readTag, sym, writeTagNumber } from './common';
+import { GROUPED, nextInStyle } from '../library/logic';
+import { allInserts, blockOf, isProposed, pidKindOf, readTag, setAttrib, sym, writeTagNumber } from './common';
 import { orderByPosition } from './geo';
 import { SMART_ICONS } from './icons';
 import { LINE_COUNTER } from './linetag';
@@ -144,6 +144,16 @@ export function autoTag(doc: Drawing, ents: InsertEnt[], band: number): { tagged
     const prefix = (info.prefix || blockOf(doc, e)?.pid?.tagPrefix || '').toUpperCase();
     if (!prefix) {
       noPrefix++;
+      continue;
+    }
+    // tags of this kind were typed another way: go on like that
+    const def = blockOf(doc, e);
+    const next = def && info.mode === 'tag' && prefix === def.pid?.tagPrefix?.toUpperCase() ? nextInStyle(doc, def, used) : null;
+    if (next) {
+      if (next.prefix) doc.setSettings({ tagCounters: { ...(doc.settings.tagCounters ?? {}), [next.prefix]: next.n + 1 } });
+      used.set(next.prefix, new Set(used.get(next.prefix)).add(next.n));
+      doc.update(setAttrib(doc, e, info.tagAttr!, next.tag));
+      tagged++;
       continue;
     }
     let set = used.get(prefix);

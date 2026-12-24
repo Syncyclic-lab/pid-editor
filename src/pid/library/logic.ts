@@ -23,7 +23,8 @@ import {
   matScaleFactor,
   matTranslate,
 } from '../../core/geom';
-import type { AttDef, AttribVal, BlockDef, Entity, HAlign, InsertEnt, NewEntity, PidKind, PidMeta, TextEnt, VAlign } from '../../core/types';
+import type { AttDef, AttribVal, BlockDef, Entity, HAlign, InsertEnt, NewEntity, PidKind, PidMeta, TagStyle, TextEnt, VAlign } from '../../core/types';
+import { formatTag, isAssignedTag, parseTag as parseTagEnd } from '../smart/data';
 import { readableRotation } from '../../render/flatten';
 
 // ------------------------------------------------------------------ geometry
@@ -428,6 +429,15 @@ export function parseLoop(v: string | undefined): number | null {
 
 const attrOf = (ins: InsertEnt, tag: string) => ins.attribs.find((a) => a.tag.toUpperCase() === tag)?.value;
 
+/** The number of a TAG under each prefix it can be counted by ('P-101-2' is P 101 and P-101 2). */
+function tagNumbers(v: string | undefined): { prefix: string; n: number }[] {
+  const lead = parseTag(v);
+  const last = parseTagEnd(v ?? '');
+  const out = lead ? [lead] : [];
+  if (last && last.prefix !== lead?.prefix) out.push({ prefix: last.prefix, n: last.num });
+  return out;
+}
+
 /** Tag numbers already used in the drawing, by prefix (TAG values and FUNC/LOOP pairs). */
 export function usedTagNumbers(doc: Drawing): Map<string, Set<number>> {
   const used = new Map<string, Set<number>>();
@@ -441,8 +451,7 @@ export function usedTagNumbers(doc: Drawing): Map<string, Set<number>> {
     const func = attrOf(e, 'FUNC');
     const loop = parseLoop(attrOf(e, 'LOOP'));
     if (func && loop !== null) add(func.trim().toUpperCase(), loop);
-    const t = parseTag(attrOf(e, 'TAG'));
-    if (t) add(t.prefix, t.n);
+    for (const t of tagNumbers(attrOf(e, 'TAG'))) add(t.prefix, t.n);
   }
   return used;
 }
@@ -467,6 +476,66 @@ export function attdefRoles(def: BlockDef): AttdefRoles {
   return { tag: find('TAG'), func: find('FUNC'), loop: find('LOOP') };
 }
 
+/** How tags of this kind of symbol were last typed: this very symbol, else one with the same usual prefix. */
+function tagStyle(doc: Drawing, def: BlockDef): TagStyle | undefined {
+  const s = doc.settings.tagStyles;
+  return s?.[def.name] ?? (def.pid?.tagPrefix ? s?.[def.pid.tagPrefix.toUpperCase()] : undefined);
+}
+
+/** The tag that goes on from the last typed one (T-126 -> T-127), or null when none was typed for this kind. */
+export function nextInStyle(doc: Drawing, def: BlockDef, used: Map<string, Set<number>>): { tag: string; prefix: string; n: number } | null {
+  const t = parseTagEnd(tagStyle(doc, def)?.tag ?? '');
+  if (!t) return null;
+  // (a bare number has no prefix to count by)
+  let n = t.prefix ? nextTagNumber(doc, t.prefix, used) : t.num + 1;
+  while (used.get(t.prefix)?.has(n)) n++;
+  return { tag: formatTag(t.head, n, padOf(t)), prefix: t.prefix, n };
+}
+
+/** Digits to pad to: only a number typed with leading zeros has any. */
+const padOf = (t: { num: number; width: number }) => (t.width > String(t.num).length ? t.width : 0);
+
+/**
+ * The user typed a tag: the next symbol of that kind goes on from it, also when the number is lower
+ * than the last one. Edits that leave the number as it was do nothing. Call inside a transaction.
+ */
+export function followTypedValues(doc: Drawing, def: BlockDef, before: Record<string, string>, after: Record<string, string>) {
+  const r = attdefRoles(def);
+  const was = (ad: AttDef) => (before[ad.tag] ?? '').trim();
+  const now = (ad: AttDef) => (after[ad.tag] ?? '').trim();
+  let style: TagStyle;
+  let key: string;
+  let n: number;
+  if (r.func && r.loop) {
+    const loop = /^(\d{1,7})\D*$/.exec(now(r.loop));
+    if (!loop || !now(r.func) || (was(r.func) === now(r.func) && /^\d*/.exec(was(r.loop))![0] === loop[1])) return;
+    style = { func: now(r.func), loop: loop[1] };
+    key = now(r.func).toUpperCase();
+    n = parseInt(loop[1], 10);
+  } else if (r.tag) {
+    const a = parseTagEnd(was(r.tag));
+    const b = parseTagEnd(now(r.tag));
+    if (!b || !isAssignedTag(now(r.tag)) || (a?.head === b.head && a.num === b.num && a.width === b.width)) return;
+    style = { tag: now(r.tag) };
+    key = b.prefix;
+    n = b.num;
+  } else return;
+  const { tagStyles, tagCounters } = doc.settings;
+  const usual = def.pid?.tagPrefix?.toUpperCase();
+  doc.setSettings({
+    tagStyles: { ...tagStyles, [def.name]: style, ...(usual ? { [usual]: style } : {}) },
+    ...(key ? { tagCounters: { ...tagCounters, [key]: n + 1 } } : {}),
+  });
+}
+
+/** followTypedValues for an edited symbol in the drawing. */
+export function followTyped(doc: Drawing, before: InsertEnt, after: InsertEnt) {
+  const def = doc.blocks.get(after.block);
+  if (!def) return;
+  const vals = (e: InsertEnt) => Object.fromEntries(e.attribs.map((a) => [a.tag, a.value]));
+  followTypedValues(doc, def, vals(before), vals(after));
+}
+
 /** Default attribute values with the tag / loop number auto-filled. */
 export function autoValues(doc: Drawing, def: BlockDef, used: Map<string, Set<number>>): Record<string, string> {
   const vals: Record<string, string> = {};
@@ -474,12 +543,19 @@ export function autoValues(doc: Drawing, def: BlockDef, used: Map<string, Set<nu
   const r = attdefRoles(def);
   if (r.func && r.loop) {
     if (!vals[r.loop.tag]) {
+      const style = tagStyle(doc, def);
+      if (style?.func) vals[r.func.tag] = style.func;
       const key = (vals[r.func.tag] || def.pid?.tagPrefix || '').trim().toUpperCase();
-      if (key) vals[r.loop.tag] = String(nextTagNumber(doc, key, used));
+      if (key) {
+        const n = String(nextTagNumber(doc, key, used));
+        vals[r.loop.tag] = style?.loop?.startsWith('0') ? n.padStart(style.loop.length, '0') : n;
+      }
     }
-  } else if (r.tag && !vals[r.tag.tag] && def.pid?.tagPrefix) {
-    const pf = def.pid.tagPrefix.toUpperCase();
-    vals[r.tag.tag] = `${pf}-${nextTagNumber(doc, pf, used)}`;
+  } else if (r.tag && !vals[r.tag.tag]) {
+    const next = nextInStyle(doc, def, used);
+    const pf = def.pid?.tagPrefix?.toUpperCase();
+    if (next) vals[r.tag.tag] = next.tag;
+    else if (pf) vals[r.tag.tag] = `${pf}-${nextTagNumber(doc, pf, used)}`;
   }
   return vals;
 }
@@ -515,8 +591,7 @@ export function consumeValues(doc: Drawing, def: BlockDef, vals: Record<string, 
     const n = parseLoop(vals[r.loop.tag]);
     if (key && n !== null) mark(key, n);
   } else if (r.tag) {
-    const t = parseTag(vals[r.tag.tag]);
-    if (t) mark(t.prefix, t.n);
+    for (const t of tagNumbers(vals[r.tag.tag])) mark(t.prefix, t.n);
   }
 }
 

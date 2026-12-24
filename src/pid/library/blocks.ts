@@ -20,6 +20,7 @@ import {
   mergeAttdefs,
   collectDeps,
   consumeValues,
+  followTyped,
   hasAttribs,
   innerAttribs,
   setInnerAttribs,
@@ -252,11 +253,13 @@ async function attEdit(ctx: CommandContext, enhanced: boolean) {
   });
   const changed = Object.fromEntries(inner.filter((x) => (res.values[x.key] ?? x.attrib.value) !== x.attrib.value).map((x) => [x.key, res.values[x.key]]));
   doc.tx('Edit attributes', () => {
-    doc.update({ ...setInnerAttribs(doc, cur, changed), attribs });
+    const next = { ...setInnerAttribs(doc, cur, changed), attribs };
+    doc.update(next);
     if (def) {
       const vals: Record<string, string> = {};
       for (const a of attribs) vals[a.tag] = a.value;
       consumeValues(doc, def, vals, usedTagNumbers(doc));
+      followTyped(doc, cur, next);
     }
   });
   ctx.print(`Attributes of ${ins.block} updated.`);

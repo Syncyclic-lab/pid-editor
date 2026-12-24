@@ -277,6 +277,13 @@ export interface Linetype {
   paper?: boolean;
 }
 
+/** The last typed tag ('T-126'), or function letters and loop number, of a kind of symbol. */
+export interface TagStyle {
+  tag?: string;
+  func?: string;
+  loop?: string;
+}
+
 export interface DocSettings {
   units: 'mm' | 'in' | 'ft' | 'm' | 'unitless';
   /** Global linetype scale (LTSCALE). */
@@ -295,6 +302,8 @@ export interface DocSettings {
   arrowSize: number;
   /** Next auto tag numbers keyed by prefix. */
   tagCounters?: Record<string, number>;
+  /** How the last tag was typed, keyed by symbol name and by usual prefix: new symbols go on in the same way. */
+  tagStyles?: Record<string, TagStyle>;
   /** Current revision label used by revision clouds / triangles. */
   revision?: string;
 }

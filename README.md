@@ -64,7 +64,7 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 - Symbol library of valves, piping components, instruments, flow elements and equipment, plus border and title-block sheets. Includes search, drag-and-drop, favorites, and a personal library you can build from your client's own blocks.
 - Inline symbols snap onto pipes, align to them and break the pipe automatically; `HEAL` removes a symbol and rejoins the pipe.
 - Process, utility and ISA signal lines (electric, pneumatic, hydraulic, capillary, software, EM, mechanical), flow arrows, line jumps and line-number tags.
-- Tag auto-numbering, renumbering and duplicate checks.
+- Tag auto-numbering, renumbering and duplicate checks. New symbols go on from the last tag you typed for that kind: change a tank to T-126 and the next one is T-127.
 - Revision clouds and deltas. Change tracking: take a baseline after importing a client drawing, then highlight and auto-cloud everything you changed.
 - Equipment, instrument, valve and line lists, exportable as CSV.
 
