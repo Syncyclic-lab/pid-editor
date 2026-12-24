@@ -3,7 +3,9 @@
 import type { App } from '../app/app';
 import { confirmDialog, contextMenu } from '../ui/dialog';
 import { clear, h } from '../ui/dom';
+import { ICONS } from '../ui/icons';
 import { type SheetManager, sheetName } from './manager';
+import { startOver } from './start-over';
 import { listSets, deleteSet, type SheetMeta, type SetMeta } from './store';
 
 type Filter = 'all' | 'edited' | 'flagged';
@@ -313,6 +315,7 @@ export class SheetNavigator {
         },
       },
       { label: '', separator: true },
+      { label: 'Start over…', disabled: !set, action: () => set && void startOver(this.app, this.mgr, set) },
       { label: 'Close set (edits stay stored in this browser)', action: () => void this.mgr.close(false) },
     ]);
   }
@@ -341,6 +344,18 @@ export class SheetNavigator {
       'div',
       { class: 'sp-recent-row', title: `Resume ${m.name}`, onclick: () => void this.mgr.resume(m.id) },
       h('div', { class: 'sp-main' }, h('div', { class: 'sp-dn' }, m.name.replace(/\.pdf$/i, '')), h('div', { class: 'sp-title' }, `${m.pages} sheets · ${edited} edited · ${new Date(m.opened).toLocaleDateString()}`)),
+      m.fresh
+        ? null
+        : h('button', {
+            class: 'sp-ico',
+            title: 'Start over: delete the work, keep the drawing',
+            'aria-label': `Start over with ${m.name}`,
+            html: svg(ICONS.undo),
+            onclick: async (e: MouseEvent) => {
+              e.stopPropagation();
+              if (await startOver(this.app, this.mgr, m)) this.render();
+            },
+          }),
       h('button', {
         class: 'sp-ico',
         title: 'Delete from this browser',

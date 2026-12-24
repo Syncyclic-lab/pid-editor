@@ -8,6 +8,7 @@ import type { Finder } from '../ui/finder';
 import type { Shell } from '../ui/shell';
 import { type SheetManager as SheetManagerT, SheetManager, sheetName } from './manager';
 import { SheetNavigator } from './navigator';
+import { startOver } from './start-over';
 import * as store from './store';
 import { sheetSwitch } from './switch';
 import './sheets.css';
@@ -175,6 +176,7 @@ export function registerSheets(app: App, shell: Shell, finder: Finder) {
   app.register({ name: 'SHEETPREV', aliases: ['PREVSHEET'], label: 'Previous Sheet', shortcut: 'Ctrl+PageUp (tabs)', description: 'Go to the previous sheet of the set', run: () => mgr.step(-1) });
   app.register({ name: 'SHEETSETTINGS', aliases: ['SETIMPORT'], label: 'Set Import Settings', description: 'Import settings for sheets of the open drawing set', run: () => void importSettings() });
   app.register({ name: 'SHEETCLOSE', aliases: ['CLOSESET'], label: 'Close Set', description: 'Close the drawing set (edits stay stored in this browser)', run: () => void mgr.close(false).catch((e) => app.reportError(e)) });
+  app.register({ name: 'SHEETRESET', aliases: ['STARTOVER', 'RESETSET'], label: 'Start Over', icon: 'undo', repeatable: false, description: 'Delete all work on this drawing set and start again from the original file', run: () => void (mgr.set && startOver(app, mgr, mgr.set)) });
   app.register({
     name: 'SHEETGOTO',
     aliases: ['GOTOSHEET', 'GOSHEET'],
@@ -219,15 +221,20 @@ export function registerSheets(app: App, shell: Shell, finder: Finder) {
   );
 
   // Earlier drawing sets, on the start screen.
-  app.on('ready', async () => {
+  const showEarlier = async () => {
     const sets = (await store.listSets()).slice(0, 4);
-    if (mgr.set || !sets.length) return;
+    if (mgr.set) return;
+    if (!sets.length) return shell.startSlot.replaceChildren();
     shell.startSlot.replaceChildren(
       h('h2', null, 'Continue where you left off'),
       ...sets.map((m) => {
         const edited = m.sheets.filter((s) => s.status === 'edited').length;
-        return h('button', { class: 'start-set', onclick: () => void mgr.resume(m.id).catch((e) => app.reportError(e)) }, h('b', null, m.name), h('span', null, `${m.pages} ${m.pages === 1 ? 'sheet' : 'sheets'}${edited ? `, ${edited} edited` : ''}`), h('span', null, new Date(m.opened).toLocaleDateString()));
+        const resume = h('button', { class: 'start-set', onclick: () => void mgr.resume(m.id).catch((e) => app.reportError(e)) }, h('b', null, m.name), h('span', null, `${m.pages} ${m.pages === 1 ? 'sheet' : 'sheets'}${edited ? `, ${edited} edited` : ''}`), h('span', null, new Date(m.opened).toLocaleDateString()));
+        const again = async () => (await startOver(app, mgr, m)) && showEarlier();
+        return h('div', { class: 'start-row' }, resume, m.fresh ? null : h('button', { class: 'start-over', title: 'Delete the work on this drawing and keep the file', 'aria-label': `Start over with ${m.name}`, onclick: () => void again() }, 'Start over'));
       }),
     );
-  });
+  };
+  app.on('ready', () => void showEarlier());
+  app.on('set-closed', () => void showEarlier());
 }

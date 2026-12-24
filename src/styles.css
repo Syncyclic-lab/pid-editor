@@ -920,15 +920,34 @@ body.dragging .stage::after {
   font-size: 16px;
   font-weight: 600;
 }
+.start-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+}
+.start-over {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.start-over:hover {
+  background: var(--panel);
+  color: var(--danger);
+}
 .start-set {
   display: flex;
   align-items: center;
   gap: 16px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 50px;
   padding: 0 12px;
   border: 0;
-  border-top: 1px solid var(--border);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -1542,6 +1561,7 @@ body:has(.dlg-backdrop) .busy {
 @media (max-width: 760px) {
   .sheet-count,
   .text-btn:not(.primary),
+  .start-set span:last-child,
   .redo-btn {
     display: none;
   }
@@ -1602,6 +1622,7 @@ body:has(.dlg-backdrop) .busy {
   .topbar .ws-btn,
   .search-btn,
   .text-btn,
+  .start-over,
   .dock-x {
     min-height: 44px !important;
   }
