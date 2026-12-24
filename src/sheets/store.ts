@@ -54,6 +54,8 @@ export interface SetMeta {
   grouping: string;
   /** PHA register (nodes, recommendations, workspace) of this set. */
   pha?: unknown;
+  /** Started over: the next opening treats the file as new. */
+  fresh?: boolean;
 }
 
 const kMeta = (id: string) => `set:${id}`;
@@ -88,6 +90,25 @@ export async function deleteSet(id: string) {
   await kvDel(kText(id));
   await kvDel(kMeta(id));
   if ((await getLastSet()) === id) await setLastSet(null);
+}
+
+/**
+ * Delete all work on a set but keep its source PDF, so it opens again like a file never opened before.
+ * Fails when edited sheets could not be deleted: opening would bring them back.
+ */
+export async function resetSet(id: string) {
+  const meta = await loadSetMeta(id);
+  if (!meta) return;
+  await kvDelPrefix(`set-sheet:${id}:`);
+  if ((await kvKeys(`set-sheet:${id}:`)).length) throw new Error('The edited sheets could not be deleted from this browser.');
+  const { pha: _pha, ...rest } = meta;
+  void _pha;
+  const sheets = meta.sheets.map((s): SheetMeta => {
+    const { marksOnly: _m, ...sheet } = s;
+    void _m;
+    return { ...sheet, status: 'source', flagged: false };
+  });
+  await saveSetMeta({ ...rest, sheets, tabs: [], active: 0, fresh: true });
 }
 
 /** Source PDF bytes of a set (for overlay export of a sheet); null when it is not in this browser. */

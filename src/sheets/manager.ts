@@ -195,12 +195,12 @@ export class SheetManager {
       if (pdf.numPages === 1 && !sheetsInPdf.size && (await ui.maybeRestorePidx(app, pdf, file, false))) return true;
 
       await this.closeSet(false);
-      let meta = await store.loadSetMeta(id);
-      const resumed = !!meta;
-      if (!meta) meta = await newSetMeta(id, file, pdf);
+      const stored = await store.loadSetMeta(id);
+      const resumed = !!stored && !stored.fresh;
+      const meta = resumed ? stored : await newSetMeta(id, file, pdf);
       meta.opened = Date.now();
       // the source is stored once (raw Blob, never base64 inside a drawing)
-      if (!resumed || !(await store.getSource(id))) await store.putSource(id, file);
+      if (!stored || !(await store.getSource(id))) await store.putSource(id, file);
       if (!resumed && sheetsInPdf.size) await restoreSheets(meta, sheetsInPdf);
       if (!resumed && !meta.pha) {
         const pha = await readJsonAttachment(pdf, 'pha.json');
@@ -246,6 +246,36 @@ export class SheetManager {
       }
       const file = new File([blob], meta.name, { type: 'application/pdf' });
       return this.doOpenFile(file);
+    });
+  }
+
+  /**
+   * Delete all work on a stored set and keep its PDF. The open set closes first and opens again
+   * from the PDF, as if for the first time.
+   */
+  startOver(id: string): Promise<void> {
+    return this.serial(async () => {
+      const app = this.app;
+      const open = this.set?.id === id;
+      app.emit('busy', 'Starting over…');
+      try {
+        if (open) {
+          if (app.active) {
+            app.cancel();
+            await app.idle();
+          }
+          await this.persistInFlight;
+          if (this.attached) app.doc.savedRevision = app.doc.revision; // nothing to keep
+          await this.closeSet(false);
+        }
+        await store.resetSet(id);
+        if (!open) return;
+        const meta = await store.loadSetMeta(id);
+        const blob = await store.getSource(id);
+        if (meta && blob) await this.doOpenFile(new File([blob], meta.name, { type: 'application/pdf' }));
+      } finally {
+        app.emit('busy', null);
+      }
     });
   }
 

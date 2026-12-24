@@ -136,6 +136,9 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
   Only the drawing gets texts: the PDF is not changed, and an overlay export draws just the texts that were edited.
   The sheet index reads sheets without text the same way (`SheetManager.readLettering`), one after the other in a
   worker of its own, and remembers that it did (`SheetMeta.lettering`).
+* Start over (`start-over.ts`, `SheetManager.startOver`, command `SHEETRESET`) deletes a set's sheets, flags and PHA
+  register but keeps the source. The metadata stays, marked `fresh`, so the set is still listed; the next opening then
+  builds it as for a new file (drawings embedded in an exported package are restored again).
 * Vectorizing runs in `io/pdf/vectorize.worker.ts` via `setVectorJobRunner`; when the worker is unavailable it runs inline.
 * `app.sheetScope` lets features (reports) iterate the edited sheets; `app.saveTransforms` lets modules adjust
   JSON on `.pidx` save (sheets embeds just the sheet's own source page).

@@ -9,7 +9,7 @@ import { ICONS } from './icons';
 import type { Shell } from './shell';
 import { TOOL_ICONS } from './tool-icons';
 
-const FILE: [string, string][] = [['OPEN', 'Open'], ['NEW', 'New blank sheet'], ['SAVE', 'Save project'], ['EXPORT', 'Export'], ['SHEETEXPORT', 'Export the whole set'], ['PLOT', 'Print to PDF'], ['SHEETCLOSE', 'Close the set']];
+const FILE: [string, string][] = [['OPEN', 'Open'], ['NEW', 'New blank sheet'], ['SAVE', 'Save project'], ['EXPORT', 'Export'], ['SHEETEXPORT', 'Export the whole set'], ['PLOT', 'Print to PDF'], ['SHEETRESET', 'Start over'], ['SHEETCLOSE', 'Close the set']];
 
 export function installMenu(app: App, shell: Shell, hint: HintBar, openTools: () => void) {
   let el: HTMLElement | null = null;

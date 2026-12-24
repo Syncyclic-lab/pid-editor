@@ -58,6 +58,7 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 - The sheet name in the top bar switches sheets, as do its arrows and PageUp / PageDown. Double-click an off-page connector to jump to the sheet it references.
 - Scanned sheets are detected and placed as underlays automatically. Import options are under the panel's settings button; `PDFIMPORT` still imports a single page with the full options dialog.
 - Export the current sheet, only the edited sheets, or the full package. Untouched pages are copied from the original PDF unchanged, and edited sheets carry their editable data, so a re-opened package resumes where you left off.
+- **Start over** (in the menu, and next to each drawing on the start page) deletes all work on a drawing set, after asking, and keeps the PDF so you can begin again.
 - Equipment, instrument, valve and line lists can cover the current sheet or all edited sheets.
 
 **P&ID tools**
