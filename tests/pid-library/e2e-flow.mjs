@@ -110,6 +110,32 @@ try {
     await setPrefs(page, { promptAttrs: false });
   });
 
+  await section('new symbols go on from the tag that was typed', async () => {
+    const tanks = async () => (await ents(page, `e.type === 'insert' && e.block.startsWith('PID_EQ_TANK')`)).map((e) => attr(e, 'TAG')).join();
+    await runCommand(page, 'INSERTSYMBOL', ['PID_EQ_TANK_CONE_ROOF', '300,-45', '']);
+    const [t] = await inserts('PID_EQ_TANK_CONE_ROOF');
+    // in the Edit Attributes dialog
+    await select(page, [t.id]);
+    await start(page, 'ATTEDIT');
+    await waitDialog(page);
+    await page.fill('.dlg input[data-tag="TAG"]', 'T-126');
+    await clickDialogButton(page, 'OK');
+    await waitDone(page);
+    await runCommand(page, 'INSERTSYMBOL', ['PID_EQ_TANK_CONE_ROOF', '350,-45', '400,-45', '']);
+    check((await tanks()) === 'T-126,T-127,T-128', 'after T-126 come T-127 and T-128', await tanks());
+    // in the Properties panel
+    await select(page, [t.id]);
+    await page.evaluate(() => {
+      const l = [...document.querySelectorAll('.pp-grid label')].find((x) => x.textContent === 'TAG');
+      const i = l.nextElementSibling;
+      i.value = 'TANK-0007';
+      i.dispatchEvent(new Event('change'));
+    });
+    await runCommand(page, 'INSERTSYMBOL', ['PID_EQ_TANK_OPEN', '450,-45', '']);
+    check((await tanks()) === 'TANK-0007,T-127,T-128,TANK-0008', 'another tank follows the Properties panel too', await tanks());
+    await page.evaluate(() => window.app.clearSelection());
+  });
+
   await section('inline alignment: valve on a PIPE breaks it in one undo step', async () => {
     const pr = await runCommand(page, 'PIPE', ['0,0', '200,0', '']);
     check(pr.finished, 'PIPE drawn');

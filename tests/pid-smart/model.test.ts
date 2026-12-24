@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { Drawing } from '../../src/core/document';
 import type { BlockDef, Entity, InsertEnt, LineEnt, PolylineEnt } from '../../src/core/types';
+import { followTyped } from '../../src/pid/library/logic';
 import { readTag, replaceWithPieces } from '../../src/pid/smart/common';
 import { cutPath, pathOf } from '../../src/pid/smart/geo';
 import { FALLBACK_DELTA, captureBaseline, computeChanges, ensureDeltaBlock, makeCloud, makeDelta, readBaseline } from '../../src/pid/smart/revisions';
@@ -123,6 +124,16 @@ describe('tagging', () => {
     expect(tag(right)).toBe('HV-104');
     expect(doc.settings.tagCounters?.HV).toBe(105);
     expect(tagProblems(doc).untagged).toHaveLength(0);
+  });
+
+  it('auto-tags the way the last tag of that kind was typed', () => {
+    const doc = new Drawing();
+    doc.tx('t', () => doc.setBlock(valveDef()));
+    const typed = insert(doc, 'T_VALVE', 0, 0, { TAG: 'XV-0040' });
+    doc.tx('follow', () => followTyped(doc, { ...typed, attribs: [] }, typed));
+    const u = insert(doc, 'T_VALVE', 10, 0);
+    doc.tx('auto', () => autoTag(doc, [u], 8));
+    expect(readTag(doc, doc.get(u.id) as InsertEnt).full).toBe('XV-0041');
   });
 
   it('renumbers per prefix by position (columns and rows) and updates the counter', () => {

@@ -14,6 +14,7 @@ import {
   computePlacement,
   consumeValues,
   explodeInsert,
+  followTypedValues,
   insertMatrix,
   loopFor,
   usedTagNumbers,
@@ -274,7 +275,9 @@ export function commitPlacement(app: App, sym: ResolvedSym, def: BlockDef, pl: P
       return;
     }
     const ins = doc.add({ type: 'insert', layer, block: def.name, p: pl.p, sx: pl.sx, sy: pl.sy, rot: pl.rot, attribs: buildAttribs(def, values, pl) });
+    const auto = autoValues(doc, def, used);
     consumeValues(doc, def, values, used);
+    followTypedValues(doc, def, auto, values); // (does nothing when the automatic tag was kept)
     id = ins.id;
   });
   return id;

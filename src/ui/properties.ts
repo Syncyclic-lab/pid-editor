@@ -5,6 +5,7 @@ import { LINEWEIGHTS, STANDARD_COLORS } from '../core/colors';
 import { entityLabel } from '../core/entity-utils';
 import { arcSweep, deg, dist, polygonArea, polylineLength, rad } from '../core/geom';
 import type { Entity } from '../core/types';
+import { followTyped } from '../pid/library/logic';
 import { formDialog } from './dialog';
 import { clear, h } from './dom';
 
@@ -292,6 +293,7 @@ export class PropertiesPanel {
         const copy = structuredClone(cur);
         fn(copy);
         app.doc.update(copy);
+        if (cur.type === 'insert') followTyped(app.doc, cur, copy as typeof cur);
       }
     });
     (document.activeElement as HTMLElement)?.blur?.();

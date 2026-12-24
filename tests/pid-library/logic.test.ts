@@ -13,6 +13,7 @@ import {
   computePlacement,
   consumeValues,
   explodeInsert,
+  followTyped,
   geometryBBox,
   inlineMetaFromGeometry,
   isInsideAttdef,
@@ -385,5 +386,91 @@ describe('mergeAttdefs (redefinition keeps attributes)', () => {
     expect(out[0].p.x).toBe(9);
     expect(mergeAttdefs([], [ad('A', '')]).map((a) => a.tag)).toEqual(['A']);
     expect(mergeAttdefs([ad('A', '')], []).map((a) => a.tag)).toEqual(['A']);
+  });
+});
+
+describe('tags go on from what was typed', () => {
+  const tank = builtinSymbol('PID_EQ_TANK_CONE_ROOF')!;
+  const openTank = builtinSymbol('PID_EQ_TANK_OPEN')!;
+  const pump = builtinSymbol('PID_EQ_PUMP_CENTRIFUGAL')!;
+  /** Put one down as the app does, with the automatic tag. */
+  const place = (doc: Drawing, def: BlockDef) => {
+    const vals = autoValues(doc, def, usedTagNumbers(doc));
+    let id = '';
+    doc.tx('place', () => {
+      if (!doc.blocks.has(def.name)) doc.setBlock(def);
+      const at = { p: { x: 0, y: 0 }, sx: 1, sy: 1, rot: 0 };
+      id = doc.add({ type: 'insert', layer: 'EQUIPMENT', block: def.name, ...at, attribs: buildAttribs(def, vals, at) }).id;
+      consumeValues(doc, def, vals, usedTagNumbers(doc));
+    });
+    return id;
+  };
+  const read = (doc: Drawing, id: string, tag = 'TAG') => (doc.get(id) as InsertEnt).attribs.find((a) => a.tag === tag)!.value;
+  const retype = (doc: Drawing, id: string, vals: Record<string, string>) =>
+    doc.tx('edit', () => {
+      const cur = doc.get(id) as InsertEnt;
+      const next = { ...cur, attribs: cur.attribs.map((a) => ({ ...a, value: vals[a.tag] ?? a.value })) };
+      doc.update(next);
+      followTyped(doc, cur, next);
+    });
+
+  it('a tank retagged T-126 is followed by T-127, T-128', () => {
+    const doc = new Drawing();
+    const a = place(doc, tank);
+    expect(read(doc, a)).toBe('TK-101');
+    retype(doc, a, { TAG: 'T-126' });
+    expect(read(doc, place(doc, tank))).toBe('T-127');
+    expect(read(doc, place(doc, openTank))).toBe('T-128');
+    expect(read(doc, place(doc, pump))).toBe('P-101');
+  });
+
+  it.each([
+    ['P-50', 'P-51'],
+    ['P-0042', 'P-0043'],
+    ['P126', 'P127'],
+    ['620-P-126', '620-P-127'],
+    ['P-201A', 'P-202'],
+    ['126', '127'],
+  ])('%s is followed by %s', (typed, next) => {
+    const doc = new Drawing();
+    const a = place(doc, pump);
+    retype(doc, a, { TAG: typed });
+    const b = place(doc, pump);
+    expect(read(doc, b)).toBe(next);
+    expect(read(doc, place(doc, pump))).not.toBe(next);
+  });
+
+  it('skips tags already on the sheet', () => {
+    const doc = new Drawing();
+    const [a, b] = [place(doc, tank), place(doc, tank)];
+    retype(doc, b, { TAG: 'T-127' });
+    retype(doc, a, { TAG: 'T-126' });
+    expect(read(doc, place(doc, tank))).toBe('T-128');
+  });
+
+  it('an edit that leaves the number alone changes nothing', () => {
+    const doc = new Drawing();
+    const a = place(doc, pump);
+    doc.tx('n', () => doc.setSettings({ tagCounters: { P: 300 } }));
+    retype(doc, a, { DESC: 'FEED PUMP' });
+    retype(doc, a, { TAG: 'P-101A' });
+    retype(doc, a, { TAG: '' });
+    expect(read(doc, place(doc, pump))).toBe('P-300');
+  });
+
+  it('undo takes the numbering back too', () => {
+    const doc = new Drawing();
+    const a = place(doc, tank);
+    retype(doc, a, { TAG: 'T-126' });
+    doc.undo();
+    expect(read(doc, place(doc, tank))).toBe('TK-102');
+  });
+
+  it('an instrument retyped LT 0205 is followed by LT 0206', () => {
+    const doc = new Drawing();
+    const a = place(doc, bubble);
+    retype(doc, a, { FUNC: 'LT', LOOP: '0205' });
+    const b = place(doc, bubble);
+    expect([read(doc, b, 'FUNC'), read(doc, b, 'LOOP')]).toEqual(['LT', '0206']);
   });
 });
