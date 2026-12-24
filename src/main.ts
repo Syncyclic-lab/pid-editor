@@ -18,6 +18,7 @@ import { installMenu } from './ui/menu';
 import { Overview } from './ui/overview';
 import { PropertiesPanel } from './ui/properties';
 import { Shell } from './ui/shell';
+import { installShortcuts } from './ui/shortcuts';
 import { installStart } from './ui/start';
 import { TOOL_ICONS } from './ui/tool-icons';
 import { Toolbelt } from './ui/toolbelt';
@@ -180,6 +181,7 @@ async function boot() {
     h('button', { class: 'search-btn', title: 'Find a tool, a tag or a sheet ( / )', onclick: openTools }, h('span', { html: svgIcon(TOOL_ICONS.search, 18) }), h('span', null, 'Find a tool, tag or sheet')),
     undo,
     redo,
+    shell.iconButton(TOOL_ICONS.keys, 'Shortcut index ( ? )', () => void app.run('SHORTCUTS'), 'keys-btn'),
     theme,
     ...(app.commands.get('LIVESHARE') ? [h('button', { class: 'text-btn', title: 'Let others watch this drawing live', onclick: () => app.run('LIVESHARE') }, 'Share')] : []),
     h('button', { class: 'text-btn primary', title: 'Export as PDF, DXF, SVG or PNG', onclick: () => app.run(app.sheetScope?.active() ? 'SHEETEXPORT' : 'EXPORT') }, 'Export'),
@@ -201,6 +203,7 @@ async function boot() {
   ];
   installMenu(app, shell, hint, openTools);
   const belt = new Toolbelt(app, shell, openTools);
+  installShortcuts(app, shell, { tool: (k) => belt.key(k), openTools });
   installKeyboard(app, { hint, openTools, tool: (k) => belt.key(k) });
   new ContextBar(app);
   installLoupe(app);

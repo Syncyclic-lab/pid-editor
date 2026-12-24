@@ -11,21 +11,8 @@ import type { Entity } from '../core/types';
 import { NODE_LAYER, type PhaCtx, WORK_LAYER, groupEntities, isCheck, isNodeGraphic, isPrepGraphic, isRedline, isRedlineSymbol, isWorkMark, paper } from './context';
 import { PHA_ICONS } from './icons';
 import { isNote, isNoteText, moveNoteGrip, noteGrips, withText } from './note';
+import { PREP_COMMANDS, SELECT_TOOL, STAYING_TOOLS as TOOLS } from './tool-lists';
 import { moveWorkGrip, toggleCheck, workGrips, workMarkAt } from './work';
-
-export const SELECT_TOOL = 'NODESELECT';
-const TOOLS = new Set(['NODELINE', 'NODEAREA', 'NODEFLAG', 'NODELABEL', 'NODEERASE', 'WORKCHECK', 'WORKNOTE']);
-
-/** Everything that runs in PHA Prep: its own tools, looking around, files and sheets. */
-const PREP_COMMANDS = new Set([
-  ...TOOLS, SELECT_TOOL, 'WORKNOTEEDIT', 'PHANODE', 'PHANODES', 'PHAPANEL', 'PHACSV', 'PHANODECSV', 'PHAPREP', 'PHAUPDATE', 'EDITMODE', 'WORKSPACE',
-  // on highlights and boundaries only (the pick scope keeps the drawing out of reach)
-  'SELECT', 'SELECTALL', 'ERASE', 'OOPS', 'MOVE', 'DUPLICATE', 'PROPERTIES', 'POINTER', 'UNDO', 'REDO', 'LIST',
-  'ZOOM', 'ZOOMEXTENTS', 'ZOOMWINDOW', 'ZOOMPREVIOUS', 'ZOOMIN', 'ZOOMOUT', 'PAN', 'REGEN', 'FIND', 'DIST', 'ID', 'HELP',
-  'THEME', 'GRID', 'SNAP', 'ORTHO', 'POLAR', 'OSNAP', 'OSNAPTOGGLE', 'LWDISPLAY', 'UNITS',
-  'NEW', 'OPEN', 'SAVE', 'SAVEAS', 'EXPORT', 'PLOT', 'PRINTPREVIEW', 'PDFEXPORT', 'PNGEXPORT', 'SVGEXPORT', 'DXFOUT', 'BCLOSE',
-  'SHEETS', 'SHEETOPEN', 'SHEETEXPORT', 'SHEETNEXT', 'SHEETPREV', 'SHEETGOTO', 'SHEETSETTINGS', 'SHEETCLOSE', 'LIVESHARE', 'LIVESTOP',
-]);
 
 /** The step only touched highlights and working marks, their layer or the drawing settings. */
 const isPrepStep = (h: HistoryEntry) =>

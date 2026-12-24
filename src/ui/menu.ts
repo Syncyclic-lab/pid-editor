@@ -61,7 +61,8 @@ export function installMenu(app: App, shell: Shell, hint: HintBar, openTools: ()
       section(
         'Help',
         item('All tools and search', openTools, { icon: TOOL_ICONS.search, key: '/' }),
-        item('Getting around and shortcuts', () => void app.run('HELP'), { icon: ICONS.help, key: 'F1' }),
+        item('Shortcut index', () => void app.run('SHORTCUTS'), { icon: TOOL_ICONS.keys, key: '?' }),
+        item('Getting around', () => void app.run('HELP'), { icon: ICONS.help, key: 'F1' }),
         item('Recent messages', () => void openDialog({ title: 'Recent messages', content: h('div', { class: 'recent' }, hint.recent().map((t) => h('p', null, t))) })),
       ),
     );

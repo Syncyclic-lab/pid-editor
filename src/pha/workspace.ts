@@ -4,10 +4,10 @@
 import { h, svgIcon } from '../ui/dom';
 import { NODE_LAYER, type PhaCtx, REDLINE_LAYER, WORK_LAYER, ensureLayer } from './context';
 import { PHA_ICONS } from './icons';
-import { SELECT_TOOL, installPrep } from './prep';
+import { installPrep } from './prep';
 import { type Workspace, styleOf } from './register';
 import { styleSwatch } from './styles';
-import { TOOL_ICONS } from '../ui/tool-icons';
+import { PREP_TOOLS, type PhaTool, UPDATE_TOOLS, WORKSPACE_LABEL as LABEL } from './tool-lists';
 import { beltButton } from '../ui/toolbelt';
 
 const LAST_WS = 'pid-editor.pha.workspace';
@@ -16,7 +16,6 @@ export const lastWorkspace = (): Workspace => {
   return v === 'prep' || v === 'update' ? v : 'edit';
 };
 
-const LABEL: Record<Workspace, string> = { edit: 'Edit', prep: 'PHA Prep', update: 'PHA Update' };
 
 export function installWorkspace(c: PhaCtx) {
   const { app, shell, store } = c;
@@ -43,7 +42,7 @@ export function installWorkspace(c: PhaCtx) {
     b.classList.add('pha-tool');
     return b;
   };
-  const sep = () => h('span', { class: 'belt-sep' });
+  const toolbar = (tools: (PhaTool | null)[]) => tools.map((t) => (t ? tool(t.cmd, t.label, t.icon, t.key) : h('span', { class: 'belt-sep' })));
 
   const nodeSelect = () => {
     const sel = h('select', { class: 'pha-node-sel', title: 'Current node' }) as HTMLSelectElement;
@@ -91,38 +90,10 @@ export function installWorkspace(c: PhaCtx) {
     };
     if (w === 'prep') {
       about.append(ns.el, h('button', { class: 'tray-btn', title: 'Create a node; it becomes the current one', onclick: () => app.run('PHANODE') }, 'New node'));
-      bar.append(
-        tool(SELECT_TOOL, 'Select', TOOL_ICONS.select, 'v'),
-        tool('PAN', 'View', TOOL_ICONS.hand, 'h'),
-        tool('NODELINE', 'Highlight line', PHA_ICONS.hline, 'l'),
-        tool('NODEAREA', 'Highlight area', PHA_ICONS.harea, 'a'),
-        tool('NODEFLAG', 'Boundary', PHA_ICONS.flag, 'b'),
-        tool('NODELABEL', 'Boundary, no line', PHA_ICONS.label, 'n'),
-        sep(),
-        tool('WORKCHECK', 'Checkbox', PHA_ICONS.check, 'c'),
-        tool('WORKNOTE', 'Working note', PHA_ICONS.memo, 't'),
-        sep(),
-        tool('NODEERASE', 'Erase', TOOL_ICONS.eraser, 'x'),
-        tool('PHANODES', 'Node list', PHA_ICONS.panel),
-      );
+      bar.append(...toolbar(PREP_TOOLS));
     } else {
       about.append(ns.el, nextRef);
-      bar.append(
-        tool('POINTER', 'Select', TOOL_ICONS.select, 'v'),
-        tool('PAN', 'View', TOOL_ICONS.hand, 'h'),
-        tool('RLPEN', 'Pen', TOOL_ICONS.markup, 'p'),
-        tool('RLCLOUD', 'Cloud', PHA_ICONS.cloud, 'c'),
-        tool('RLNOTE', 'Note', PHA_ICONS.note, 'n'),
-        tool('RLADD', 'Add line', PHA_ICONS.add, 'l'),
-        tool('RLVALVE', 'Valve', TOOL_ICONS.valve, 'a'),
-        tool('RLINST', 'Instrument', TOOL_ICONS.instrument, 'i'),
-        tool('RLEQUIP', 'Equipment', TOOL_ICONS.equipment, 'e'),
-        tool('RLDELETE', 'Cross out', PHA_ICONS.del, 'd'),
-        tool('ERASER', 'Eraser', TOOL_ICONS.eraser, 'x'),
-        tool('RLTAG', 'Link', PHA_ICONS.tag, 't'),
-        sep(),
-        tool('PHAPANEL', 'PHA list', PHA_ICONS.panel),
-      );
+      bar.append(...toolbar(UPDATE_TOOLS));
     }
     refill();
     paint();

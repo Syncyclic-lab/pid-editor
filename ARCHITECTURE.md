@@ -14,7 +14,7 @@ src/
              drag-move.ts (pipes follow what is dragged), box-grips.ts (resize/turn handles), wheel.ts (trackpad or wheel)
   ui/        shell.ts (top bar, drawers, tools by subject), toolbelt.ts (bar at the bottom), hintbar.ts + hints.ts
              (prompts in plain words), context-bar.ts (buttons beside the selection), finder.ts (all tools + search),
-             keyboard.ts, menu.ts, start.ts, loupe.ts, overview.ts (map of the sheet), dialog.ts (forms, toasts, menus),
+             keyboard.ts, shortcuts.ts (shortcut index), menu.ts, start.ts, loupe.ts, overview.ts (map of the sheet), dialog.ts (forms, toasts, menus),
              properties.ts, layers.ts, dom.ts (h() helper), icons.ts, tool-icons.ts
   io/        project.ts (.pidx save/open/autosave), cad/ (DXF/DWG), pdf/ (PDF/SVG/PNG)
   features/  draw/, modify/
@@ -76,6 +76,8 @@ automatically.
 * `view.insets` is how much of the canvas the bars and drawers cover; `zoomExtents` keeps clear of it.
 * The hint bar rewords prompts through `plainPrompt`. Commands keep precise prompts (they go to the log): add a line to
   `ui/hints.ts` when a new one reads badly. Options become buttons (`plainOption`).
+* The shortcut index (`ui/shortcuts.ts`) lists tool letters from `EDIT_TOOLS` (`ui/toolbelt.ts`) and `pha/tool-lists.ts`, and typed
+  forms from the registered commands. A new key in `ui/keyboard.ts` also needs a line in `COMMON`; a unit test checks it.
 
 ## Commands
 ```ts
