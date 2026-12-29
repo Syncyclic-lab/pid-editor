@@ -6,6 +6,7 @@ import type { PromptState } from '../app/app';
 const SAY: [RegExp, string][] = [
   [/^Specify start point$/, '{Click} where the line starts'],
   [/^Specify next point( or .*)?$|^Next point$|^Enter next point$|^Specify endpoint of line.*$/, '{Click} the next corner, or where it ends'],
+  [/^Specify where the image goes$/, '{Click} where the image goes'],
   [/^Specify insertion point for (.*)$/, '{Click} where the $1 goes'],
   [/^Next insertion point for .*$/, '{Click} to place another one'],
   [/^Specify first corner( point)?$|^First corner$/, 'Drag a box around it'],

@@ -3,6 +3,7 @@
 import type { App } from '../app/app';
 import { matchKeyword } from '../app/commands';
 import { translateEntity } from '../core/entity-utils';
+import { isImageFile } from '../core/images';
 import { closeMenu, isDialogOpen } from './dialog';
 import type { HintBar } from './hintbar';
 
@@ -23,6 +24,19 @@ export function installKeyboard(app: App, to: KeyTargets) {
     const el = t as HTMLElement | null;
     return !!el?.tagName && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
   };
+
+  let pasting = 0;
+  window.addEventListener('paste', (e) => {
+    if (isDialogOpen() || inField(e.target)) return;
+    const f = [...(e.clipboardData?.files ?? [])].find(isImageFile);
+    if (!f && !pasting) return;
+    e.preventDefault();
+    clearTimeout(pasting);
+    pasting = 0;
+    closeMenu();
+    if (f) void app.addImage(f);
+    else void app.run('PASTECLIP');
+  });
 
   window.addEventListener('keydown', (e) => {
     if (isDialogOpen()) return;
@@ -45,6 +59,15 @@ export function installKeyboard(app: App, to: KeyTargets) {
       }
       const cmd = (e.shiftKey ? CTRL_SHIFT : CTRL)[k];
       if (inField(e.target) || !cmd) return;
+      if (cmd === 'PASTECLIP') {
+        // the browser says what is on the clipboard in the paste event that follows
+        clearTimeout(pasting);
+        pasting = window.setTimeout(() => {
+          pasting = 0;
+          void app.run(cmd);
+        }, 150);
+        return;
+      }
       e.preventDefault();
       closeMenu();
       void app.run(cmd);

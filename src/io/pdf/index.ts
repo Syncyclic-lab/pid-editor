@@ -1,5 +1,6 @@
 import type { App } from '../../app/app';
 import type { CommandContext, CommandDef } from '../../app/commands';
+import { IMAGE_EXTS } from '../../core/images';
 import type { Shell } from '../../ui/shell';
 import './pdf.css';
 
@@ -43,8 +44,8 @@ export function registerPdfIO(app: App, shell: Shell) {
   });
   app.registerImporter({
     id: 'image',
-    label: 'Image (.png, .jpg)',
-    exts: ['.png', '.jpg', '.jpeg'],
+    label: 'Image (.png, .jpg…)',
+    exts: IMAGE_EXTS,
     insert: async (f, a) => (await import('./commands')).imageInsert(f, a),
   });
 
@@ -77,10 +78,19 @@ export function registerPdfIO(app: App, shell: Shell) {
     lazyImportCmd({
       name: 'IMAGEATTACH',
       aliases: ['IAT', 'IMAGE'],
-      label: 'Attach Image',
+      label: 'Image',
       icon: ICON_IMAGE,
       repeatable: false,
-      description: 'Attach a PNG/JPG (e.g. a scanned P&ID) as an underlay image',
+      description: 'Add a picture (PNG, JPG…): a logo, a seal, a photo. Move, size and turn it like a symbol',
+    }),
+  );
+  app.register(
+    lazyImportCmd({
+      name: 'IMAGEREPLACE',
+      label: 'Replace Image',
+      icon: ICON_IMAGE,
+      repeatable: false,
+      description: 'Put another picture in the place of a picked image',
     }),
   );
   app.register(
@@ -159,7 +169,7 @@ export function registerPdfIO(app: App, shell: Shell) {
   // ------------------------------------------------------------ all tools
   shell.addButton('insert', 'import', { cmd: 'PDFIMPORT', size: 'lg', label: 'PDF Import', icon: ICON_PDF_IMPORT });
   shell.addButton('insert', 'import', { cmd: 'PDFATTACH', size: 'lg', label: 'Attach PDF Underlay', icon: ICON_UNDERLAY });
-  shell.addButton('insert', 'import', { cmd: 'IMAGEATTACH', size: 'lg', label: 'Attach Image', icon: ICON_IMAGE });
+  shell.addButton('insert', 'import', { cmd: 'IMAGEATTACH', size: 'lg', label: 'Image', icon: ICON_IMAGE });
   shell.addButton('insert', 'reference', { cmd: 'UNDERLAYFADE', label: 'Underlay Fade', icon: ICON_FADE });
   shell.addButton('output', 'export', { cmd: 'PDFEXPORT', size: 'lg', label: 'Export PDF', icon: ICON_PDF_EXPORT });
   shell.addButton('output', 'export', { cmd: 'SVGEXPORT', label: 'SVG', icon: ICON_SVG });

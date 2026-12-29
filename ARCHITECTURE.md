@@ -143,6 +143,20 @@ app.registerExporter({ id, label, ext: '.pdf', export: async (app) => Blob | nul
 * `app.sheetScope` lets features (reports) iterate the edited sheets; `app.saveTransforms` lets modules adjust
   JSON on `.pidx` save (sheets embeds just the sheet's own source page).
 
+## Images
+* An image is an `image` entity; its picture is an asset `image-<hash>` (`core/images.ts`), stored once however often it is used.
+  Undo needs the pictures of deleted images, so they stay in `doc.assets` and `dropUnusedImages` leaves them out when a
+  sheet, a project or the editable copy in a PDF is written.
+* `io/pdf/images.ts` reads the images of a PDF page: `findImages` walks the operator list (strips that touch are one image),
+  and `renderImage` lets pdf.js paint the page with everything but the images filtered out, so masks and clipping come out right.
+  They are placed above the colored area they lie on, otherwise below everything, on the layer `IMAGES` (`UNDERLAY`, locked, when one
+  fills most of the sheet). Pages imported as an underlay (scans) stay one picture.
+* `tracking.images` holds their ids, hashes and boxes, apart from `hashes`: matching vectors by index is not affected. Sheets
+  edited before images were read have no such list and get their images when they are opened (`addPageImages`).
+* An overlay export paints over the box of a changed or deleted image and draws again, only there, whatever else is in it. The
+  picture is still inside the file underneath.
+* A picture is added with `IMAGEATTACH`, by dropping a file or by pasting (`App.addImage`). DXF export leaves images out.
+
 ## PHA (`pha/`)
 * `PhaStore` holds the register (`workspace`, `nodes`, `items`, `current`); `window.pha` in the page. It is saved in
   `SetMeta.pha` for a drawing set (and `pha.json` in exported packages) or `doc.info.props.pha` for a single drawing.

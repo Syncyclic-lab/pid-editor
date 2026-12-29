@@ -119,10 +119,19 @@ export function transformEntity<T extends Entity | NewEntity>(e: T, m: Mat): T {
       else if (r.kind !== 'aligned' && Math.abs(Math.sin(rot)) > 0.5) r.kind = r.kind === 'horizontal' ? 'vertical' : 'horizontal';
       break;
     case 'image':
-      r.p = T(r.p);
+      if (mirrored) {
+        // the picture itself stays readable: only its place is mirrored
+        const half = rotate({ x: r.w / 2, y: r.h / 2 }, r.rot);
+        const c = T(add(r.p, half));
+        const a = textRot(m, r.rot);
+        r.rot = a;
+        r.p = sub(c, rotate({ x: (r.w * s) / 2, y: (r.h * s) / 2 }, a));
+      } else {
+        r.p = T(r.p);
+        r.rot += rot;
+      }
       r.w *= s;
       r.h *= s;
-      r.rot += rot;
       break;
   }
   return r;

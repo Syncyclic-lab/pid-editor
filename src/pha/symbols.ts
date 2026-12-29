@@ -18,7 +18,7 @@ async function placeRedlines(c: PhaCtx, ctx: CommandContext, sym: ResolvedSym, o
   const doc = app.doc;
   const unit = doc.settings.symbolScale || 1;
   // a mask has the canvas color, which would show as a patch on the paper of a scan
-  const scanned = [...doc.entities.values()].some((e) => e.type === 'image');
+  const scanned = [...doc.entities.values()].some((e) => e.type === 'image' && e.layer === 'UNDERLAY');
   const getBlock = (n: string) => sym.deps.find((d) => d.name === n) ?? doc.blocks.get(n);
   const def = freeName(doc.blocks, redlineDef(sym.def, sym.baseScale, unit, !scanned));
   const deps = collectDeps(getBlock, sym.def).map((d) => redlineDef(d, 1, unit));

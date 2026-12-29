@@ -7,10 +7,11 @@ import { type BBox, type Mat, matMul } from '../../core/geom';
 import type { DrawingJSON, Entity, ImageEnt, Layer, NewEntity } from '../../core/types';
 import type { BuildStats, OcgInfo } from './build';
 import { shxTexts } from './cad-plot';
+import { type ImageReader, placeImages, readPageImages, trackImage, withImageLayers } from './images';
 import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE, ASSET_UNDERLAY_PREFIX, DEFAULT_IMPORT_OPTIONS, PDF_LAYERS, type PdfImportOptions } from './options';
 import { MM_PER_PT, bytesToDataUrl, hashString, textToDataUrl, yieldToUI } from './util';
 import { type VectorJob, type VectorJobRunner, autoMode, operatorStats, runVectorJobInline } from './vector-job';
-import type { OpsTable, VectorizeStats } from './vectorize';
+import type { OperatorListLike, OpsTable, VectorizeStats } from './vectorize';
 
 /** Minimal surface of the pdf.js module used here. */
 export interface PdfJsLike {
@@ -288,6 +289,8 @@ export interface ImportTracking {
   count: number;
   hashes: string[];
   underlay?: string;
+  /** Images of the page, each an object of the drawing. Missing on drawings imported before they were read. */
+  images?: { id: string; hash: string; box: BBox }[];
   /** Source PDF kept by reference (drawing-set source store key) instead of embedded bytes. */
   sourceRef?: string;
 }
@@ -310,6 +313,8 @@ export async function buildDrawingFromPdf(
   opts: PdfImportOptions,
   deps: {
     renderUnderlay?: UnderlayRenderer;
+    /** Paints one image of the page (browser only). */
+    readImage?: ImageReader;
     progress?: Progress;
     /** Embed the whole source PDF in the drawing (single-sheet files; default true). */
     keepSource?: boolean;
@@ -325,6 +330,19 @@ export async function buildDrawingFromPdf(
   const geom = pageGeometry(vp as any, (page as any).userUnit ?? 1, opts.scale);
   const f = geom.scale;
   let vec: VectorImport | null = null;
+  // (before the vectors: those clean up the page)
+  let found: Awaited<ReturnType<typeof readPageImages>> = [];
+  if (opts.mode === 'vector' && deps.readImage) {
+    const am = pdfjs.AnnotationMode ?? { DISABLE: 0, ENABLE: 1 };
+    const ol = (deps.preloaded?.operatorList ?? (await page.getOperatorList({ annotationMode: opts.annotations ? am.ENABLE : am.DISABLE } as any))) as OperatorListLike;
+    deps.preloaded = { ...deps.preloaded, operatorList: ol };
+    deps.progress?.('Reading images…');
+    try {
+      found = await readPageImages(page, ol, pdfjs.OPS as unknown as OpsTable & Record<string, number>, geom, opts.annotations, deps.readImage);
+    } catch (e) {
+      console.warn('Reading the images of the page failed', e);
+    }
+  }
   if (opts.mode !== 'underlay') vec = await importPageVectors(pdfjs, pdf, opts, deps.progress, deps.preloaded);
   const layers = new Map<string, Layer>(base.layers.map((l) => [l.name, l]));
   for (const l of vec?.layers ?? []) if (!layers.has(l.name)) layers.set(l.name, l);
@@ -354,7 +372,9 @@ export async function buildDrawingFromPdf(
     };
     entities.push(im);
   }
-  for (const e of vecEnts) entities.push(e);
+  const images = found.map((i, k) => ({ ...i, ent: { ...i.ent, id: importedId(nVec + k) } as ImageEnt }));
+  for (const i of images) assets[i.ent.asset] = i.dataUrl;
+  entities.push(...placeImages(vecEnts, images));
   if (!deps.sourceRef && bytes && deps.keepSource !== false) assets[ASSET_PDF_SOURCE] = bytesToDataUrl(bytes, 'application/pdf');
   const tracking: ImportTracking = {
     v: 1,
@@ -367,6 +387,7 @@ export async function buildDrawingFromPdf(
     count: nVec,
     hashes: vecEnts.map(entityHash),
     underlay: underlayKey,
+    ...(deps.readImage && opts.mode === 'vector' && { images: images.map((i) => trackImage(i.ent)) }),
     sourceRef: deps.sourceRef,
   };
   assets[ASSET_PDF_IMPORT] = textToDataUrl(JSON.stringify(tracking));
@@ -375,10 +396,10 @@ export async function buildDrawingFromPdf(
     ...base,
     info: { title, fileName, source: 'pdf', props: { 'pdf.page': String(opts.page), 'pdf.pages': String(pdf.numPages) } },
     settings: { ...base.settings, units: 'mm', symbolScale: f, gridSpacing: 10 * f, snapSpacing: 2.5 * f, currentLayer: '0' },
-    layers: [...layers.values()],
+    layers: withImageLayers([...layers.values()], images.map((i) => i.ent)),
     entities,
     assets,
-    nextId: nVec + 2,
+    nextId: nVec + images.length + 2,
   };
   const s = vec?.stats;
   const parts: string[] = [];
@@ -393,8 +414,9 @@ export async function buildDrawingFromPdf(
     add(s.texts, 'texts');
   }
   if (underlayKey) parts.push('1 underlay image');
+  if (images.length) parts.push(`${images.length} image${images.length === 1 ? '' : 's'}`);
   let summary = `PDF page ${opts.page}/${pdf.numPages} (${guessPaper(vp.width * MM_PER_PT, vp.height * MM_PER_PT)}): ${parts.join(', ') || 'nothing imported'}.`;
-  if (vec?.vstats.images && opts.mode === 'vector') summary += ` ${vec.vstats.images} raster image(s) not converted — use Underlay or Both mode.`;
+  if (vec?.vstats.images && !images.length && !deps.readImage) summary += ` ${vec.vstats.images} raster image(s) not converted.`;
   if (s?.merged) summary += ` ${s.merged.toLocaleString()} collinear segments merged.`;
   page.cleanup();
   return { json, summary, vec };

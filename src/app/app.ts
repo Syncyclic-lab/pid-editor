@@ -418,7 +418,8 @@ export class App {
   /** Dragging e moves it. Not a sheet frame: that would get in the way of everything inside it. */
   canGrab(e: Entity): boolean {
     if (this.doc.readOnly || this.scope?.grabs?.(e) === false) return false;
-    if (e.type !== 'insert' && e.type !== 'image') return true;
+    // (one that is picked was meant, however big)
+    if ((e.type !== 'insert' && e.type !== 'image') || (e.type === 'image' && this.selection.has(e.id))) return true;
     const b = this.scene.bbox(e);
     const all = this.scene.getExtents();
     return (b.maxX - b.minX) * (b.maxY - b.minY) < 0.3 * (all.maxX - all.minX) * (all.maxY - all.minY) || this.doc.entities.size < 4;
@@ -494,7 +495,7 @@ export class App {
         if (!e) continue;
         const own = this.scope?.grips(e);
         if (own) own.forEach((p, index) => grips.push({ id, index, p }));
-        else if (e.type === 'insert' || e.type === 'text' || e.type === 'mtext') boxed.push(e);
+        else if (e.type === 'insert' || e.type === 'text' || e.type === 'mtext' || e.type === 'image') boxed.push(e);
         else entityGrips(e).forEach((p, index) => grips.push({ id, index, p }));
       }
     }
@@ -653,6 +654,19 @@ export class App {
       this.reportError(e);
     } finally {
       this.emit('busy', null);
+    }
+  }
+
+  /** Put a dropped or pasted picture on the sheet: at a point, or in the middle of the view. */
+  async addImage(file: File, at?: Vec2) {
+    const why = this.doc.readOnly ? 'This drawing cannot be changed here.' : this.refuses('IMAGEATTACH');
+    if (why) return this.message(why, 'error');
+    if (this.active) this.cancel();
+    try {
+      const { imageInsert } = await import('../io/pdf/commands');
+      await imageInsert(file, this, at);
+    } catch (e) {
+      this.reportError(e);
     }
   }
 

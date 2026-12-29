@@ -23,7 +23,7 @@ await page.keyboard.press('?');
 await settle();
 check((await state()).open, '? opens the index');
 check((await page.$$eval('.keys-tab', (b) => b.map((x) => x.textContent))).join() === 'Edit,PHA Prep,PHA Update', 'a tab for each workspace');
-check((await letters()) === 'vhpaietmx', 'Edit lists its tools', await letters());
+check((await letters()) === 'vhpaietgmx', 'Edit lists its tools', await letters());
 const seen = new Set(await listed());
 await tab('prep');
 check((await letters()) === 'vhlabnctx', 'PHA Prep lists its tools', await letters());

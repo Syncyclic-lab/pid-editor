@@ -70,7 +70,8 @@ export class ContextBar {
     if (app.guide && ents.length && ents.every(text))
       out.push({ label: 'Center in the shape around it', icon: TOOL_ICONS.center, cmd: 'CENTERTEXT', text: 'Center' }, { label: 'Line up with a part', icon: TOOL_ICONS.alignTo, cmd: 'ALIGNTEXT', text: 'Align' });
     if (ents.some((e) => e.data?.['pha.kind'] === 'memo') && new Set(ents.map((e) => e.data?.['pha.id'])).size === 1) out.push({ label: 'Edit text', icon: TOOL_ICONS.text, cmd: 'WORKNOTEEDIT', text: true });
-    if (symbols.length || ents.every(text)) {
+    if (one?.type === 'image') out.push({ label: 'Replace', icon: TOOL_ICONS.image, cmd: 'IMAGEREPLACE', text: true });
+    if (symbols.length || ents.every((e) => text(e) || e.type === 'image')) {
       out.push({ label: 'Turn', icon: TOOL_ICONS.turn, cmd: 'ROTATE', run: () => {
         const c = this.pivot(ents);
         this.edit('Turn', (e) => turnAbout(e, c, -Math.PI / 2));
@@ -95,6 +96,7 @@ export class ContextBar {
     if (group)
       out.push({ label: 'Add to group', icon: TOOL_ICONS.groupAdd, cmd: 'GROUPADD', text: 'Add' }, { label: 'Remove from group', icon: TOOL_ICONS.groupRemove, cmd: 'GROUPREMOVE', text: 'Remove' });
     if (markup) out.push({ label: ents[0].data!['rl.ref'] ?? 'Link', icon: TOOL_ICONS.link, cmd: 'RLTAG', text: true });
+    if (one?.type === 'image') out.push({ label: 'Behind everything', icon: TOOL_ICONS.behind, cmd: 'SENDTOBACK' }, { label: 'In front of everything', icon: TOOL_ICONS.front, cmd: 'BRINGTOFRONT' });
     out.push({ label: 'Duplicate', icon: TOOL_ICONS.copy, cmd: 'DUPLICATE', run: () => duplicate(app) });
     if (one) out.push({ label: 'Details', icon: TOOL_ICONS.details, cmd: 'PROPERTIES' });
     out.push({ label: 'Delete', icon: TOOL_ICONS.trash, cmd: 'ERASE', danger: true });

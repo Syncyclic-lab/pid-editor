@@ -329,15 +329,11 @@ try {
   chooser = page.waitForEvent('filechooser', { timeout: 10000 });
   await typeCmd('IMAGEATTACH');
   (await chooser).setFiles(pngPath);
-  await page.waitForFunction(() => window.app.prompt?.text?.startsWith('Specify insertion point'), null, { timeout: 20000 });
+  await page.waitForFunction(() => window.app.prompt?.text?.startsWith('Specify where the image goes'), null, { timeout: 20000 });
   await page.evaluate(() => window.app.input.submitText('600,50'));
-  await page.waitForFunction(() => window.app.prompt?.text?.startsWith('Specify image width'), null, { timeout: 5000 });
-  await page.evaluate(() => window.app.input.submitText('200'));
-  await page.waitForFunction(() => window.app.prompt?.text?.startsWith('Specify rotation'), null, { timeout: 5000 });
-  await page.evaluate(() => window.app.input.submitText('90'));
   await page.waitForFunction(() => !window.app.active, null, { timeout: 5000 });
   const ia = await page.evaluate(() => [...window.app.doc.entities.values()].filter((e) => e.type === 'image').at(-1));
-  check(ia && ia.w === 200 && Math.abs(ia.rot - Math.PI / 2) < 1e-9 && ia.p.x === 600, 'IMAGEATTACH width 200, rotated 90');
+  check(ia && ia.layer === 'IMAGES' && Math.abs(ia.p.x + ia.w / 2 - 600) < 1e-6 && Math.abs(ia.p.y + ia.h / 2 - 50) < 1e-6, 'IMAGEATTACH puts the image around 600,50');
   await page.evaluate(() => window.app.zoomExtents());
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(OUT, 'e2e-attach.png') });

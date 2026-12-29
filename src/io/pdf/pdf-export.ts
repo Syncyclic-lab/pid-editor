@@ -6,16 +6,17 @@
 import { PDFDocument, type PDFFont, type PDFPage, StandardFonts } from 'pdf-lib';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { Drawing } from '../../core/document';
-import { type BBox, type Mat, type Vec2, TAU, matMul } from '../../core/geom';
+import { type BBox, type Mat, type Vec2, TAU, bboxIntersects, matMul } from '../../core/geom';
 import { textAnchorOffset } from '../../core/text-metrics';
 import type { Entity } from '../../core/types';
-import { type Prim, type TextPrim, textCorners } from '../../render/flatten';
+import { type Prim, type TextPrim, primsBBox, textCorners } from '../../render/flatten';
 import { arcToCubics } from './curves';
 import { type ImportTracking, type PdfJsLike, closePdfDocument, entityHash, importPageVectors, importedId, openPdfDocument } from './import';
 import { type Layout, type PlotOptions, type PrimsOf, type WorkMarks, computeLayout, defaultPrimsOf, isRevisionLayer, plotEntities, plotExtents, plottable } from './layout';
 import { ASSET_PDF_IMPORT, ASSET_PDF_SOURCE } from './options';
 import { AB_SRC, autoUnchanged } from '../../autoblock/apply';
 import { readTracking } from './tracking';
+import { dropUnusedImages } from '../../core/images';
 import { stripWorkMarks } from '../../pha/work-marks';
 export { readTracking };
 import { PT_PER_MM, dataUrlToBytes, dataUrlToText, hexToRgb01, yieldToUI } from './util';
@@ -104,6 +105,8 @@ function maskCorners(t: TextPrim): Vec2[] {
   const by = (p: Vec2, x: number, y: number): Vec2 => ({ x: p.x + (x * cos - y * sin) * t.h, y: p.y + (x * sin + y * cos) * t.h });
   return [by(a, -0.12, 0), by(b, 0.12, 0), by(c, 0.12, 0.35), by(d, -0.12, 0.35)];
 }
+
+const boxPts = (b: BBox): Vec2[] => [{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.minY }, { x: b.maxX, y: b.maxY }, { x: b.minX, y: b.maxY }];
 
 /** Low-level content stream writer (world -> page points). */
 class Writer {
@@ -197,6 +200,17 @@ class Writer {
     if (!segs.length) return;
     if (move) this.parts.push(this.P(segs[0][0]) + ' m');
     for (const [, c1, c2, p3] of segs) this.parts.push(this.P(c1) + ' ' + this.P(c2) + ' ' + this.P(p3) + ' c');
+  }
+
+  /** Draw something that shows only inside these outlines. */
+  within(areas: Vec2[][], draw: () => void) {
+    const { sc, fc, lw, dash, op } = this;
+    this.parts.push('q');
+    for (const a of areas) this.pathPts(a, true);
+    this.parts.push('W n');
+    draw();
+    this.parts.push('Q');
+    Object.assign(this, { sc, fc, lw, dash, op });
   }
 
   lwPt(lwMm: number, worldWidth = 0): number {
@@ -439,7 +453,7 @@ export async function buildPdf(inp: PdfExportInput): Promise<PdfExportResult> {
 
 /** Embed a drawing as a .pidx attachment (editable PDF). */
 export async function attachPidx(pdf: PDFDocument, doc: Drawing, name: string, when = new Date(), work: WorkMarks = 'none') {
-  const full = doc.toJSON();
+  const full = dropUnusedImages(doc.toJSON());
   const json = JSON.stringify(work === 'none' ? stripWorkMarks(full) : full);
   await pdf.attach(new TextEncoder().encode(json), name, {
     mimeType: 'application/json',
@@ -503,6 +517,9 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
   // ------------------------------------------------ entities to draw
   let toDraw: Entity[] = plotEntities(doc, opts.honourLayers, work);
   let masked = 0;
+  /** Boxes of images that were changed or removed, and what else is to be seen there. */
+  const covered: BBox[] = [];
+  let redraw: Entity[] = [];
   if (overlay && tracking) {
     const n = tracking.count;
     const idxOf = (id: string) => {
@@ -544,6 +561,17 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
       else if (same) unchanged.add(id);
       else maskIdx.push(i);
     }
+    // an image that was changed or removed is painted over; what lay on or under it is drawn again
+    for (const im of tracking.images ?? []) {
+      const cur = doc.get(im.id);
+      if (cur && plottable(doc, cur, opts.honourLayers) && entityHash(cur) === im.hash) unchanged.add(im.id);
+      else covered.push(im.box);
+    }
+    if (covered.length) {
+      for (const b of covered) w.prims([{ k: 'wipe', pts: boxPts(b), color: '#ffffff', lw: 0 } as Prim], () => '1 1 1', true);
+      redraw = toDraw.filter((e) => (unchanged.has(e.id) || autoSkip.has(e.id)) && covered.some((b) => bboxIntersects(b, primsBBox(primsOf(e)))));
+      masked += covered.length;
+    }
     toDraw = toDraw.filter((e) => !unchanged.has(e.id) && !autoSkip.has(e.id) && !(e.type === 'image' && tracking.underlay && e.asset === tracking.underlay));
     if (maskIdx.length) {
       if (!inp.pdfjs || (!srcBytes && !inp.sourcePdf)) warnings.push(`${maskIdx.length} deleted/modified original item(s) could not be masked (PDF engine unavailable).`);
@@ -575,7 +603,7 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
   // ------------------------------------------------ draw
   const imageAssets = new Set<string>();
   let wideText = false;
-  for (const e of toDraw)
+  for (const e of [...redraw, ...toDraw])
     for (const p of primsOf(e)) {
       if (p.k === 'image') imageAssets.add(p.asset);
       else if (p.k === 'text' && !wideText && w.needsWiderFont(p.text)) wideText = true;
@@ -594,6 +622,8 @@ export async function appendSheet(pdf: PDFDocument, inp: PdfExportInput): Promis
     }
   }
   await w.prepareImages(imageAssets);
+  // (only there: the rest of a big object must not cover what is on it elsewhere)
+  if (redraw.length) w.within(covered.map(boxPts), () => redraw.forEach((e) => w.prims(primsOf(e), (c) => colorOf(c, e))));
   let count = 0;
   for (const e of toDraw) {
     w.prims(primsOf(e), (c) => colorOf(c, e));

@@ -5,6 +5,7 @@ import './styles.css';
 import { App } from './app/app';
 import { registerBuiltins } from './app/builtin';
 import { parseLiveHash } from './live/protocol';
+import { isImageFile } from './core/images';
 import { clearAutosave, getAutosave, installAutosave, registerProjectIO } from './io/project';
 import { confirmDialog, setBusy, toast } from './ui/dialog';
 import { ContextBar } from './ui/context-bar';
@@ -230,6 +231,12 @@ async function boot() {
     if (!f || live) return;
     // let modules handle custom drops (e.g. library symbols) first
     if (e.defaultPrevented && (e as any).handled) return;
+    if (isImageFile(f)) {
+      const r = app.canvasHost.getBoundingClientRect();
+      const start = document.body.classList.contains('starting');
+      await app.addImage(f, start ? undefined : app.view.toWorld({ x: e.clientX - r.left, y: e.clientY - r.top }));
+      return;
+    }
     const mode = app.doc.entities.size && !e.shiftKey ? ((await confirmDialog('Open file', `Open "${f.name}" as a new drawing? (Cancel to insert into the current drawing)`, 'Open')) ? 'open' : 'insert') : 'open';
     if (mode === 'open') app.discardConfirmed = app.doc.revision;
     await app.openFile(f, mode);

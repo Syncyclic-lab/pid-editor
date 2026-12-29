@@ -1,6 +1,7 @@
 // Native project format (.pidx JSON), save/open, autosave and crash recovery.
 
 import type { App } from '../app/app';
+import { dropUnusedImages } from '../core/images';
 import type { DrawingJSON } from '../core/types';
 
 const DB = 'pid-editor';
@@ -158,7 +159,7 @@ let fileHandle: any = null;
 
 /** Project JSON for saving: runs the app's save transforms (e.g. a drawing-set sheet embeds its source page). */
 export async function serialize(app: App): Promise<string> {
-  let json = app.doc.toJSON();
+  let json = dropUnusedImages(app.doc.toJSON());
   for (const t of app.saveTransforms) json = await t(json);
   return JSON.stringify(json);
 }
