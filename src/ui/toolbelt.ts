@@ -28,6 +28,7 @@ export const EDIT_TOOLS: Tool[] = [
   { label: 'Instrument', icon: TOOL_ICONS.instrument, key: 'i', tip: 'Add an instrument bubble', cmds: [{ cmd: 'ADDINST' }] },
   { label: 'Equipment', icon: TOOL_ICONS.equipment, key: 'e', tip: 'Add a pump, vessel, exchanger and so on', cmds: [{ cmd: 'ADDEQUIP' }] },
   { label: 'Text', icon: TOOL_ICONS.text, key: 't', tip: 'Click a spot and type', cmds: [{ cmd: 'WRITE' }] },
+  { label: 'Image', icon: TOOL_ICONS.image, key: 'g', tip: 'Add a picture: a logo, a seal, a photo', cmds: [{ cmd: 'IMAGEATTACH' }] },
   { label: 'Markup', icon: TOOL_ICONS.markup, key: 'm', tip: 'Red pen, clouds and notes', cmds: [{ cmd: 'RLPEN', label: 'Pen' }, { cmd: 'RLCLOUD', label: 'Cloud' }, { cmd: 'RLNOTE', label: 'Note' }, { cmd: 'RLADD', label: 'Straight line' }, { cmd: 'RLDELETE', label: 'Cross out' }] },
   { label: 'Eraser', icon: TOOL_ICONS.eraser, key: 'x', tip: 'Rub over things to remove them', cmds: [{ cmd: 'ERASER' }] },
 ];

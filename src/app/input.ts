@@ -561,7 +561,7 @@ export class InputManager {
     }
     if (!unselected) return null;
     const hit = this.hitAt(sp);
-    const solid = !!hit && ((hit.type !== 'line' && hit.type !== 'polyline' && hit.type !== 'hatch' && hit.type !== 'image') || !!app.clickAction(hit));
+    const solid = !!hit && ((hit.type !== 'line' && hit.type !== 'polyline' && hit.type !== 'hatch') || !!app.clickAction(hit));
     return solid && app.canGrab(hit) ? hit : null;
   }
 

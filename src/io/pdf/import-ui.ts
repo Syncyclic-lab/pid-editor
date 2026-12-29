@@ -18,6 +18,7 @@ import {
   readPidxAttachment,
   underlayLayer,
 } from './import';
+import { renderImage } from './images';
 import { ASSET_UNDERLAY_PREFIX, DEFAULT_IMPORT_OPTIONS, PDF_LAYERS, type PdfImportOptions } from './options';
 import { loadPdfJs } from './pdfjs';
 import { MM_PER_PT, fnv1a, loadPrefs, readFileBytes, savePrefs, yieldToUI } from './util';
@@ -277,6 +278,7 @@ async function pdfImportFile(file: File, app: App, insert: boolean): Promise<boo
     const built = await buildDrawingFromPdf(pdfjs, pdf, bytes, file.name, opts, {
       progress,
       keepSource: !insert,
+      readImage: renderImage,
       renderUnderlay: (page, o) => renderPageImage(page, o.dpi, o.underlayStyle, o.annotations),
     });
     progress('Loading drawing…');

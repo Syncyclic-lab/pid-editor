@@ -165,6 +165,20 @@ export function rebaseline(before: DrawingJSON, after: DrawingJSON, sources: (e:
   return { ...after, assets: { ...after.assets, [BASELINE_ASSET]: 'data:application/json,' + JSON.stringify({ ...b, count: Object.keys(hashes).length, hashes, ents }) } };
 }
 
+/** The baseline with objects that were on the page all along, but not in the drawing. */
+export function baselineWith(json: DrawingJSON, added: Entity[]): DrawingJSON {
+  const raw = json.assets?.[BASELINE_ASSET];
+  if (!raw || !added.length) return json;
+  const b = JSON.parse(raw.slice(raw.indexOf(',') + 1)) as Baseline;
+  if (!b?.hashes) return json;
+  for (const e of added) {
+    b.hashes[e.id] = entityHash(e);
+    b.ents[e.id] = e;
+  }
+  b.count = Object.keys(b.hashes).length;
+  return { ...json, assets: { ...json.assets, [BASELINE_ASSET]: 'data:application/json,' + JSON.stringify(b) } };
+}
+
 /** Snapshot the drawing as the change-tracking baseline (inside a transaction). */
 export function captureBaseline(doc: Drawing): Baseline {
   const hashes: Record<string, string> = {};

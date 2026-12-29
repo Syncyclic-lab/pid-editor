@@ -24,7 +24,8 @@ You need no CAD experience to use it: the tools you reach for most sit in one ba
 - **View** (`H`) is for looking around: drag anywhere to move, double-click or double-tap to zoom in, and nothing on the drawing can change. It is in the bar of every workspace.
 - While you are zoomed in, a small map of the sheet shows where you are. Press or drag on it to go somewhere else (the menu turns it off).
 - The sun or moon button in the top bar switches between light and dark mode.
-- The bar at the bottom has Select, View, Line, Valve, Instrument, Equipment, Text, Markup and Eraser. A tool with variants shows them just above the bar. **All tools** has the rest, by subject.
+- The bar at the bottom has Select, View, Line, Valve, Instrument, Equipment, Text, Image, Markup and Eraser. A tool with variants shows them just above the bar. **All tools** has the rest, by subject.
+- **Image** adds a picture (logo, seal, photo) where you click; dropping a file on the sheet or pasting a copied picture does the same. Pick an image to move, size, turn, replace or delete it. Images inside an opened PDF are objects too, except on scanned sheets, which stay one picture. An export covers a deleted image, but the original page underneath still contains it. DXF files are written without images.
 - **Find a tool, tag or sheet** (`/` or Ctrl+K) searches everything at once: tools by name or by AutoCAD command (`TR`, `OFFSET`), tags and text on the sheet, and sheets in the set.
 - What you pick gets its own buttons (edit the tag, turn, flip, copy, delete), corner handles to resize it and a round handle to turn it. Pipes stay connected to a symbol that you move and stay square.
 - While you place a point with a finger, a magnifier shows what is under it. A pen draws while the hand rests on the screen.

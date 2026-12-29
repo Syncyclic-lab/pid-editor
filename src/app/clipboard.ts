@@ -11,6 +11,8 @@ export interface ClipData {
   entities: Entity[];
   blocks: BlockDef[];
   layers: Layer[];
+  /** Pictures of the images. */
+  assets?: Record<string, string>;
   base: Vec2;
 }
 
@@ -28,6 +30,13 @@ function collectBlocks(app: App, ents: Entity[], out = new Map<string, BlockDef>
   return out;
 }
 
+function pictures(app: App, ents: Entity[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const parts = [...ents, ...[...collectBlocks(app, ents).values()].flatMap((b) => b.entities)];
+  for (const e of parts) if (e.type === 'image' && app.doc.assets.has(e.asset)) out[e.asset] = app.doc.assets.get(e.asset)!;
+  return out;
+}
+
 export function copyToClipboard(app: App, ids: string[], base?: Vec2) {
   const ents = ids.map((id) => app.doc.get(id)).filter(Boolean) as Entity[];
   if (!ents.length) return;
@@ -39,6 +48,7 @@ export function copyToClipboard(app: App, ids: string[], base?: Vec2) {
     entities: structuredClone(ents),
     blocks: structuredClone([...collectBlocks(app, ents).values()]),
     layers: structuredClone(layers),
+    assets: pictures(app, ents),
     base: base ?? { x: bb.minX, y: bb.minY },
   };
   memory = data;
@@ -47,6 +57,8 @@ export function copyToClipboard(app: App, ids: string[], base?: Vec2) {
   } catch {
     /* too large for localStorage: memory only */
   }
+  // a picture copied elsewhere before is no longer what Ctrl+V means
+  void navigator.clipboard?.writeText(`${ents.length} object(s) of a P&ID`).catch(() => undefined);
   app.message(`${ents.length} object(s) copied to clipboard.`);
 }
 
@@ -65,9 +77,10 @@ export function readClipboard(): ClipData | null {
 }
 
 /** Make sure blocks and layers from clip data exist in the drawing. */
-export function mergeDefs(app: App, data: { blocks: BlockDef[]; layers: Layer[] }) {
+export function mergeDefs(app: App, data: { blocks: BlockDef[]; layers: Layer[]; assets?: Record<string, string> }) {
   for (const l of data.layers) if (!app.doc.layers.has(l.name)) app.doc.setLayer(l);
   for (const b of data.blocks) if (!app.doc.blocks.has(b.name)) app.doc.setBlock(b);
+  for (const [k, v] of Object.entries(data.assets ?? {})) if (!app.doc.assets.has(k)) app.doc.setAsset(k, v);
 }
 
 export async function paste(ctx: CommandContext, mode: 'normal' | 'orig' | 'block') {
@@ -114,7 +127,8 @@ export async function paste(ctx: CommandContext, mode: 'normal' | 'orig' | 'bloc
   // Pasted blocks must exist for the preview to draw them.
   const missing = data.blocks.filter((b) => !app.doc.blocks.has(b.name));
   const missingLayers = data.layers.filter((l) => !app.doc.layers.has(l.name));
-  if (missing.length || missingLayers.length) app.doc.tx('Paste definitions', () => mergeDefs(app, data));
+  const missingPictures = Object.keys(data.assets ?? {}).some((k) => !app.doc.assets.has(k));
+  if (missing.length || missingLayers.length || missingPictures) app.doc.tx('Paste definitions', () => mergeDefs(app, data));
   const pt = await ctx.point('Specify insertion point', null, preview);
   const d = sub(pt, data.base);
   app.doc.tx('Paste', () => {

@@ -17,6 +17,7 @@ import type { DrawingJSON } from '../core/types';
 import { type PdfJsLike, closePdfDocument } from '../io/pdf/import';
 import { shxPageText, shxTexts } from '../io/pdf/cad-plot';
 import { DEFAULT_IMPORT_OPTIONS, type PdfImportOptions } from '../io/pdf/options';
+import { dropUnusedImages } from '../core/images';
 import { registerLiveSource } from '../io/pdf/tracking';
 import { resetFileHandle } from '../io/project';
 import { NODE_LAYER, REDLINE_LAYER, WORK_LAYER, isWorkMark } from '../pha/context';
@@ -345,7 +346,7 @@ export class SheetManager {
     let json: DrawingJSON | null = null;
     if (!state) {
       json = (await store.getSheet(set.id, page)) ?? null;
-      if (json) json = app.transformOpened(json);
+      if (json) json = await this.withImages(app.transformOpened(json));
       else {
         try {
           json = await this.buildSheet(page);
@@ -397,6 +398,18 @@ export class SheetManager {
     this.emit('meta');
   }
 
+  /** A sheet edited before images were read gets those of its page. Nothing is stored until it is edited again. */
+  private async withImages(json: DrawingJSON): Promise<DrawingJSON> {
+    try {
+      const [{ addPageImages, renderImage }, { baselineWith }] = await Promise.all([import('../io/pdf/images'), import('../pid/smart/revisions')]);
+      const r = await addPageImages(json, this.pdfjs!, this.pdf!, renderImage);
+      return baselineWith(r.json, r.added);
+    } catch (e) {
+      console.warn('Reading the images of the page failed', e);
+      return json;
+    }
+  }
+
   /** Convert a page into a drawing (vector, or underlay for scanned sheets). */
   private async buildSheet(page: number): Promise<DrawingJSON> {
     const set = this.set!;
@@ -406,10 +419,11 @@ export class SheetManager {
     const name = sheetName(s, false);
     const progress = (t: string) => this.app.emit('busy', `${name}: ${t}`);
     progress('Reading page…');
-    const [{ buildDrawingFromPdf }, { renderPageImage }, { operatorStats, autoMode }] = await Promise.all([
+    const [{ buildDrawingFromPdf }, { renderPageImage }, { operatorStats, autoMode }, { renderImage }] = await Promise.all([
       import('../io/pdf/import'),
       import('../io/pdf/import-ui'),
       import('../io/pdf/vector-job'),
+      import('../io/pdf/images'),
     ]);
     const d = set.defaults;
     let mode = d.mode === 'auto' ? undefined : d.mode;
@@ -434,6 +448,7 @@ export class SheetManager {
       sourceRef: set.id,
       preloaded,
       progress,
+      readImage: renderImage,
       renderUnderlay: (pg, o) => renderPageImage(pg, o.dpi, o.underlayStyle, o.annotations),
     });
     s.mode = mode;
@@ -460,7 +475,7 @@ export class SheetManager {
     const set = this.set;
     const app = this.app;
     if (!set || !this.attached || !this.active || !app.doc.dirty) return this.persistInFlight ?? Promise.resolve();
-    const json = app.doc.snapshotJSON();
+    const json = dropUnusedImages(app.doc.snapshotJSON());
     const page = this.active;
     const doc = app.doc;
     const rev = doc.revision;
